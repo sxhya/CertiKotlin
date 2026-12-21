@@ -51,12 +51,16 @@ class Kt2ArdTest {
         val text = module.text
         for (expected in listOf(
             "\\import Kt.Control",
-            "\\func sumTo (fuel : Nat) (n : Int32) : KM Int32 \\elim fuel",
-            "forProgression {Int32} {Int32} fuel 1 (ile 1 n) n 1 s",
-            "imod i 3 >>= (\\lam t =>",
+            // sumTo changes nothing: tier 0, a function of values to a `Result`.
+            "-- sumTo: tier 0 (changes nothing)",
+            "\\func sumTo (fuel : Nat) (n : Int32) : Result Int32 \\elim fuel",
+            "forProgressionR {Int32} {Int32} fuel 1 (ile 1 n) n 1 s",
+            "imodR i 3 >>=R (\\lam t =>",
+            // Counter has a `var`, so its instances live in the heap, and increment is of tier 2.
             "\\module Counter \\where {",
             "\\func new (fuel : Nat) (count : Int32) : KM Ref \\elim fuel",
             "setField cInt this 0 count",
+            "-- Counter.increment: tier 2 (may change this)",
             "\\func increment (fuel : Nat) (this : Ref) (by : Int32) : KM Int32 \\elim fuel",
         )) {
             assertTrue(expected in text, "missing `$expected` in:\n$text")
@@ -76,7 +80,7 @@ class Kt2ArdTest {
 
             fun double(x: Int): Int {
                 preconditions(${"\"\"\""}between (-1000) 1000 x${"\"\"\""})
-                postconditions(${"\"\"\""}toZ result = twiceZ (toZ x)${"\"\"\""}, "heap' = heap")
+                postconditions(${"\"\"\""}toZ result = twiceZ (toZ x)${"\"\"\""})
                 return x + x
             }
             """,
@@ -88,22 +92,21 @@ class Kt2ArdTest {
         for (expected in listOf(
             "\\import Kt.Spec",
             "\\func twiceZ (x : Int) : Int => x +Z x",
-            "\\func double (fuel : Nat) (x : Int32) : KM Int32 \\elim fuel",
-            "| suc fuel => pure {Int32} (iadd x x)",
-            "\\func double-pre (x : Int32) (heap : Heap) : \\Type =>\n  between (-1000) 1000 x",
-            "\\func double-post (x : Int32) (heap : Heap) (result : Int32) (heap' : Heap) : \\Type =>\n  \\Sigma (toZ result = twiceZ (toZ x)) (heap' = heap)",
+            // A function of tier 0 is a function of values: its specification has no heap.
+            "\\func double (fuel : Nat) (x : Int32) : Result Int32 \\elim fuel",
+            "| suc fuel => pureR {Int32} (iadd x x)",
+            "\\func double-pre (x : Int32) : \\Type =>\n  between (-1000) 1000 x",
+            "\\func double-post (x : Int32) (result : Int32) : \\Type =>\n  toZ result = twiceZ (toZ x)",
             "\\func double-contract : \\Type =>",
-            "\\Pi (fuel : Nat) (x : Int32) (heap : Heap)",
-            "(pre : double-pre x heap)",
-            "{result : Int32} {heap' : Heap}",
-            "(returns : double fuel x heap = ok result heap')",
-            "-> double-post x heap result heap'",
-            "\\func double-frame (fuel : Nat) (x : Int32) (heap : Heap)",
-            "\\record double-goals\n  | ret9 : \\Pi {x : Int32} {heap : Heap} (pre : double-pre x heap)\n      -> double-post x heap (iadd x x) heap",
-            "\\func double-sound (goals : double-goals) (fuel : Nat) (x : Int32) (heap : Heap) (pre : double-pre x heap)",
+            "\\Pi (fuel : Nat) (x : Int32)\n      (pre : double-pre x)",
+            "{result : Int32}\n      (returns : double fuel x = rOk result)",
+            "-> double-post x result",
+            "\\record double-goals\n  | ret9 : \\Pi {x : Int32} (pre : double-pre x)\n      -> double-post x (iadd x x)",
+            "\\func double-sound (goals : double-goals) (fuel : Nat) (x : Int32) (pre : double-pre x)",
         )) {
             assertTrue(expected in text, "missing `$expected` in:\n$text")
         }
+        assertTrue("double-frame" !in text, "a function without a heap needs no frame lemma:\n$text")
     }
 
     @Test
@@ -202,6 +205,167 @@ class Kt2ArdTest {
             """.trimIndent(),
         )
         assertArendAccepts(arend!!)
+    }
+
+    private val tiers = """
+        package demo
+
+        class TreeNode(val `val`: Int, val left: TreeNode?, val right: TreeNode?)
+
+        class Counter(var count: Int) {
+            fun bump(): Int { count += 1; return count }
+        }
+
+        fun sumTree(t: TreeNode?): Int {
+            if (t == null) return 0
+            return t.`val` + sumTree(t.left) + sumTree(t.right)
+        }
+
+        fun total(xs: IntArray): Int {
+            var s = 0
+            for (i in xs.indices) s += xs[i]
+            return s
+        }
+
+        fun fill(xs: IntArray, v: Int) {
+            for (i in xs.indices) xs[i] = v
+        }
+
+        fun filled(n: Int, v: Int): IntArray {
+            val a = IntArray(n)
+            fill(a, v)
+            val s = total(a)
+            a[0] = s
+            return a
+        }
+
+        fun useCounter(): Int {
+            val c = Counter(5)
+            c.bump()
+            return c.bump()
+        }
+
+        fun main0(): Int {
+            val t = TreeNode(1, TreeNode(2, null, null), TreeNode(3, null, null))
+            val a = filled(3, 4)
+            return sumTree(t) + a[0] + total(intArrayOf(1, 2)) + useCounter()
+        }
+    """
+
+    @Test
+    fun `translates each function by its effect tier and value classes as data types`() {
+        val (result, messages) = compile(kotlinFile("src/demo/Tiers.kt", tiers))
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
+        for (expected in listOf(
+            // TreeNode's fields are vals set by its constructor: a value class.
+            "\\data TreeNode | mkTreeNode (val : Int32) (left : Maybe TreeNode) (right : Maybe TreeNode)",
+            "\\func left (this : TreeNode) : Maybe TreeNode \\elim this\n      | mkTreeNode _ x _ => x",
+            "mkTreeNode 1 (just (mkTreeNode 2 nothing nothing)) (just (mkTreeNode 3 nothing nothing))",
+            // Tier 0: values in, `Result` out; arrays are `Arr` values.
+            "-- sumTree: tier 0 (changes nothing)",
+            "\\func sumTree (fuel : Nat) (t : Maybe TreeNode) : Result Int32 \\elim fuel",
+            "sumTree fuel (TreeNode.left t'2) >>=R (\\lam t'3 =>",
+            "\\func total (fuel : Nat) (xs : Arr Int32) : Result Int32 \\elim fuel",
+            "aGet xs i >>=R (\\lam t =>",
+            "total fuel (aOf {Int32} 0 (1 :: 2 :: nil))",
+            // Tier 2: changes its argument, so it takes a heap reference.
+            "-- fill: tier 2 (may change xs)",
+            "\\func fill (fuel : Nat) (xs : Ref) (v : Int32) : KM (\\Sigma) \\elim fuel",
+            // Tier 1: changes only what it allocates, on a private heap; calls tier 0 with a frozen array.
+            "-- filled: tier 1 (changes only arrays and objects it allocates)",
+            "\\func filled (fuel : Nat) (n : Int32) (v : Int32) : Result (Arr Int32) \\elim fuel",
+            "runLocal (",
+            "fill fuel a v >>= (\\lam t'1 =>",
+            "freeze cInt 0 a >>= (\\lam t'2 =>",
+            "liftR (total fuel t'2)",
+            "-- useCounter: tier 1 (changes only arrays and objects it allocates)",
+            "-- Counter.bump: tier 2 (may change this)",
+        )) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+        val arend = arendCli()
+        assumeTrue(arend != null, "the arend CLI is not installed")
+        // The tiers call each other: main0 (0) -> filled (1) -> fill (2), total (0); useCounter (1) -> bump (2).
+        out.resolve("demo/Check.ard").writeText(
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Pure
+            \import Kt.Run
+            \import demo.Tiers
+
+            \func main-ok : sameResult ieq (main0 100) (rOk 28) = true => idp
+            \func filled-ok : sameResult ieq (filled 100 3 4 >>=R (\lam a => aGet a 0)) (rOk 12) = true => idp
+            \func out-of-bounds : sameResult ieq (filled 100 3 4 >>=R (\lam a => aGet a 3)) (rThrown ArrayIndexOutOfBoundsException) = true => idp
+            """.trimIndent(),
+        )
+        assertArendAccepts(arend!!)
+    }
+
+    @Test
+    fun `generated goals prove the contract of a recursive function over a value class`() {
+        val arend = arendCli()
+        assumeTrue(arend != null, "the arend CLI is not installed")
+        val source = kotlinFile(
+            "src/Size.kt",
+            """
+            @file:ArendDefinitions(${"\"\"\""}
+            \func size (n : Maybe Node) : Int32 \elim n
+              | nothing => 0
+              | just (mkNode _ t) => iadd (size t) 1
+            ${"\"\"\""})
+            package demo.size
+
+            import certikotlin.spec.*
+
+            class Node(val value: Int, val next: Node?)
+
+            fun length(n: Node?): Int {
+                postconditions("result = size n")
+                if (n == null) return 0
+                return length(n.next) + 1
+            }
+            """,
+        )
+        val (result, messages) = compile(source)
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
+        for (expected in listOf(
+            "| ret14 : \\Pi {n : Maybe Node} (c14 : isNothing n = true)\n      -> length-post n 0",
+            "{n! : Node} (n!-is : n = just n!)",
+            "{r15 : Int32} (r15-post : length-post (Node.next n!) r15)\n      -> length-post n (iadd r15 1)",
+        )) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+        out.resolve("demo/size/Proof.ard").writeText(
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Lemmas
+            \import demo.size.Size
+
+            \func is-nothing {m : Maybe Node} (c : isNothing m = true) : m = nothing \elim m
+              | nothing => idp
+              | just _ => absurd (false/=true c)
+
+            \func size-node (m : Node) : iadd (size (Node.next m)) 1 = size (just m) \elim m
+              | mkNode _ t => idp
+
+            \func goals : length-goals \cowith
+              | ret14 c => pmap size (inv (is-nothing c))
+              | ret15 _ q post => pmap (\lam z => iadd z 1) post *> size-node _ *> pmap size (inv q)
+
+            \func proof : length-contract => length-sound goals
+            """.trimIndent(),
+        )
+        assertArendAccepts(arend!!)
+    }
+
+    @Test
+    fun `rejects == on instances of value classes, which have no identity`() {
+        val (result, messages) = compile(kotlinFile("Same.kt", "class P(val x: Int)\nfun same(a: P, b: P): Boolean = a == b"))
+
+        assertEquals(ExitCode.COMPILATION_ERROR, result.exitCode)
+        assertTrue(messages.any { "compares references" in it }, messages.joinToString("\n"))
     }
 
     @Test

@@ -1,0 +1,33 @@
+-- | Spot checks of arrays as values and of the passage between `KM` and `Result` (Kt.Pure, Kt.Heap).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Heap
+
+\func xs : Arr Int32 => aOf {Int32} 0 (5 :: 6 :: 7 :: nil)
+
+\func isThrown {A : \Type} (r : Result A) (code : Nat) : Bool \elim r
+  | rThrown ArrayIndexOutOfBoundsException => eqN code 1
+  | rThrown NegativeArraySizeException => eqN code 9
+  | _ => false
+
+-- Reading
+\func size-ok : aSize xs = 3 => idp
+\func get-ok : aGet xs 2 = rOk 7 => idp
+\func get-out : isThrown (aGet xs 3) 1 = true => idp
+\func get-negative : isThrown (aGet xs (neg32 1)) 1 = true => idp
+\func new-default : (aNew {Int32} 0 4 >>=R (\lam a => aGet a 3)) = rOk 0 => idp
+\func new-negative : isThrown (aNew {Int32} 0 (neg32 1)) 9 = true => idp
+
+-- A private heap: the copy changes, the value does not.
+\func changed : Result (Arr Int32) =>
+  runLocal (thaw cInt kInt xs >>= \lam r => arrSet cInt r 0 9 >>= \lam _ => freeze cInt 0 r)
+\func copy-changed : (changed >>=R (\lam a => aGet a 0)) = rOk 9 => idp
+\func copy-rest : (changed >>=R (\lam a => aGet a 1)) = rOk 6 => idp
+\func value-unchanged : aGet xs 0 = rOk 5 => idp
+
+-- A call from `KM` code to a function of values sees the array's contents at the call.
+\func sumFirstTwo (a : Arr Int32) : Result Int32 => aGet a 0 >>=R \lam x => aGet a 1 >>=R \lam y => pureR (iadd x y)
+\func lifted : Result Int32 =>
+  runLocal (newArray kInt 2 >>= \lam r => arrSet cInt r 1 4 >>= \lam _ => freeze cInt 0 r >>= \lam a => liftR (sumFirstTwo a))
+\func lifted-ok : lifted = rOk 4 => idp

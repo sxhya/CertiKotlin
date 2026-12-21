@@ -2,70 +2,57 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Stdlib
 \import problems.p009_house_robber_ii.Solution
 
--- case1
-\func case1 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case1: tier 0 (changes nothing)
+\func case1 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 2 :: vInt 3 :: vInt 2 :: nil) >>= (\lam t'1 =>
-    Solution.rob fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.rob fuel mkSolution (aOf {Int32} 0 (2 :: 3 :: 2 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case2
-\func case2 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case2: tier 0 (changes nothing)
+\func case2 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 1 :: vInt 2 :: vInt 3 :: vInt 1 :: nil) >>= (\lam t'1 =>
-    Solution.rob fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.rob fuel mkSolution (aOf {Int32} 0 (1 :: 2 :: 3 :: 1 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case3
-\func case3 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case3: tier 0 (changes nothing)
+\func case3 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 1 :: vInt 2 :: vInt 3 :: nil) >>= (\lam t'1 =>
-    Solution.rob fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.rob fuel mkSolution (aOf {Int32} 0 (1 :: 2 :: 3 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case4
-\func case4 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case4: tier 0 (changes nothing)
+\func case4 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 5 :: nil) >>= (\lam t'1 =>
-    Solution.rob fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.rob fuel mkSolution (aOf {Int32} 0 (5 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case5
-\func case5 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case5: tier 0 (changes nothing)
+\func case5 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 0 :: vInt 0 :: vInt 0 :: vInt 0 :: nil) >>= (\lam t'1 =>
-    Solution.rob fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.rob fuel mkSolution (aOf {Int32} 0 (0 :: 0 :: 0 :: 0 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case6
-\func case6 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case6: tier 0 (changes nothing)
+\func case6 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 1 :: vInt 2 :: nil) >>= (\lam t'1 =>
-    Solution.rob fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.rob fuel mkSolution (aOf {Int32} 0 (1 :: 2 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case7
-\func case7 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case7: tier 0 (changes nothing)
+\func case7 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 200 :: vInt 3 :: vInt 140 :: vInt 20 :: vInt 10 :: nil) >>= (\lam t'1 =>
-    Solution.rob fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.rob fuel mkSolution (aOf {Int32} 0 (200 :: 3 :: 140 :: 20 :: 10 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)

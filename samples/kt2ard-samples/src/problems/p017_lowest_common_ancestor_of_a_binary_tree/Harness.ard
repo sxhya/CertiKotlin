@@ -2,226 +2,127 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Stdlib
 \import problems.p017_lowest_common_ancestor_of_a_binary_tree.Solution
 
--- case1
-\func case1 (fuel : Nat) : KM (Maybe Int32) \elim fuel
-  | 0 => noFuel
+-- case1: tier 0 (changes nothing)
+\func case1 (fuel : Nat) : Result (Maybe Int32) \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 3 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 5 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 1 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_0 2 (just nroot_2) >>= (\lam t'4 =>
-    TreeNode.new fuel 6 >>= (\lam t'5 =>
-    \let! nroot_3 : Ref => t'5 \in
-    setField (cNull cRef) nroot_1 1 (just nroot_3) >>= (\lam t'6 =>
-    TreeNode.new fuel 2 >>= (\lam t'7 =>
-    \let! nroot_4 : Ref => t'7 \in
-    setField (cNull cRef) nroot_1 2 (just nroot_4) >>= (\lam t'8 =>
-    TreeNode.new fuel 0 >>= (\lam t'9 =>
-    \let! nroot_5 : Ref => t'9 \in
-    setField (cNull cRef) nroot_2 1 (just nroot_5) >>= (\lam t'10 =>
-    TreeNode.new fuel 8 >>= (\lam t'11 =>
-    \let! nroot_6 : Ref => t'11 \in
-    setField (cNull cRef) nroot_2 2 (just nroot_6) >>= (\lam t'12 =>
-    TreeNode.new fuel 7 >>= (\lam t'13 =>
-    \let! nroot_7 : Ref => t'13 \in
-    setField (cNull cRef) nroot_4 1 (just nroot_7) >>= (\lam t'14 =>
-    TreeNode.new fuel 4 >>= (\lam t'15 =>
-    \let! nroot_8 : Ref => t'15 \in
-    setField (cNull cRef) nroot_4 2 (just nroot_8) >>= (\lam t'16 =>
-    Solution.new fuel >>= (\lam t'17 =>
-    Solution.lowestCommonAncestor fuel t'17 (just nroot_0) (just nroot_1) (just nroot_2) >>= (\lam t'18 =>
-    \let! tmp0_safe_receiver : Maybe Ref => t'18 \in
-    \let k (v : Maybe Int32) : KM (Maybe Int32) => pure {Maybe Int32} v \in
+    \let! nroot_8 : TreeNode => mkTreeNode 4 nothing nothing \in
+    \let! nroot_7 : TreeNode => mkTreeNode 7 nothing nothing \in
+    \let! nroot_6 : TreeNode => mkTreeNode 8 nothing nothing \in
+    \let! nroot_5 : TreeNode => mkTreeNode 0 nothing nothing \in
+    \let! nroot_4 : TreeNode => mkTreeNode 2 (just nroot_7) (just nroot_8) \in
+    \let! nroot_3 : TreeNode => mkTreeNode 6 nothing nothing \in
+    \let! nroot_2 : TreeNode => mkTreeNode 1 (just nroot_5) (just nroot_6) \in
+    \let! nroot_1 : TreeNode => mkTreeNode 5 (just nroot_3) (just nroot_4) \in
+    \let! nroot_0 : TreeNode => mkTreeNode 3 (just nroot_1) (just nroot_2) \in
+    Solution.lowestCommonAncestor fuel mkSolution (just nroot_0) (just nroot_1) (just nroot_2) >>=R (\lam t =>
+    \let! tmp0_safe_receiver : Maybe TreeNode => t \in
+    \let k (v : Maybe Int32) : Result (Maybe Int32) => pureR {Maybe Int32} v \in
     if (isNothing tmp0_safe_receiver) (k nothing) (
-      smartCast tmp0_safe_receiver >>= (\lam t'19 =>
-      getField cInt t'19 0 >>= (\lam t'20 =>
-      k (just t'20)))
-    ))))))))))))))))))))
+      smartCastR tmp0_safe_receiver >>=R (\lam t'1 =>
+      k (just (TreeNode.val t'1)))
+    ))
 
--- case2
-\func case2 (fuel : Nat) : KM (Maybe Int32) \elim fuel
-  | 0 => noFuel
+-- case2: tier 0 (changes nothing)
+\func case2 (fuel : Nat) : Result (Maybe Int32) \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 3 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 5 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 1 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_0 2 (just nroot_2) >>= (\lam t'4 =>
-    TreeNode.new fuel 6 >>= (\lam t'5 =>
-    \let! nroot_3 : Ref => t'5 \in
-    setField (cNull cRef) nroot_1 1 (just nroot_3) >>= (\lam t'6 =>
-    TreeNode.new fuel 2 >>= (\lam t'7 =>
-    \let! nroot_4 : Ref => t'7 \in
-    setField (cNull cRef) nroot_1 2 (just nroot_4) >>= (\lam t'8 =>
-    TreeNode.new fuel 0 >>= (\lam t'9 =>
-    \let! nroot_5 : Ref => t'9 \in
-    setField (cNull cRef) nroot_2 1 (just nroot_5) >>= (\lam t'10 =>
-    TreeNode.new fuel 8 >>= (\lam t'11 =>
-    \let! nroot_6 : Ref => t'11 \in
-    setField (cNull cRef) nroot_2 2 (just nroot_6) >>= (\lam t'12 =>
-    TreeNode.new fuel 7 >>= (\lam t'13 =>
-    \let! nroot_7 : Ref => t'13 \in
-    setField (cNull cRef) nroot_4 1 (just nroot_7) >>= (\lam t'14 =>
-    TreeNode.new fuel 4 >>= (\lam t'15 =>
-    \let! nroot_8 : Ref => t'15 \in
-    setField (cNull cRef) nroot_4 2 (just nroot_8) >>= (\lam t'16 =>
-    Solution.new fuel >>= (\lam t'17 =>
-    Solution.lowestCommonAncestor fuel t'17 (just nroot_0) (just nroot_1) (just nroot_8) >>= (\lam t'18 =>
-    \let! tmp0_safe_receiver : Maybe Ref => t'18 \in
-    \let k (v : Maybe Int32) : KM (Maybe Int32) => pure {Maybe Int32} v \in
+    \let! nroot_8 : TreeNode => mkTreeNode 4 nothing nothing \in
+    \let! nroot_7 : TreeNode => mkTreeNode 7 nothing nothing \in
+    \let! nroot_6 : TreeNode => mkTreeNode 8 nothing nothing \in
+    \let! nroot_5 : TreeNode => mkTreeNode 0 nothing nothing \in
+    \let! nroot_4 : TreeNode => mkTreeNode 2 (just nroot_7) (just nroot_8) \in
+    \let! nroot_3 : TreeNode => mkTreeNode 6 nothing nothing \in
+    \let! nroot_2 : TreeNode => mkTreeNode 1 (just nroot_5) (just nroot_6) \in
+    \let! nroot_1 : TreeNode => mkTreeNode 5 (just nroot_3) (just nroot_4) \in
+    \let! nroot_0 : TreeNode => mkTreeNode 3 (just nroot_1) (just nroot_2) \in
+    Solution.lowestCommonAncestor fuel mkSolution (just nroot_0) (just nroot_1) (just nroot_8) >>=R (\lam t =>
+    \let! tmp0_safe_receiver : Maybe TreeNode => t \in
+    \let k (v : Maybe Int32) : Result (Maybe Int32) => pureR {Maybe Int32} v \in
     if (isNothing tmp0_safe_receiver) (k nothing) (
-      smartCast tmp0_safe_receiver >>= (\lam t'19 =>
-      getField cInt t'19 0 >>= (\lam t'20 =>
-      k (just t'20)))
-    ))))))))))))))))))))
+      smartCastR tmp0_safe_receiver >>=R (\lam t'1 =>
+      k (just (TreeNode.val t'1)))
+    ))
 
--- case3
-\func case3 (fuel : Nat) : KM (Maybe Int32) \elim fuel
-  | 0 => noFuel
+-- case3: tier 0 (changes nothing)
+\func case3 (fuel : Nat) : Result (Maybe Int32) \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 1 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 2 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    Solution.new fuel >>= (\lam t'3 =>
-    Solution.lowestCommonAncestor fuel t'3 (just nroot_0) (just nroot_0) (just nroot_1) >>= (\lam t'4 =>
-    \let! tmp0_safe_receiver : Maybe Ref => t'4 \in
-    \let k (v : Maybe Int32) : KM (Maybe Int32) => pure {Maybe Int32} v \in
+    \let! nroot_1 : TreeNode => mkTreeNode 2 nothing nothing \in
+    \let! nroot_0 : TreeNode => mkTreeNode 1 (just nroot_1) nothing \in
+    Solution.lowestCommonAncestor fuel mkSolution (just nroot_0) (just nroot_0) (just nroot_1) >>=R (\lam t =>
+    \let! tmp0_safe_receiver : Maybe TreeNode => t \in
+    \let k (v : Maybe Int32) : Result (Maybe Int32) => pureR {Maybe Int32} v \in
     if (isNothing tmp0_safe_receiver) (k nothing) (
-      smartCast tmp0_safe_receiver >>= (\lam t'5 =>
-      getField cInt t'5 0 >>= (\lam t'6 =>
-      k (just t'6)))
-    ))))))
+      smartCastR tmp0_safe_receiver >>=R (\lam t'1 =>
+      k (just (TreeNode.val t'1)))
+    ))
 
--- case4
-\func case4 (fuel : Nat) : KM (Maybe Int32) \elim fuel
-  | 0 => noFuel
+-- case4: tier 0 (changes nothing)
+\func case4 (fuel : Nat) : Result (Maybe Int32) \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 6 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 2 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 8 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_0 2 (just nroot_2) >>= (\lam t'4 =>
-    TreeNode.new fuel 0 >>= (\lam t'5 =>
-    \let! nroot_3 : Ref => t'5 \in
-    setField (cNull cRef) nroot_1 1 (just nroot_3) >>= (\lam t'6 =>
-    TreeNode.new fuel 4 >>= (\lam t'7 =>
-    \let! nroot_4 : Ref => t'7 \in
-    setField (cNull cRef) nroot_1 2 (just nroot_4) >>= (\lam t'8 =>
-    TreeNode.new fuel 7 >>= (\lam t'9 =>
-    \let! nroot_5 : Ref => t'9 \in
-    setField (cNull cRef) nroot_2 1 (just nroot_5) >>= (\lam t'10 =>
-    TreeNode.new fuel 9 >>= (\lam t'11 =>
-    \let! nroot_6 : Ref => t'11 \in
-    setField (cNull cRef) nroot_2 2 (just nroot_6) >>= (\lam t'12 =>
-    TreeNode.new fuel 3 >>= (\lam t'13 =>
-    \let! nroot_7 : Ref => t'13 \in
-    setField (cNull cRef) nroot_4 1 (just nroot_7) >>= (\lam t'14 =>
-    TreeNode.new fuel 5 >>= (\lam t'15 =>
-    \let! nroot_8 : Ref => t'15 \in
-    setField (cNull cRef) nroot_4 2 (just nroot_8) >>= (\lam t'16 =>
-    Solution.new fuel >>= (\lam t'17 =>
-    Solution.lowestCommonAncestor fuel t'17 (just nroot_0) (just nroot_1) (just nroot_4) >>= (\lam t'18 =>
-    \let! tmp0_safe_receiver : Maybe Ref => t'18 \in
-    \let k (v : Maybe Int32) : KM (Maybe Int32) => pure {Maybe Int32} v \in
+    \let! nroot_8 : TreeNode => mkTreeNode 5 nothing nothing \in
+    \let! nroot_7 : TreeNode => mkTreeNode 3 nothing nothing \in
+    \let! nroot_6 : TreeNode => mkTreeNode 9 nothing nothing \in
+    \let! nroot_5 : TreeNode => mkTreeNode 7 nothing nothing \in
+    \let! nroot_4 : TreeNode => mkTreeNode 4 (just nroot_7) (just nroot_8) \in
+    \let! nroot_3 : TreeNode => mkTreeNode 0 nothing nothing \in
+    \let! nroot_2 : TreeNode => mkTreeNode 8 (just nroot_5) (just nroot_6) \in
+    \let! nroot_1 : TreeNode => mkTreeNode 2 (just nroot_3) (just nroot_4) \in
+    \let! nroot_0 : TreeNode => mkTreeNode 6 (just nroot_1) (just nroot_2) \in
+    Solution.lowestCommonAncestor fuel mkSolution (just nroot_0) (just nroot_1) (just nroot_4) >>=R (\lam t =>
+    \let! tmp0_safe_receiver : Maybe TreeNode => t \in
+    \let k (v : Maybe Int32) : Result (Maybe Int32) => pureR {Maybe Int32} v \in
     if (isNothing tmp0_safe_receiver) (k nothing) (
-      smartCast tmp0_safe_receiver >>= (\lam t'19 =>
-      getField cInt t'19 0 >>= (\lam t'20 =>
-      k (just t'20)))
-    ))))))))))))))))))))
+      smartCastR tmp0_safe_receiver >>=R (\lam t'1 =>
+      k (just (TreeNode.val t'1)))
+    ))
 
--- case5
-\func case5 (fuel : Nat) : KM (Maybe Int32) \elim fuel
-  | 0 => noFuel
+-- case5: tier 0 (changes nothing)
+\func case5 (fuel : Nat) : Result (Maybe Int32) \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 6 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 2 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 8 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_0 2 (just nroot_2) >>= (\lam t'4 =>
-    TreeNode.new fuel 0 >>= (\lam t'5 =>
-    \let! nroot_3 : Ref => t'5 \in
-    setField (cNull cRef) nroot_1 1 (just nroot_3) >>= (\lam t'6 =>
-    TreeNode.new fuel 4 >>= (\lam t'7 =>
-    \let! nroot_4 : Ref => t'7 \in
-    setField (cNull cRef) nroot_1 2 (just nroot_4) >>= (\lam t'8 =>
-    TreeNode.new fuel 7 >>= (\lam t'9 =>
-    \let! nroot_5 : Ref => t'9 \in
-    setField (cNull cRef) nroot_2 1 (just nroot_5) >>= (\lam t'10 =>
-    TreeNode.new fuel 9 >>= (\lam t'11 =>
-    \let! nroot_6 : Ref => t'11 \in
-    setField (cNull cRef) nroot_2 2 (just nroot_6) >>= (\lam t'12 =>
-    TreeNode.new fuel 3 >>= (\lam t'13 =>
-    \let! nroot_7 : Ref => t'13 \in
-    setField (cNull cRef) nroot_4 1 (just nroot_7) >>= (\lam t'14 =>
-    TreeNode.new fuel 5 >>= (\lam t'15 =>
-    \let! nroot_8 : Ref => t'15 \in
-    setField (cNull cRef) nroot_4 2 (just nroot_8) >>= (\lam t'16 =>
-    Solution.new fuel >>= (\lam t'17 =>
-    Solution.lowestCommonAncestor fuel t'17 (just nroot_0) (just nroot_3) (just nroot_8) >>= (\lam t'18 =>
-    \let! tmp0_safe_receiver : Maybe Ref => t'18 \in
-    \let k (v : Maybe Int32) : KM (Maybe Int32) => pure {Maybe Int32} v \in
+    \let! nroot_8 : TreeNode => mkTreeNode 5 nothing nothing \in
+    \let! nroot_7 : TreeNode => mkTreeNode 3 nothing nothing \in
+    \let! nroot_6 : TreeNode => mkTreeNode 9 nothing nothing \in
+    \let! nroot_5 : TreeNode => mkTreeNode 7 nothing nothing \in
+    \let! nroot_4 : TreeNode => mkTreeNode 4 (just nroot_7) (just nroot_8) \in
+    \let! nroot_3 : TreeNode => mkTreeNode 0 nothing nothing \in
+    \let! nroot_2 : TreeNode => mkTreeNode 8 (just nroot_5) (just nroot_6) \in
+    \let! nroot_1 : TreeNode => mkTreeNode 2 (just nroot_3) (just nroot_4) \in
+    \let! nroot_0 : TreeNode => mkTreeNode 6 (just nroot_1) (just nroot_2) \in
+    Solution.lowestCommonAncestor fuel mkSolution (just nroot_0) (just nroot_3) (just nroot_8) >>=R (\lam t =>
+    \let! tmp0_safe_receiver : Maybe TreeNode => t \in
+    \let k (v : Maybe Int32) : Result (Maybe Int32) => pureR {Maybe Int32} v \in
     if (isNothing tmp0_safe_receiver) (k nothing) (
-      smartCast tmp0_safe_receiver >>= (\lam t'19 =>
-      getField cInt t'19 0 >>= (\lam t'20 =>
-      k (just t'20)))
-    ))))))))))))))))))))
+      smartCastR tmp0_safe_receiver >>=R (\lam t'1 =>
+      k (just (TreeNode.val t'1)))
+    ))
 
--- case6
-\func case6 (fuel : Nat) : KM (Maybe Int32) \elim fuel
-  | 0 => noFuel
+-- case6: tier 0 (changes nothing)
+\func case6 (fuel : Nat) : Result (Maybe Int32) \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 6 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 2 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 8 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_0 2 (just nroot_2) >>= (\lam t'4 =>
-    TreeNode.new fuel 0 >>= (\lam t'5 =>
-    \let! nroot_3 : Ref => t'5 \in
-    setField (cNull cRef) nroot_1 1 (just nroot_3) >>= (\lam t'6 =>
-    TreeNode.new fuel 4 >>= (\lam t'7 =>
-    \let! nroot_4 : Ref => t'7 \in
-    setField (cNull cRef) nroot_1 2 (just nroot_4) >>= (\lam t'8 =>
-    TreeNode.new fuel 7 >>= (\lam t'9 =>
-    \let! nroot_5 : Ref => t'9 \in
-    setField (cNull cRef) nroot_2 1 (just nroot_5) >>= (\lam t'10 =>
-    TreeNode.new fuel 9 >>= (\lam t'11 =>
-    \let! nroot_6 : Ref => t'11 \in
-    setField (cNull cRef) nroot_2 2 (just nroot_6) >>= (\lam t'12 =>
-    TreeNode.new fuel 3 >>= (\lam t'13 =>
-    \let! nroot_7 : Ref => t'13 \in
-    setField (cNull cRef) nroot_4 1 (just nroot_7) >>= (\lam t'14 =>
-    TreeNode.new fuel 5 >>= (\lam t'15 =>
-    \let! nroot_8 : Ref => t'15 \in
-    setField (cNull cRef) nroot_4 2 (just nroot_8) >>= (\lam t'16 =>
-    Solution.new fuel >>= (\lam t'17 =>
-    Solution.lowestCommonAncestor fuel t'17 (just nroot_0) (just nroot_7) (just nroot_6) >>= (\lam t'18 =>
-    \let! tmp0_safe_receiver : Maybe Ref => t'18 \in
-    \let k (v : Maybe Int32) : KM (Maybe Int32) => pure {Maybe Int32} v \in
+    \let! nroot_8 : TreeNode => mkTreeNode 5 nothing nothing \in
+    \let! nroot_7 : TreeNode => mkTreeNode 3 nothing nothing \in
+    \let! nroot_6 : TreeNode => mkTreeNode 9 nothing nothing \in
+    \let! nroot_5 : TreeNode => mkTreeNode 7 nothing nothing \in
+    \let! nroot_4 : TreeNode => mkTreeNode 4 (just nroot_7) (just nroot_8) \in
+    \let! nroot_3 : TreeNode => mkTreeNode 0 nothing nothing \in
+    \let! nroot_2 : TreeNode => mkTreeNode 8 (just nroot_5) (just nroot_6) \in
+    \let! nroot_1 : TreeNode => mkTreeNode 2 (just nroot_3) (just nroot_4) \in
+    \let! nroot_0 : TreeNode => mkTreeNode 6 (just nroot_1) (just nroot_2) \in
+    Solution.lowestCommonAncestor fuel mkSolution (just nroot_0) (just nroot_7) (just nroot_6) >>=R (\lam t =>
+    \let! tmp0_safe_receiver : Maybe TreeNode => t \in
+    \let k (v : Maybe Int32) : Result (Maybe Int32) => pureR {Maybe Int32} v \in
     if (isNothing tmp0_safe_receiver) (k nothing) (
-      smartCast tmp0_safe_receiver >>= (\lam t'19 =>
-      getField cInt t'19 0 >>= (\lam t'20 =>
-      k (just t'20)))
-    ))))))))))))))))))))
+      smartCastR tmp0_safe_receiver >>=R (\lam t'1 =>
+      k (just (TreeNode.val t'1)))
+    ))

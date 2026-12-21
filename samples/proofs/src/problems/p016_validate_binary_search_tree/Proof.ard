@@ -1,43 +1,40 @@
 -- | Proof of the contracts of `Solution.isValidBST` and its helper
 -- (samples/problems/016_validate_binary_search_tree/Solution.kt).
 --
--- kt2ard generates, next to the code (library `kt2ard-samples`), the goals of each function with a
+-- Both functions are of tier 0 (they change nothing) and `TreeNode` is a value class, so the code is
+-- a function of the tree as a value, and so are the goals: no heap appears anywhere. kt2ard
+-- generates, next to the code (library `kt2ard-samples`), the goals of each function with a
 -- contract: one plain proposition per path to a return, `retL` for the return at line L. It also
 -- generates `<fun>-sound`, which proves the contract from the goals. This file proves the goals:
 --
--- 1. the helper, `isValidBST'2`, returns `bstIn left' right' t` for the tree `t` at `node`: every
---    goal is one case of `bstIn` (a bound check fails, or the result is that of the subtrees);
--- 2. `isValidBST` returns `validBST t`, because `bstIn nothing nothing` is `validBST` (pure
+-- 1. the helper, `isValidBST'2`, returns `bstIn left' right' node`: every goal is one case of
+--    `bstIn` (a bound check fails, or the result is that of the subtrees);
+-- 2. `isValidBST` returns `validBST root`, because `bstIn nothing nothing` is `validBST` (pure
 --    reasoning about trees, using transitivity of `<`).
 \import Kt.Base
 \import Kt.Int32
-\import Kt.Heap
-\import Kt.Spec
+\import Kt.Pure
 \import Kt.Lemmas
 \import problems.p016_validate_binary_search_tree.Solution
 
 -- 1. The helper
 
--- | The tree at a node whose reference is known.
-\func at-just {heap : Heap} {p : Ref} {t : Tree} (tr : NodeTree heap (just p) t)
-  : \Sigma (l rr : Tree) (t = bin l (intField heap p 0) rr) (NodeTree heap (refField heap p 1) l) (NodeTree heap (refField heap p 2) rr) \elim t, tr
-  | bin l v rr, binAt val tl tr => (l, rr, pmap (\lam x => bin l x rr) (inv val), tl, tr)
-
-\func at-nothing {heap : Heap} {t : Tree} (tr : NodeTree heap nothing t) : t = tip \elim t, tr
-  | tip, tipAt => idp
-
 \func is-nothing {A : \Type} {m : Maybe A} (c : isNothing m = true) : m = nothing \elim m
   | nothing => idp
   | just _ => absurd (false/=true c)
 
--- | The helper's postcondition at node `p`, from its value for each pair of subtrees.
-\func on-node {heap : Heap} {node : Maybe Ref} {p : Ref} (q : node = just p) {lo hi : Maybe Int32} {r : Bool}
-  (f : \Pi (l rr : Tree) -> NodeTree heap (refField heap p 1) l -> NodeTree heap (refField heap p 2) rr
-         -> r = bstIn lo hi (bin l (intField heap p 0) rr))
-  : Solution.isValidBST'2-post node lo hi heap r heap
-  => \lam t tr => \case at-just (transport (\lam n => NodeTree heap n t) q tr) \with {
-    | (l, rr, tq, tl, trr) => f l rr tl trr *> pmap (bstIn lo hi) (inv tq)
-  }
+-- | `bstIn` at a node, by its fields.
+\func bstIn-node (lo hi : Maybe Int32) (n : TreeNode)
+  : bstIn lo hi (just n) = above lo (TreeNode.val n) and (below hi (TreeNode.val n)
+      and (bstIn lo (just (TreeNode.val n)) (TreeNode.left n) and bstIn (just (TreeNode.val n)) hi (TreeNode.right n))) \elim n
+  | mkTreeNode v l r => idp
+
+-- | The helper's postcondition at the node `n`, from the value of `bstIn` there.
+\func on-node {node : Maybe TreeNode} {n : TreeNode} (q : node = just n) {lo hi : Maybe Int32} {r : Bool}
+  (f : r = above lo (TreeNode.val n) and (below hi (TreeNode.val n)
+      and (bstIn lo (just (TreeNode.val n)) (TreeNode.left n) and bstIn (just (TreeNode.val n)) hi (TreeNode.right n))))
+  : Solution.isValidBST'2-post node lo hi r
+  => f *> inv (bstIn-node lo hi n) *> pmap (bstIn lo hi) (inv q)
 
 -- | The outcome of the bound checks `left != null && v <= left` and `right != null && v >= right`.
 \func lo-none {lo : Maybe Int32} {v : Int32} (c : not (isNothing lo) = false) : above lo v = true \elim lo
@@ -73,49 +70,62 @@
   | false, _ => absurd (false/=true px)
   | true, false => absurd (false/=true py)
 
-\func subtrees {heap : Heap} {node : Maybe Ref} {lo hi : Maybe Int32} {p : Ref} (q : node = just p)
-  (a : above lo (intField heap p 0) = true) (b : below hi (intField heap p 0) = true)
-  {r1 : Bool} (post1 : Solution.isValidBST'2-post (refField heap p 1) lo (just (intField heap p 0)) heap r1 heap)
-  {r : Bool} (rest : \Pi (rr : Tree) -> NodeTree heap (refField heap p 2) rr -> r = r1 and bstIn (just (intField heap p 0)) hi rr)
-  : Solution.isValidBST'2-post node lo hi heap r heap
-  => on-node q (\lam l rr tl tr => rest rr tr *> pmap (\lam z => z and bstIn (just (intField heap p 0)) hi rr) (post1 l tl)
-                                     *> inv (and3 (bstIn (just (intField heap p 0)) hi rr) a b))
-
 -- | The left subtree is a BST in its bounds, and the result is the right subtree's.
-\func both {heap : Heap} {node : Maybe Ref} {lo hi : Maybe Int32} {p : Ref} (q : node = just p)
-  (a : above lo (intField heap p 0) = true) (b : below hi (intField heap p 0) = true)
-  {r1 : Bool} (post1 : Solution.isValidBST'2-post (refField heap p 1) lo (just (intField heap p 0)) heap r1 heap) (c : r1 = true)
-  {r2 : Bool} (post2 : Solution.isValidBST'2-post (refField heap p 2) (just (intField heap p 0)) hi heap r2 heap)
-  : Solution.isValidBST'2-post node lo hi heap r2 heap
-  => subtrees q a b post1 (\lam rr tr => post2 rr tr *> pmap (\lam z => z and bstIn (just (intField heap p 0)) hi rr) (inv c))
+\func both {node : Maybe TreeNode} {lo hi : Maybe Int32} {n : TreeNode} (q : node = just n)
+  (a : above lo (TreeNode.val n) = true) (b : below hi (TreeNode.val n) = true)
+  {r1 : Bool} (post1 : Solution.isValidBST'2-post (TreeNode.left n) lo (just (TreeNode.val n)) r1) (c : r1 = true)
+  {r2 : Bool} (post2 : Solution.isValidBST'2-post (TreeNode.right n) (just (TreeNode.val n)) hi r2)
+  : Solution.isValidBST'2-post node lo hi r2
+  => \let Y => bstIn (just (TreeNode.val n)) hi (TreeNode.right n)
+     \in on-node q (post2 *> inv (pmap (\lam z => z and Y) (inv post1 *> c)) *> inv (and3 Y a b))
 
 -- | The left subtree is not: false, without looking right.
-\func left-fails {heap : Heap} {node : Maybe Ref} {lo hi : Maybe Int32} {p : Ref} (q : node = just p)
-  (a : above lo (intField heap p 0) = true) (b : below hi (intField heap p 0) = true)
-  {r1 : Bool} (post1 : Solution.isValidBST'2-post (refField heap p 1) lo (just (intField heap p 0)) heap r1 heap) (c : r1 = false)
-  : Solution.isValidBST'2-post node lo hi heap false heap
-  => subtrees q a b post1 (\lam rr _ => pmap (\lam z => z and bstIn (just (intField heap p 0)) hi rr) (inv c))
+\func left-fails {node : Maybe TreeNode} {lo hi : Maybe Int32} {n : TreeNode} (q : node = just n)
+  (a : above lo (TreeNode.val n) = true) (b : below hi (TreeNode.val n) = true)
+  {r1 : Bool} (post1 : Solution.isValidBST'2-post (TreeNode.left n) lo (just (TreeNode.val n)) r1) (c : r1 = false)
+  : Solution.isValidBST'2-post node lo hi false
+  => \let Y => bstIn (just (TreeNode.val n)) hi (TreeNode.right n)
+     \in on-node q (inv (pmap (\lam z => z and Y) (inv post1 *> c)) *> inv (and3 Y a b))
 
 \func helper-goals : Solution.isValidBST'2-goals \cowith
   -- node == null: the empty tree
-  | ret58 c => \lam t tr => inv (pmap (bstIn _ _) (at-nothing (transport (\lam n => NodeTree _ n t) (is-nothing c) tr)))
+  | ret64 c => pmap (bstIn _ _) (inv (is-nothing c))
   -- a bound check fails
-  | ret59 _ _ q lq c => on-node q (\lam l rr _ _ => inv (first-false _ (lo-bad lq c)))
-  | ret60 _ _ q _ _ _ hq w => on-node q (\lam l rr _ _ => inv (second-false _ (hi-bad hq w)))
-  | ret60'1 _ _ _ q hq w => on-node q (\lam l rr _ _ => inv (second-false _ (hi-bad hq w)))
+  | ret65 _ _ q lq c => on-node q (inv (first-false _ (lo-bad lq c)))
+  | ret66 _ _ q _ _ _ hq w => on-node q (inv (second-false _ (hi-bad hq w)))
+  | ret66'1 _ _ _ q hq w => on-node q (inv (second-false _ (hi-bad hq w)))
   -- both pass, for each way of passing them
-  | ret61 _ _ q lq c _ hq w post1 c1 post2 => both q (lo-ok lq c) (hi-ok hq w) post1 c1 post2
-  | ret61'1 _ _ q lq c _ hq w post1 c1 => left-fails q (lo-ok lq c) (hi-ok hq w) post1 c1
-  | ret61'2 _ _ q lq c h post1 c1 post2 => both q (lo-ok lq c) (hi-none h) post1 c1 post2
-  | ret61'3 _ _ q lq c h post1 c1 => left-fails q (lo-ok lq c) (hi-none h) post1 c1
-  | ret61'4 _ l _ q hq w post1 c1 post2 => both q (lo-none l) (hi-ok hq w) post1 c1 post2
-  | ret61'5 _ l _ q hq w post1 c1 => left-fails q (lo-none l) (hi-ok hq w) post1 c1
-  | ret61'6 _ l h q post1 c1 post2 => both q (lo-none l) (hi-none h) post1 c1 post2
-  | ret61'7 _ l h q post1 c1 => left-fails q (lo-none l) (hi-none h) post1 c1
+  | ret67 _ _ q lq c _ hq w post1 c1 post2 => both q (lo-ok lq c) (hi-ok hq w) post1 c1 post2
+  | ret67'1 _ _ q lq c _ hq w post1 c1 => left-fails q (lo-ok lq c) (hi-ok hq w) post1 c1
+  | ret67'2 _ _ q lq c h post1 c1 post2 => both q (lo-ok lq c) (hi-none h) post1 c1 post2
+  | ret67'3 _ _ q lq c h post1 c1 => left-fails q (lo-ok lq c) (hi-none h) post1 c1
+  | ret67'4 _ l _ q hq w post1 c1 post2 => both q (lo-none l) (hi-ok hq w) post1 c1 post2
+  | ret67'5 _ l _ q hq w post1 c1 => left-fails q (lo-none l) (hi-ok hq w) post1 c1
+  | ret67'6 _ l h q post1 c1 post2 => both q (lo-none l) (hi-none h) post1 c1 post2
+  | ret67'7 _ l h q post1 c1 => left-fails q (lo-none l) (hi-none h) post1 c1
 
 \func isValidBST'2-proof : Solution.isValidBST'2-contract => Solution.isValidBST'2-sound helper-goals
 
 -- 2. Without bounds, `bstIn` is the problem's definition
+
+\func everyValue-true (t : Maybe TreeNode) : everyValue t (\lam _ => true) = true \elim t
+  | nothing => idp
+  | just (mkTreeNode v l r) => true-and (true-and idp (everyValue-true l)) (everyValue-true r)
+
+-- | If every value satisfies `p` and `q`, and those imply `s`, every value satisfies `s`.
+\func everyValue-combine {t : Maybe TreeNode} {p q s : Int32 -> Bool}
+  (f : \Pi (x : Int32) -> p x = true -> q x = true -> s x = true)
+  (a : everyValue t p = true) (b : everyValue t q = true) : everyValue t s = true \elim t
+  | nothing => idp
+  | just (mkTreeNode v l r) => \case and-true a, and-true b \with {
+    | (a1, ar), (b1, br) => \case and-true a1, and-true b1 \with {
+      | (av, al), (bv, bl) => true-and (true-and (f v av bv) (everyValue-combine f al bl)) (everyValue-combine f ar br)
+    }
+  }
+
+\func everyValue-mono {t : Maybe TreeNode} {p q : Int32 -> Bool} (f : \Pi (x : Int32) -> p x = true -> q x = true)
+  (a : everyValue t p = true) : everyValue t q = true
+  => everyValue-combine (\lam x px _ => f x px) a a
 
 \func inRange (lo hi : Maybe Int32) (x : Int32) : Bool => above lo x and below hi x
 
@@ -128,43 +138,43 @@
   | just c => ilt-trans xv bv
 
 -- | Bounds respected by the recursion are respected by every value, and the tree is a valid BST.
-\func bstIn-sound {lo hi : Maybe Int32} (t : Tree) (h : bstIn lo hi t = true)
-  : \Sigma (allValues t (inRange lo hi) = true) (validBST t = true) \elim t
-  | tip => (idp, idp)
-  | bin l v r => \case and-true h \with {
+\func bstIn-sound {lo hi : Maybe Int32} (t : Maybe TreeNode) (h : bstIn lo hi t = true)
+  : \Sigma (everyValue t (inRange lo hi) = true) (validBST t = true) \elim t
+  | nothing => (idp, idp)
+  | just (mkTreeNode v l r) => \case and-true h \with {
     | (av, h1) => \case and-true h1 \with {
       | (bv, h2) => \case and-true h2 \with {
         | (lt, rt) => \case bstIn-sound l lt, bstIn-sound r rt \with {
           | (alL, vL), (alR, vR) =>
             (true-and (true-and (true-and av bv)
-                (allValues-mono (\lam x px => \case and-true px \with { | (pa, pb) => true-and pa (below-trans bv pb) }) alL))
-                (allValues-mono (\lam x px => \case and-true px \with { | (pa, pb) => true-and (above-trans av pa) pb }) alR),
+                (everyValue-mono (\lam x px => \case and-true px \with { | (pa, pb) => true-and pa (below-trans bv pb) }) alL))
+                (everyValue-mono (\lam x px => \case and-true px \with { | (pa, pb) => true-and (above-trans av pa) pb }) alR),
              true-and (true-and (true-and
-                (allValues-mono (\lam x px => (and-true px).2) alL)
-                (allValues-mono (\lam x px => (and-true px).1) alR)) vL) vR)
+                (everyValue-mono (\lam x px => (and-true px).2) alL)
+                (everyValue-mono (\lam x px => (and-true px).1) alR)) vL) vR)
         }
       }
     }
   }
 
-\func bstIn-complete {lo hi : Maybe Int32} (t : Tree) (a : allValues t (inRange lo hi) = true) (vt : validBST t = true)
+\func bstIn-complete {lo hi : Maybe Int32} (t : Maybe TreeNode) (a : everyValue t (inRange lo hi) = true) (vt : validBST t = true)
   : bstIn lo hi t = true \elim t
-  | tip => idp
-  | bin l v r => \case and-true a, and-true vt \with {
+  | nothing => idp
+  | just (mkTreeNode v l r) => \case and-true a, and-true vt \with {
     | (a1, aR), (v1, vR) => \case and-true a1, and-true v1 \with {
       | (iv, aL), (v2, vL) => \case and-true iv, and-true v2 \with {
         | (av, bv), (lA, rB) =>
           true-and av (true-and bv (true-and
-            (bstIn-complete l (allValues-combine (\lam x p q => true-and (and-true p).1 q) aL lA) vL)
-            (bstIn-complete r (allValues-combine (\lam x p q => true-and q (and-true p).2) aR rB) vR)))
+            (bstIn-complete l (everyValue-combine (\lam x p q => true-and (and-true p).1 q) aL lA) vL)
+            (bstIn-complete r (everyValue-combine (\lam x p q => true-and q (and-true p).2) aR rB) vR)))
       }
     }
   }
 
-\func bstIn-valid (t : Tree) : bstIn nothing nothing t = validBST t
-  => bool-ext (\lam h => (bstIn-sound t h).2) (\lam h => bstIn-complete t (allValues-true t) h)
+\func bstIn-valid (t : Maybe TreeNode) : bstIn nothing nothing t = validBST t
+  => bool-ext (\lam h => (bstIn-sound t h).2) (\lam h => bstIn-complete t (everyValue-true t) h)
 
 \func main-goals : Solution.isValidBST-goals \cowith
-  | ret51 _ post => \lam t tr => post t tr *> bstIn-valid t
+  | ret57 _ post => post *> bstIn-valid _
 
 \func isValidBST-proof : Solution.isValidBST-contract => Solution.isValidBST-sound main-goals isValidBST'2-proof

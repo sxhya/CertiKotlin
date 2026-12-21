@@ -1,7 +1,9 @@
--- | Values, objects, the heap, outcomes and the `KM` monad (AREND_PLAN §3.3–§3.5).
+-- | Values, objects, the heap, outcomes and the `KM` monad (AREND_PLAN §3.3–§3.5), in which tier 2
+-- code runs (see Kt.Pure), and the passage between `KM` and `Result`.
 \import Kt.Base
 \import Kt.Int32
 \import Kt.Trie
+\import Kt.Pure
 
 -- | An object reference: an index into the heap.
 \func Ref => Nat
@@ -77,27 +79,6 @@
 
 \func putObj (h : Heap) (r : Ref) (o : Obj) : Heap \elim h
   | heap n t => mkHeap n (tset t (suc r) (forceObj o))
-
--- | The exceptions the subset can throw (AREND_PLAN §3.3). An exception is only its class.
-\data Exn
-  | ArithmeticException
-  | ArrayIndexOutOfBoundsException
-  | IndexOutOfBoundsException
-  | StringIndexOutOfBoundsException
-  | NullPointerException
-  | NoSuchElementException
-  | IllegalArgumentException
-  | IllegalStateException
-  | NumberFormatException
-  | NegativeArraySizeException
-
--- | Why a run left the modelled semantics. None of these are Kotlin behaviours: each is a state
--- that a well-typed translation can be shown never to reach.
-\data Reason
-  | badTag       -- a heap slot held a value of the wrong kind
-  | dangling     -- a reference to no object, or to an object of the wrong kind
-  | badField     -- an instance without the requested field
-  | unreachable  -- control reached a point Kotlin's type checker rules out
 
 \data Outcome (A : \Type)
   | ok (\strict a : A) (h : Heap)
@@ -197,3 +178,36 @@
   | just (oArr _ n _) => ok (n Nat.mod 4294967296) h
   | _ => unsupported dangling
 }
+
+-- Between `KM` and `Result` (tiers, see Kt.Pure)
+
+-- | How a run of `KM` code ended, without its final heap.
+\func toResult {A : \Type} (o : Outcome A) : Result A \elim o
+  | ok a _ => rOk a
+  | thrown e _ => rThrown e
+  | unsupported r => rUnsupported r
+  | outOfFuel => rOutOfFuel
+
+-- | A tier 1 body: `KM` code on a private heap, which starts empty and is dropped at the end.
+\func runLocal {A : \Type} (m : KM A) : Result A => toResult (m emptyHeap)
+
+-- | A call from `KM` code to a function of tier 0 or 1, which leaves the heap as it is.
+\func liftR {A : \Type} (m : Result A) : KM A => \lam h => \case m \with {
+  | rOk a => ok a h
+  | rThrown e => thrown e h
+  | rUnsupported r => unsupported r
+  | rOutOfFuel => outOfFuel
+}
+
+-- | The contents of a heap array, as a value. `d` must be what the array's kind stores by default.
+\func freeze {A : \Type} (c : Codec A) (d : A) (r : Ref) : KM (Arr A) => \lam h => \case getObj h r \with {
+  | just (oArr _ n es) => \case tmapMaybe c.dec es \with {
+    | just es' => ok (arr d n es') h
+    | nothing => unsupported badTag
+  }
+  | _ => unsupported dangling
+}
+
+-- | A new heap array holding a value. `k` must be the kind whose default is the value's.
+\func thaw {A : \Type} (c : Codec A) (k : ArrKind) (xs : Arr A) : KM Ref \elim xs
+  | arr _ n es => alloc (oArr k n (tmap c.enc es))

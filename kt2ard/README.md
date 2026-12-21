@@ -6,7 +6,8 @@ an Arend backend that translates the IR into Arend code over [kotlin-shared](../
 Status: the core of the subset, roughly what [SnaKt](https://github.com/JetBrains/SnaKt) supports,
 translates. That covers `Int`, `Boolean` and `Char`; locals and assignment; `if` and `when`; `while`
 and `for` over `Int` ranges; `break`, `continue` and early `return`; `?.`, `?:`, `!!` and smart casts;
-final classes with properties; recursion; and primitive arrays. **7 of the 30 samples translate**
+final classes with properties, and value classes as Arend data types; recursion; and primitive
+arrays. Each function is translated by its [effect tier](#effect-tiers). **7 of the 30 samples translate**
 (004, 005, 009, 016, 017, 019, 030), and all 43 of their test cases are proved in Arend. The other 23
 stop with a diagnostic naming the first missing type or model.
 
@@ -26,12 +27,13 @@ ArendBackendPipelinePhase       IR → one Arend module per Kotlin file   (ours)
 |---|---|
 | `Main.kt`, `Kt2Ard.kt` | CLI and programmatic entry points |
 | `pipeline/` | the phase chain; files are written only if translation reported no errors |
-| `backend/ArendBackend.kt` | per-file modules: top-level `\func`s, a `\module` per class with its constructor `new` |
-| `backend/FunctionTranslator.kt` | the translation of function bodies (below) |
+| `backend/ArendBackend.kt` | per-file modules: top-level `\func`s, a data type per value class, a `\module` per other class with its constructor `new` |
+| `backend/Effects.kt` | value classes, and the effect tier of each function |
+| `backend/FunctionTranslator.kt` | the translation of function bodies (below), in heap or pure mode |
 | `backend/Models.kt` | the model table: what each library call means in kotlin-shared |
 | `backend/Contracts.kt` | specifications: reads `preconditions`/`postconditions`, writes `-pre`, `-post` and `-contract` |
 | `backend/Goals.kt` | proof goals for contracts, and the generated proofs of the contracts from them |
-| `backend/Types.kt` | Kotlin types → Arend types and heap codecs |
+| `backend/Types.kt` | Kotlin types → Arend types and heap codecs, per mode |
 | `backend/arend/Ast.kt` | the Arend syntax that is generated, and its printer |
 | `samples/` | the `checkSamples` harness |
 | `spec/certikotlin/spec/Spec.kt` | the Kotlin specification API, bundled into kt2ard |
@@ -43,29 +45,67 @@ fun maxArea(heights: IntArray): Int { ... while (lo < hi) { ...; if (heights[lo]
 ```
 becomes (abridged)
 ```arend
-\func maxArea (fuel : Nat) (this : Ref) (heights : Ref) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- Solution.maxArea: tier 0 (changes nothing)
+\func maxArea (fuel : Nat) (this : Solution) (heights : Arr Int32) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel => ...
-      loop {\Sigma Int32 Int32 Int32} {Int32} fuel (maxArea, lo, hi) (\lam s again =>
+      loopR {\Sigma Int32 Int32 Int32} {Int32} fuel (maxArea, lo, hi) (\lam s again =>
         \let! maxArea'1 : Int32 => s.1 \in ...
-        \case ilt lo'1 hi'1 \with {
-          | true => arrGet cInt heights lo'1 >>= (\lam t => ... again (maxArea'2, lo'2, hi'2))
-          | false => pure {Int32} maxArea'1
-        })
+        if (ilt lo'1 hi'1) (
+          aGet heights lo'1 >>=R (\lam t => ... again (maxArea'2, lo'2, hi'2))
+        ) (pureR {Int32} maxArea'1))
 ```
 
 - **Continuation-passing style.** Each construct receives the code that follows it. Effects become
-  `m >>= (\lam t => ...)`, and `return` is the one construct that ignores what follows. When several
-  branches continue, the continuation is bound once as a join point (`\let k (x : T) : KM R => ...`).
+  `m >>= (\lam t => ...)` (`>>=R` in code without a heap), and `return` is the one construct that
+  ignores what follows. When several branches continue, the continuation is bound once as a join
+  point (`\let k (x : T) : M R => ...`).
 - **Mutable locals are Arend variables, not heap cells.** Each assignment binds a new version
   (`x`, `x'1`, ...). Join points take the variables a construct assigns, and loops carry them as
   explicit state, so proofs about loop counters are about plain values.
-- **Objects live in the heap.** Instances, arrays and (later) collections are references. Every
-  field or array access goes through a codec for the static type, and `T?` is `Maybe T`.
+- **Values and heap objects.** `T?` is `Maybe T`. An instance of a value class is a value of its
+  data type, built with its constructor (`mkTreeNode v l r`) and read with its accessors
+  (`TreeNode.left t`). Arrays are values (`Arr Int32`) in code of tiers 0 and 1, and heap references
+  in heap code, as are instances of other classes. Every heap access goes through a codec for the
+  static type.
 - **Fuel.** Every function eliminates `fuel` at the top, which is also what Arend's termination
   checker needs. Calls and loops receive the decremented value.
 - **Nothing unmodelled.** A call to a library function without an entry in `Models.kt`, or a type
   outside `Types.kt`, is a compile error at its source position, and then nothing is written.
+
+## Effect tiers
+
+What a function does to data its caller can see decides how it is translated (`Effects.kt`,
+SUBSET.md 13.7):
+
+| Tier | What the function may change | Translation |
+|---|---|---|
+| 0 | nothing | `f : ... -> Result R`, a function of values: arrays are `Arr` values, and the code is in the `Result` monad of kotlin-shared's `Kt.Pure` |
+| 1 | only arrays and objects it allocates | the same signature, with a body that runs on a private heap: `runLocal (thaw ... >>= ... freeze ...)` |
+| 2 | its caller's arrays or objects | `f : ... -> KM R`, a function of the heap, as before |
+
+- **Value classes.** A final class whose fields are all `val`s set from primary constructor
+  parameters, with no `init` blocks and with fields of value types (`Int`, `Char`, `Boolean`, value
+  classes, and nullable versions), becomes `\data C | mkC (f1 : T1) ...` with accessors `C.f1` and
+  its member functions in its `\where` block. `==` and `===` on value classes are rejected, since
+  Kotlin compares them by reference and a value has none. The samples' `TreeNode` is one, and so is
+  any `class Solution` without fields.
+- **Inference.** The tiers come from a flow-insensitive analysis of each body, iterated over the
+  whole program: which arrays and heap objects each local may hold (a parameter, a fresh allocation,
+  or unknown), which of them the function changes (writes, stores, or passing them to a parameter
+  that a callee changes), and whether it needs a heap at all. A function is of tier 2 if it may
+  change a parameter's data, may return one of its arguments, or takes or returns an instance of a
+  class that is not a value class. Otherwise it is of tier 1 if it changes what it allocates, works
+  on heap objects or calls a tier 2 function, and of tier 0 if not. An allocated array that nothing
+  changes is a value. The tier is in each function's comment, e.g. `-- Solution.maxGain: tier 2 (may
+  change best)`.
+- **Calls between tiers.** Heap code (tiers 1 and 2) calls a function of tier 0 or 1 through
+  `liftR`, freezing each array argument into a value first and thawing an array result into a new
+  heap array. This is exact: such a callee neither changes its arguments nor keeps them, and its array
+  result is fresh. Code without a heap never calls tier 2, since then it would be of tier 1.
+- **In the samples.** 005, 009, 016, 017 and 030 are of tier 0; 004 (it fills a new array) and
+  019's `maxPathSum` (its helper changes the array it allocates) are of tier 1; 019's `maxGain`, which
+  changes its `best` argument, is of tier 2.
 
 ## Specifications
 
@@ -75,54 +115,61 @@ added to every compilation automatically):
 
 ```kotlin
 @file:ArendDefinitions("""
-\func area (h : Heap) (heights : Ref) (i j : Nat) : Int =>
-  minZ (toZ (intAt h heights i)) (toZ (intAt h heights j)) *Z pos (natSub i j Nat.+ natSub j i)
+\func area (heights : Arr Int32) (i j : Nat) : Int =>
+  minZ (toZ (nth heights i)) (toZ (nth heights j)) *Z pos (natSub i j Nat.+ natSub j i)
 """)
 package problems.p005_container_with_most_water
 
 import certikotlin.spec.*
 
 fun maxArea(heights: IntArray): Int {
-    preconditions("""leN 2 (arrLength heap heights)""", ...)
-    postconditions("""\Pi (i j : Nat) -> ... -> area heap heights i j <=Z toZ result""", ...)
+    preconditions("""leN 2 (alen heights)""", ...)
+    postconditions("""\Pi (i j : Nat) -> ... -> area heights i j <=Z toZ result""", ...)
     ...
 ```
 
 - **Names in scope.** Preconditions can use the parameters, by their names in the generated
-  code, and `heap`, the heap at entry. Postconditions can also use `result` and `heap'`, the heap
-  at exit. A `Bool` expression stands for "is `true`".
-- **Vocabulary.** It comes from kotlin-shared's `Kt.Spec`: `arrLength`/`intAt`, `intField`/`refField`,
-  the unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, ...), and trees (`TreeAt`, `Reach`,
-  `Child`). Problem-specific definitions go in `@file:ArendDefinitions`, which is copied into the
-  generated module. Each class gets its field indices as `C.<property>-field`.
+  code, and postconditions also `result`. For a function of tier 2 they can also use `heap`, the
+  heap at entry, and postconditions `heap'`, the heap at exit; functions of tiers 0 and 1 have no
+  heap. A `Bool` expression stands for "is `true`".
+- **Vocabulary.** Arrays of tiers 0 and 1 are read with `alen` and `nth` (`Kt.Pure`), and value
+  classes are their data types, matched on their constructors (`just (mkTreeNode v l r)`).
+  kotlin-shared's `Kt.Spec` has the unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, ...)
+  and, for heap data in tier 2, `arrLength`/`intAt`, `intField`/`refField` and trees (`TreeAt`,
+  `Reach`, `Child`). Problem-specific definitions go in `@file:ArendDefinitions`, which is copied into
+  the generated module. Each class whose instances live in the heap gets its field indices as
+  `C.<property>-field`.
 - **Contracts.** For each function `f` with postconditions, kt2ard emits `f-pre` (the
-  preconditions, over the parameters and `heap`), `f-post` (the postconditions, also over `result`
-  and `heap'`), and the statement `f-contract : \Type`: for all fuel, arguments and entry heaps
-  satisfying `f-pre`, if the run returns `ok result heap'`, then `f-post` holds. This is partial
-  correctness: a run that throws, leaves the subset or runs out of fuel promises nothing. The
-  contract does not assume Kotlin's typing of the arguments (which object a reference points to).
-  A caller could not discharge it without a heap invariant, and partial correctness does not need
-  it, because code and specifications read the heap through the same functions.
+  preconditions), `f-post` (the postconditions, also over `result`), and the statement
+  `f-contract : \Type`. For tiers 0 and 1, `f-pre x` and `f-post x result` are over values, and the
+  contract says: for all fuel and arguments satisfying `f-pre`, if `f fuel x = rOk result`, then
+  `f-post` holds. For tier 2 both also take the entry heap, `f-post` the exit heap, and the run is
+  `ok result heap'`. This is partial correctness: a run that throws, leaves the subset or runs out of
+  fuel promises nothing. A tier 2 contract does not assume Kotlin's typing of the arguments (which
+  object a reference points to); code and specifications read the heap through the same functions.
 - **Goals.** For each such function whose code goal generation supports, kt2ard also emits the
   record `f-goals` and the function `f-sound : f-goals -> (contracts of the callees) -> f-contract`.
   This is Rattle's approach, verification conditions: the walk through the generated code is
   generated and checked by Arend, and the user proves only plain propositions. There is one goal per
   path to a return, `retL` (L = the Kotlin line of the return), and one per call to a function with
   preconditions, `preL`. A goal quantifies over what is known on its path:
-  - the arguments and `heap` (implicit), and the preconditions, `pre`;
+  - the arguments, and `heap` for tier 2 (implicit), and the preconditions, `pre`;
   - the outcome of each condition, `cL : <condition> = true` (or `false`);
   - the value of each smart cast or `!!` of `x`, `x!`, with `x!-is : x = just x!`;
   - the result `rL` of each call, with `rL-post`, the callee's postconditions about it.
 
-  Fields read on the way appear as `intField heap p i` and `refField heap p i`. A return goal
-  states `f-post` of the returned value. `f-sound` goes by induction on fuel with the lemmas of
-  `Kt.Lemmas`. It uses `f`'s own contract for recursive calls, and parameters `g-c : g-contract` for
-  other callees, so callees need contracts too (helpers included). Functions that only read the heap
-  also get `f-frame : f ... heap = ok r h' -> h' = heap`. Goals after calling them still talk about
-  the same `heap`, and the user never proves frame conditions. Supported so far: conditions, locals,
-  join points, reads of `Int` and nullable reference fields, smart casts, `!!`, and calls to
-  functions with contracts, mutual recursion excepted. A function with loops, writes or other
-  library calls gets a warning and keeps only its contract.
+  Fields of value classes read on the way appear as accessor applications (`TreeNode.val node!`),
+  and fields of heap objects as `intField heap p i` and `refField heap p i`. A return goal states
+  `f-post` of the returned value. `f-sound` goes by induction on fuel with the lemmas of
+  `Kt.Lemmas` (those for `Result` end in `R`: `bindR-inv`, `ifR-true`, `smartCastR-step`, ...). It
+  uses `f`'s own contract for recursive calls, and parameters `g-c : g-contract` for other callees,
+  so callees need contracts too (helpers included). Functions of tier 2 that only read the heap also
+  get `f-frame : f ... heap = ok r h' -> h' = heap`. Goals after calling them still talk about the
+  same `heap`, and the user never proves frame conditions; functions of tier 0 have no heap to frame.
+  Supported so far: conditions, locals, join points, field reads, smart casts, `!!`, and calls to
+  functions of the same kind (with or without a heap) with contracts, mutual recursion excepted. A
+  function with loops, writes or other library calls, or of tier 1, gets a warning and keeps only
+  its contract.
 - **Proofs.** They live outside the generated code, in the Arend library
   [`samples/proofs`](../samples/proofs), one module `<package>.Proof` per problem. It depends on
   kotlin-shared and on [`samples/kt2ard-samples`](../samples/kt2ard-samples), the generated code,
@@ -130,8 +177,8 @@ fun maxArea(heights: IntArray): Int {
   A proof implements the goal records and applies the generated `-sound` functions:
   ```arend
   \func helper-goals : Solution.isValidBST'2-goals \cowith
-    | ret58 c => ...                                  -- node == null
-    | ret59 _ _ q lq c => ...                         -- the left bound check fails
+    | ret64 c => ...                                  -- node == null
+    | ret65 _ _ q lq c => ...                         -- the left bound check fails
     ...
   \func isValidBST'2-proof : Solution.isValidBST'2-contract => Solution.isValidBST'2-sound helper-goals
   \func isValidBST-proof : Solution.isValidBST-contract => Solution.isValidBST-sound main-goals isValidBST'2-proof
@@ -147,13 +194,15 @@ products, which does not bound every answer, so its postcondition promises the e
 when it fits in 32 bits.
 
 **016's contracts are proved** (`samples/proofs/src/problems/p016_validate_binary_search_tree/Proof.ard`).
-`isValidBST` returns `validBST t`, the problem's definition of a BST, for every tree in the heap.
-Its helper has its own contract: it returns `bstIn left' right' t`, the tree is a BST within the
+Both functions are of tier 0 and `TreeNode` is a value class, so `isValidBST` is a function of the
+tree, and its contract says it returns `validBST root`, the problem's definition of a BST. Its
+helper has its own contract: it returns `bstIn left' right' node`, the tree is a BST within the
 bounds. The helper's 12 goals are each one case of `bstIn` (a bound check fails, or the result is
 that of the subtrees), and the main function's single goal is the pure lemma that `bstIn` without
-bounds is `validBST`, which uses transitivity of `<`. 017's goals are generated, and its proof
-from them checks; the goals themselves are open. The others lack goals: 009 and 019 call helpers
-without contracts, and 004, 005 and 030 use arrays and loops.
+bounds is `validBST`, which uses transitivity of `<`. No goal mentions a heap. 017's goals are
+generated, and its proof from them checks; the goals themselves are open. The others lack goals:
+009 calls a helper without a contract, 019's entry point is of tier 1, and 004, 005 and 030 use
+loops.
 
 ## Usage
 
@@ -188,9 +237,10 @@ The JVM run covers all 30 problems, and every `tests.json` expectation holds.
 
 - **Parsing.** Arend's ANTLR parser takes exponential time on unparenthesised
   `m >>= \lam x => ...` chains: over 60 s at depth 20. The printer always parenthesises the lambda.
-- **Failing tests.** When `run p = v` fails, the CLI's error printer normalises `run p` completely
+- **Failing tests.** When `p = v` fails, the CLI's error printer normalises `p` completely
   (`NormalizationMode.RNF`, under every lambda) and does not terminate. Tests are therefore stated
-  as `sameResult eq (run p) v = true`, which fails in about a second and shows the computed value.
+  as `sameResult eq p v = true` (`run p` for code that needs a heap), which fails in about a second
+  and shows the computed value.
 - **Evaluation speed.** See [kotlin-shared](../kotlin-shared/README.md#evaluation).
 
 ## Compiler version

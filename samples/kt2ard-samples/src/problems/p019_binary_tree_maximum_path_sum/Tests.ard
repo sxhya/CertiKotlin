@@ -4,24 +4,25 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Run
 \import problems.p019_binary_tree_maximum_path_sum.Harness
 
 -- example-1
-\func case1-ok : sameResult ieq (run (case1 1000)) (rOk 6) = true => idp
+\func case1-ok : sameResult ieq (case1 1000) (rOk 6) = true => idp
 
 -- example-2
-\func case2-ok : sameResult ieq (run (case2 1000)) (rOk 42) = true => idp
+\func case2-ok : sameResult ieq (case2 1000) (rOk 42) = true => idp
 
 -- example-3
-\func case3-ok : sameResult ieq (run (case3 1000)) (rOk (neg32 3)) = true => idp
+\func case3-ok : sameResult ieq (case3 1000) (rOk (neg32 3)) = true => idp
 
 -- all-negative
-\func case4-ok : sameResult ieq (run (case4 1000)) (rOk (neg32 1)) = true => idp
+\func case4-ok : sameResult ieq (case4 1000) (rOk (neg32 1)) = true => idp
 
 -- positive-chain
-\func case5-ok : sameResult ieq (run (case5 1000)) (rOk 6) = true => idp
+\func case5-ok : sameResult ieq (case5 1000) (rOk 6) = true => idp
 
 -- skip-negative-child
-\func case6-ok : sameResult ieq (run (case6 1000)) (rOk 2) = true => idp
+\func case6-ok : sameResult ieq (case6 1000) (rOk 2) = true => idp

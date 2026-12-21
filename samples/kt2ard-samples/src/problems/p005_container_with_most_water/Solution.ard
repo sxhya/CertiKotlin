@@ -2,6 +2,7 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Stdlib
@@ -9,67 +10,59 @@
 
 -- Specification definitions from @file:ArendDefinitions in Solution.kt.
 -- The water held by the lines at i and j: min(heights[i], heights[j]) * |i - j| (problem.md).
-\func area (h : Heap) (heights : Ref) (i j : Nat) : Int =>
-  minZ (toZ (intAt h heights i)) (toZ (intAt h heights j)) *Z pos (natSub i j Nat.+ natSub j i)
+\func area (heights : Arr Int32) (i j : Nat) : Int =>
+  minZ (toZ (nth heights i)) (toZ (nth heights j)) *Z pos (natSub i j Nat.+ natSub j i)
 
--- class Solution: class id 1; fields 
-\module Solution \where {
-  -- constructor Solution()
-  \func new (fuel : Nat) : KM Ref \elim fuel
-    | 0 => noFuel
-    | suc fuel =>
-      newInst 1 >>= (\lam this =>
-      pure this)
+-- class Solution: a value class (SUBSET.md 13.7), whose instances are values of this data type
+\data Solution | mkSolution
+  \where {
+    -- Solution.maxArea: tier 0 (changes nothing)
+    \func maxArea (fuel : Nat) (this : Solution) (heights : Arr Int32) : Result Int32 \elim fuel
+      | 0 => noFuelR
+      | suc fuel =>
+        if (aIsEmpty heights) (pureR {Int32} 0) (
+          \let! size : Int32 => aSize heights \in
+          \let! lo : Int32 => 0 \in
+          \let! hi : Int32 => isub size 1 \in
+          \let! maxArea : Int32 => 0 \in
+          loopR {\Sigma Int32 Int32 Int32} {Int32} fuel (maxArea, lo, hi) (
+            \lam s again =>
+              \let! maxArea'1 : Int32 => s.1 \in
+              \let! lo'1 : Int32 => s.2 \in
+              \let! hi'1 : Int32 => s.3 \in
+              if (ilt lo'1 hi'1) (
+                aGet heights lo'1 >>=R (\lam t =>
+                aGet heights hi'1 >>=R (\lam t'1 =>
+                \let! area : Int32 => imul (imin t t'1) (isub hi'1 lo'1) \in
+                \let! maxArea'2 : Int32 => imax maxArea'1 area \in
+                \let k (lo'2 : Int32) (hi'2 : Int32) : Result Int32 => again (maxArea'2, lo'2, hi'2) \in
+                aGet heights lo'1 >>=R (\lam t'2 =>
+                aGet heights hi'1 >>=R (\lam t'3 =>
+                if (ilt t'2 t'3) (
+                  \let! lo'3 : Int32 => iinc lo'1 \in
+                  k lo'3 hi'1
+                ) (
+                  \let! hi'3 : Int32 => idec hi'1 \in
+                  k lo'1 hi'3
+                )))))
+              ) (pureR {Int32} maxArea'1)
+          )
+        )
 
-  -- Solution.maxArea
-  \func maxArea (fuel : Nat) (this : Ref) (heights : Ref) : KM Int32 \elim fuel
-    | 0 => noFuel
-    | suc fuel =>
-      arrIsEmpty heights >>= (\lam t =>
-      if t (pure {Int32} 0) (
-        arrSize heights >>= (\lam t'1 =>
-        \let! size : Int32 => t'1 \in
-        \let! lo : Int32 => 0 \in
-        \let! hi : Int32 => isub size 1 \in
-        \let! maxArea : Int32 => 0 \in
-        loop {\Sigma Int32 Int32 Int32} {Int32} fuel (maxArea, lo, hi) (
-          \lam s again =>
-            \let! maxArea'1 : Int32 => s.1 \in
-            \let! lo'1 : Int32 => s.2 \in
-            \let! hi'1 : Int32 => s.3 \in
-            if (ilt lo'1 hi'1) (
-              arrGet cInt heights lo'1 >>= (\lam t'2 =>
-              arrGet cInt heights hi'1 >>= (\lam t'3 =>
-              \let! area : Int32 => imul (imin t'2 t'3) (isub hi'1 lo'1) \in
-              \let! maxArea'2 : Int32 => imax maxArea'1 area \in
-              \let k (lo'2 : Int32) (hi'2 : Int32) : KM Int32 => again (maxArea'2, lo'2, hi'2) \in
-              arrGet cInt heights lo'1 >>= (\lam t'4 =>
-              arrGet cInt heights hi'1 >>= (\lam t'5 =>
-              if (ilt t'4 t'5) (
-                \let! lo'3 : Int32 => iinc lo'1 \in
-                k lo'3 hi'1
-              ) (
-                \let! hi'3 : Int32 => idec hi'1 \in
-                k lo'1 hi'3
-              )))))
-            ) (pure {Int32} maxArea'1)
-        ))
-      ))
+    -- Preconditions of Solution.maxArea (Solution.kt:14).
+    \func maxArea-pre (heights : Arr Int32) : \Type =>
+      \Sigma (leN 2 (alen heights)) (leN (alen heights) 100000) (\Pi (i : Nat) -> ltN i (alen heights) -> between 0 10000 (nth heights i))
 
-  -- Preconditions of Solution.maxArea (Solution.kt:14), about the entry heap `heap`.
-  \func maxArea-pre (heights : Ref) (heap : Heap) : \Type =>
-    \Sigma (leN 2 (arrLength heap heights)) (leN (arrLength heap heights) 100000) (\Pi (i : Nat) -> ltN i (arrLength heap heights) -> between 0 10000 (intAt heap heights i))
+    -- Postconditions of Solution.maxArea (Solution.kt:14), about its `result`.
+    \func maxArea-post (heights : Arr Int32) (result : Int32) : \Type =>
+      \Sigma (\Pi (i j : Nat) -> ltN i (alen heights) -> ltN j (alen heights) -> not (eqN i j) -> area heights i j <=Z toZ result) (\Sigma (i j : Nat) (ltN i (alen heights)) (ltN j (alen heights)) (not (eqN i j)) (area heights i j = toZ result))
 
-  -- Postconditions of Solution.maxArea (Solution.kt:14), about its `result` and the exit heap `heap'`.
-  \func maxArea-post (heights : Ref) (heap : Heap) (result : Int32) (heap' : Heap) : \Type =>
-    \Sigma (\Pi (i j : Nat) -> ltN i (arrLength heap heights) -> ltN j (arrLength heap heights) -> not (eqN i j) -> area heap heights i j <=Z toZ result) (\Sigma (i j : Nat) (ltN i (arrLength heap heights)) (ltN j (arrLength heap heights)) (not (eqN i j)) (area heap heights i j = toZ result))
-
-  -- Contract of Solution.maxArea: a normal return from a state satisfying the preconditions satisfies
-  -- the postconditions. Prove it as a term of this type.
-  \func maxArea-contract : \Type =>
-    \Pi (fuel : Nat) (this : Ref) (heights : Ref) (heap : Heap)
-        (pre : Solution.maxArea-pre heights heap)
-        {result : Int32} {heap' : Heap}
-        (returns : Solution.maxArea fuel this heights heap = ok result heap')
-    -> Solution.maxArea-post heights heap result heap'
-}
+    -- Contract of Solution.maxArea: a normal return from arguments satisfying the preconditions satisfies
+    -- the postconditions. Prove it as a term of this type.
+    \func maxArea-contract : \Type =>
+      \Pi (fuel : Nat) (this : Solution) (heights : Arr Int32)
+          (pre : Solution.maxArea-pre heights)
+          {result : Int32}
+          (returns : Solution.maxArea fuel this heights = rOk result)
+      -> Solution.maxArea-post heights result
+  }

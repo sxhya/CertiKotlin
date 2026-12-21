@@ -4,24 +4,25 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Run
 \import problems.p016_validate_binary_search_tree.Harness
 
 -- example-1
-\func case1-ok : sameResult beq (run (case1 1000)) (rOk true) = true => idp
+\func case1-ok : sameResult beq (case1 1000) (rOk true) = true => idp
 
 -- example-2
-\func case2-ok : sameResult beq (run (case2 1000)) (rOk false) = true => idp
+\func case2-ok : sameResult beq (case2 1000) (rOk false) = true => idp
 
 -- example-3
-\func case3-ok : sameResult beq (run (case3 1000)) (rOk false) = true => idp
+\func case3-ok : sameResult beq (case3 1000) (rOk false) = true => idp
 
 -- single-node
-\func case4-ok : sameResult beq (run (case4 1000)) (rOk true) = true => idp
+\func case4-ok : sameResult beq (case4 1000) (rOk true) = true => idp
 
 -- valid-left-skewed
-\func case5-ok : sameResult beq (run (case5 1000)) (rOk true) = true => idp
+\func case5-ok : sameResult beq (case5 1000) (rOk true) = true => idp
 
 -- duplicate-values
-\func case6-ok : sameResult beq (run (case6 1000)) (rOk false) = true => idp
+\func case6-ok : sameResult beq (case6 1000) (rOk false) = true => idp

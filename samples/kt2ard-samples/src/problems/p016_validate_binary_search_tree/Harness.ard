@@ -2,109 +2,70 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Stdlib
 \import problems.p016_validate_binary_search_tree.Solution
 
--- case1
-\func case1 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case1: tier 0 (changes nothing)
+\func case1 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 2 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 1 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 3 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_0 2 (just nroot_2) >>= (\lam t'4 =>
-    Solution.new fuel >>= (\lam t'5 =>
-    Solution.isValidBST fuel t'5 (just nroot_0) >>= (\lam t'6 =>
-    pure {Bool} t'6)))))))
+    \let! nroot_2 : TreeNode => mkTreeNode 3 nothing nothing \in
+    \let! nroot_1 : TreeNode => mkTreeNode 1 nothing nothing \in
+    \let! nroot_0 : TreeNode => mkTreeNode 2 (just nroot_1) (just nroot_2) \in
+    Solution.isValidBST fuel mkSolution (just nroot_0) >>=R (\lam t =>
+    pureR {Bool} t)
 
--- case2
-\func case2 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case2: tier 0 (changes nothing)
+\func case2 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 5 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 1 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 4 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_0 2 (just nroot_2) >>= (\lam t'4 =>
-    TreeNode.new fuel 3 >>= (\lam t'5 =>
-    \let! nroot_3 : Ref => t'5 \in
-    setField (cNull cRef) nroot_2 1 (just nroot_3) >>= (\lam t'6 =>
-    TreeNode.new fuel 6 >>= (\lam t'7 =>
-    \let! nroot_4 : Ref => t'7 \in
-    setField (cNull cRef) nroot_2 2 (just nroot_4) >>= (\lam t'8 =>
-    Solution.new fuel >>= (\lam t'9 =>
-    Solution.isValidBST fuel t'9 (just nroot_0) >>= (\lam t'10 =>
-    pure {Bool} t'10)))))))))))
+    \let! nroot_4 : TreeNode => mkTreeNode 6 nothing nothing \in
+    \let! nroot_3 : TreeNode => mkTreeNode 3 nothing nothing \in
+    \let! nroot_2 : TreeNode => mkTreeNode 4 (just nroot_3) (just nroot_4) \in
+    \let! nroot_1 : TreeNode => mkTreeNode 1 nothing nothing \in
+    \let! nroot_0 : TreeNode => mkTreeNode 5 (just nroot_1) (just nroot_2) \in
+    Solution.isValidBST fuel mkSolution (just nroot_0) >>=R (\lam t =>
+    pureR {Bool} t)
 
--- case3
-\func case3 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case3: tier 0 (changes nothing)
+\func case3 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 5 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 4 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 6 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_0 2 (just nroot_2) >>= (\lam t'4 =>
-    TreeNode.new fuel 3 >>= (\lam t'5 =>
-    \let! nroot_3 : Ref => t'5 \in
-    setField (cNull cRef) nroot_2 1 (just nroot_3) >>= (\lam t'6 =>
-    TreeNode.new fuel 7 >>= (\lam t'7 =>
-    \let! nroot_4 : Ref => t'7 \in
-    setField (cNull cRef) nroot_2 2 (just nroot_4) >>= (\lam t'8 =>
-    Solution.new fuel >>= (\lam t'9 =>
-    Solution.isValidBST fuel t'9 (just nroot_0) >>= (\lam t'10 =>
-    pure {Bool} t'10)))))))))))
+    \let! nroot_4 : TreeNode => mkTreeNode 7 nothing nothing \in
+    \let! nroot_3 : TreeNode => mkTreeNode 3 nothing nothing \in
+    \let! nroot_2 : TreeNode => mkTreeNode 6 (just nroot_3) (just nroot_4) \in
+    \let! nroot_1 : TreeNode => mkTreeNode 4 nothing nothing \in
+    \let! nroot_0 : TreeNode => mkTreeNode 5 (just nroot_1) (just nroot_2) \in
+    Solution.isValidBST fuel mkSolution (just nroot_0) >>=R (\lam t =>
+    pureR {Bool} t)
 
--- case4
-\func case4 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case4: tier 0 (changes nothing)
+\func case4 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 1 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    Solution.new fuel >>= (\lam t'1 =>
-    Solution.isValidBST fuel t'1 (just nroot_0) >>= (\lam t'2 =>
-    pure {Bool} t'2)))
+    \let! nroot_0 : TreeNode => mkTreeNode 1 nothing nothing \in
+    Solution.isValidBST fuel mkSolution (just nroot_0) >>=R (\lam t =>
+    pureR {Bool} t)
 
--- case5
-\func case5 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case5: tier 0 (changes nothing)
+\func case5 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 3 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 2 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 1 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_1 1 (just nroot_2) >>= (\lam t'4 =>
-    Solution.new fuel >>= (\lam t'5 =>
-    Solution.isValidBST fuel t'5 (just nroot_0) >>= (\lam t'6 =>
-    pure {Bool} t'6)))))))
+    \let! nroot_2 : TreeNode => mkTreeNode 1 nothing nothing \in
+    \let! nroot_1 : TreeNode => mkTreeNode 2 (just nroot_2) nothing \in
+    \let! nroot_0 : TreeNode => mkTreeNode 3 (just nroot_1) nothing \in
+    Solution.isValidBST fuel mkSolution (just nroot_0) >>=R (\lam t =>
+    pureR {Bool} t)
 
--- case6
-\func case6 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case6: tier 0 (changes nothing)
+\func case6 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    TreeNode.new fuel 2 >>= (\lam t =>
-    \let! nroot_0 : Ref => t \in
-    TreeNode.new fuel 2 >>= (\lam t'1 =>
-    \let! nroot_1 : Ref => t'1 \in
-    setField (cNull cRef) nroot_0 1 (just nroot_1) >>= (\lam t'2 =>
-    TreeNode.new fuel 2 >>= (\lam t'3 =>
-    \let! nroot_2 : Ref => t'3 \in
-    setField (cNull cRef) nroot_0 2 (just nroot_2) >>= (\lam t'4 =>
-    Solution.new fuel >>= (\lam t'5 =>
-    Solution.isValidBST fuel t'5 (just nroot_0) >>= (\lam t'6 =>
-    pure {Bool} t'6)))))))
+    \let! nroot_2 : TreeNode => mkTreeNode 2 nothing nothing \in
+    \let! nroot_1 : TreeNode => mkTreeNode 2 nothing nothing \in
+    \let! nroot_0 : TreeNode => mkTreeNode 2 (just nroot_1) (just nroot_2) \in
+    Solution.isValidBST fuel mkSolution (just nroot_0) >>=R (\lam t =>
+    pureR {Bool} t)

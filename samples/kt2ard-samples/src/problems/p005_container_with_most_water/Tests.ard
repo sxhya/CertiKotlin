@@ -4,24 +4,25 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Run
 \import problems.p005_container_with_most_water.Harness
 
 -- example-1
-\func case1-ok : sameResult ieq (run (case1 1000)) (rOk 49) = true => idp
+\func case1-ok : sameResult ieq (case1 1000) (rOk 49) = true => idp
 
 -- example-2-minimal
-\func case2-ok : sameResult ieq (run (case2 1000)) (rOk 1) = true => idp
+\func case2-ok : sameResult ieq (case2 1000) (rOk 1) = true => idp
 
 -- example-3-tall-ends
-\func case3-ok : sameResult ieq (run (case3 1000)) (rOk 16) = true => idp
+\func case3-ok : sameResult ieq (case3 1000) (rOk 16) = true => idp
 
 -- strictly-increasing
-\func case4-ok : sameResult ieq (run (case4 1000)) (rOk 6) = true => idp
+\func case4-ok : sameResult ieq (case4 1000) (rOk 6) = true => idp
 
 -- all-equal
-\func case5-ok : sameResult ieq (run (case5 1000)) (rOk 15) = true => idp
+\func case5-ok : sameResult ieq (case5 1000) (rOk 15) = true => idp
 
 -- mixed
-\func case6-ok : sameResult ieq (run (case6 1000)) (rOk 9) = true => idp
+\func case6-ok : sameResult ieq (case6 1000) (rOk 9) = true => idp

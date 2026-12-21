@@ -2,6 +2,7 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Spec
 \import problems.p005_container_with_most_water.Solution

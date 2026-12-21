@@ -2,6 +2,7 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Spec
 \import problems.p004_product_of_array_except_self.Solution

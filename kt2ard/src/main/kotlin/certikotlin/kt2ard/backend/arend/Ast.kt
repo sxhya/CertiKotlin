@@ -35,8 +35,8 @@ sealed interface AExpr {
     /** `e.i`, 1-based as in Arend. */
     data class Proj(val tuple: AExpr, val index: Int) : AExpr
 
-    /** `m >>= \lam x => k`. */
-    data class Bind(val m: AExpr, val x: String, val k: AExpr) : AExpr
+    /** `m >>= \lam x => k`, or with another bind operator [op] (`>>=R` for `Result`). */
+    data class Bind(val m: AExpr, val x: String, val k: AExpr, val op: String = ">>=") : AExpr
 
     data class Sigma(val types: List<AExpr>) : AExpr
 
@@ -70,8 +70,11 @@ data class AFunc(
     val comment: List<String> = emptyList(),
 ) : ADecl
 
-/** A `\module Name \where { ... }` block, used for each Kotlin class. */
-data class AModuleBlock(val name: String, val decls: List<ADecl>, val comment: List<String> = emptyList())
+/**
+ * A `\module Name \where { ... }` block, used for each Kotlin class, or with [data] the data type
+ * `\data Name | ...` of a value class with the block as its `\where`.
+ */
+data class AModuleBlock(val name: String, val decls: List<ADecl>, val comment: List<String> = emptyList(), val data: String? = null)
 
 class ArendPrinter {
     private val out = StringBuilder()
@@ -107,12 +110,23 @@ class ArendPrinter {
 
     fun module(m: AModuleBlock) {
         for (c in m.comment) line("-- $c")
-        line("\\module ${m.name} \\where {")
+        if (m.data == null) {
+            line("\\module ${m.name} \\where {")
+            m.decls.forEachIndexed { i, d ->
+                if (i > 0) line()
+                decl(d, 1)
+            }
+            line("}")
+            return
+        }
+        line(m.data)
+        if (m.decls.isEmpty()) return
+        line("\\where {", 1)
         m.decls.forEachIndexed { i, d ->
             if (i > 0) line()
-            decl(d, 1)
+            decl(d, 2)
         }
-        line("}")
+        line("}", 1)
     }
 
     override fun toString(): String = out.toString()
@@ -134,7 +148,7 @@ class ArendPrinter {
                 // The lambda is parenthesised: Arend's ANTLR parser takes exponential time on
                 // unparenthesised `m >>= \lam x => ...` chains (over 60 s at depth 20).
                 val head = render(e.m)
-                appendTail(head, " >>= (\\lam ${e.x} =>") + appendTail(render(e.k), ")")
+                appendTail(head, " ${e.op} (\\lam ${e.x} =>") + appendTail(render(e.k), ")")
             }
             is AExpr.Let -> {
                 val kw = if (e.strict) "\\let!" else "\\let"
@@ -213,7 +227,7 @@ class ArendPrinter {
             is AExpr.Proj -> "${atom(e.tuple)}.${e.index}"
             is AExpr.Sigma -> if (e.types.isEmpty()) "\\Sigma" else "\\Sigma " + e.types.joinToString(" ") { atom(it) }
             is AExpr.Lam -> "\\lam ${e.params.joinToString(" ")} => ${inline(e.body)}"
-            is AExpr.Bind -> "${inline(e.m)} >>= (\\lam ${e.x} => ${inline(e.k)})"
+            is AExpr.Bind -> "${inline(e.m)} ${e.op} (\\lam ${e.x} => ${inline(e.k)})"
             is AExpr.At -> inline(e.e)
             is AExpr.Let -> error("not flat")
             is AExpr.Case -> error("not flat")
@@ -221,7 +235,8 @@ class ArendPrinter {
 
         private fun atom(e: AExpr): String = when (e) {
             is AExpr.Id, is AExpr.Tuple, is AExpr.Implicit -> inline(e)
-            is AExpr.Sigma -> if (e.types.isEmpty()) "\\Sigma" else "(${inline(e)})"
+            // `KM (\Sigma)`: a bare `\Sigma` cannot be an argument.
+            is AExpr.Sigma -> "(${inline(e)})"
             is AExpr.App -> if (e.args.isEmpty()) atom(e.head) else "(${inline(e)})"
             is AExpr.Proj -> inline(e)
             is AExpr.At -> atom(e.e)

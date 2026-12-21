@@ -4,21 +4,22 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Run
 \import problems.p004_product_of_array_except_self.Harness
 
 -- example-1
-\func case1-ok : sameResult beq (run (case1 1000)) (rOk true) = true => idp
+\func case1-ok : sameResult beq (case1 1000) (rOk true) = true => idp
 
 -- example-2-single-zero
-\func case2-ok : sameResult beq (run (case2 1000)) (rOk true) = true => idp
+\func case2-ok : sameResult beq (case2 1000) (rOk true) = true => idp
 
 -- two-elements
-\func case3-ok : sameResult beq (run (case3 1000)) (rOk true) = true => idp
+\func case3-ok : sameResult beq (case3 1000) (rOk true) = true => idp
 
 -- all-negative
-\func case4-ok : sameResult beq (run (case4 1000)) (rOk true) = true => idp
+\func case4-ok : sameResult beq (case4 1000) (rOk true) = true => idp
 
 -- two-zeros
-\func case5-ok : sameResult beq (run (case5 1000)) (rOk true) = true => idp
+\func case5-ok : sameResult beq (case5 1000) (rOk true) = true => idp

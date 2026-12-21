@@ -1,11 +1,11 @@
 @file:ArendDefinitions("""
 -- answer[i] is the product of every element of nums except nums[i] (problem.md, Statement).
-\func productExcept (h : Heap) (nums : Ref) (i : Nat) : Int =>
-  productBelow (arrLength h nums) (\lam j => if (eqN j i) (pos 1) (toZ (intAt h nums j)))
+\func productExcept (nums : Arr Int32) (i : Nat) : Int =>
+  productBelow (alen nums) (\lam j => if (eqN j i) (pos 1) (toZ (nth nums j)))
 
 -- The product of nums[lo], ..., nums[hi - 1].
-\func productRange (h : Heap) (nums : Ref) (lo hi : Nat) : Int =>
-  productBelow (natSub hi lo) (\lam j => toZ (intAt h nums (lo Nat.+ j)))
+\func productRange (nums : Arr Int32) (lo hi : Nat) : Int =>
+  productBelow (natSub hi lo) (\lam j => toZ (nth nums (lo Nat.+ j)))
 
 \func fitsInt32 (z : Int) : Bool => (-2147483648 <=Z z) and (z <=Z 2147483647)
 """)
@@ -18,16 +18,15 @@ import certikotlin.spec.*
 class Solution {
     fun productExceptSelf(nums: IntArray): IntArray {
         preconditions(
-            """leN 2 (arrLength heap nums)""",
-            """leN (arrLength heap nums) 100000""",
-            """\Pi (i : Nat) -> ltN i (arrLength heap nums) -> between (-30) 30 (intAt heap nums i)""",
-            """\Pi (k : Nat) -> leN k (arrLength heap nums) -> fitsInt32 (productRange heap nums 0 k)""",
-            """\Pi (k : Nat) -> leN k (arrLength heap nums) -> fitsInt32 (productRange heap nums k (arrLength heap nums))""",
+            """leN 2 (alen nums)""",
+            """leN (alen nums) 100000""",
+            """\Pi (i : Nat) -> ltN i (alen nums) -> between (-30) 30 (nth nums i)""",
+            """\Pi (k : Nat) -> leN k (alen nums) -> fitsInt32 (productRange nums 0 k)""",
+            """\Pi (k : Nat) -> leN k (alen nums) -> fitsInt32 (productRange nums k (alen nums))""",
         )
         postconditions(
-            """isArrayOf heap' result kInt""",
-            """arrLength heap' result = arrLength heap nums""",
-            """\Pi (i : Nat) -> ltN i (arrLength heap nums) -> fitsInt32 (productExcept heap nums i) -> toZ (intAt heap' result i) = productExcept heap nums i""",
+            """alen result = alen nums""",
+            """\Pi (i : Nat) -> ltN i (alen nums) -> fitsInt32 (productExcept nums i) -> toZ (nth result i) = productExcept nums i""",
         )
         val res = IntArray(nums.size)
 

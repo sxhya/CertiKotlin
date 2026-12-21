@@ -26,6 +26,7 @@ import org.jetbrains.kotlin.ir.expressions.IrBlockBody
 import org.jetbrains.kotlin.ir.expressions.IrExpressionBody
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.classFqName
+import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.util.defaultType
 import org.jetbrains.kotlin.ir.util.isFakeOverride
 import org.jetbrains.kotlin.ir.util.primaryConstructor
@@ -35,12 +36,16 @@ import org.jetbrains.kotlin.ir.util.primaryConstructor
  *
  * Kotlin file `Solution.kt` in package `problems.p001_three_sum` becomes the Arend module
  * `problems.p001_three_sum.Solution`, the same layout kotlinc uses for class files. Top-level
- * functions become top-level `\func`s; each class becomes a `\module` holding its constructor
- * `new` and its member functions. The generated code imports `kotlin-shared`.
+ * functions become top-level `\func`s. A value class (SUBSET.md 13.7) becomes a data type with its
+ * field accessors and member functions in its `\where` block; any other class becomes a `\module`
+ * holding its constructor `new` and its member functions. The generated code imports
+ * `kotlin-shared`.
  *
- * Every generated function takes `fuel : Nat` first and eliminates it (AREND_PLAN §3.5). A
- * construct outside the subset is a compile error at its source position, and then nothing is
- * written.
+ * Each function is translated by its effect tier ([Effects]): tier 0 to a function of values to a
+ * `Result`, tier 1 to the same with a body that runs on a private heap (`runLocal`), and tier 2 to
+ * a function of the heap (`KM`). Every generated function takes `fuel : Nat` first and eliminates
+ * it (AREND_PLAN §3.5). A construct outside the subset is a compile error at its source position,
+ * and then nothing is written.
  *
  * Translation runs in two passes: every function is translated first, and then functions with
  * contracts get their specification, and where [Goals] supports their code, proof goals and the
@@ -50,7 +55,7 @@ import org.jetbrains.kotlin.ir.util.primaryConstructor
 // The backend only sees IR after fir2ir has finished, so reading declaration lists is safe.
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 class ArendBackend(private val messageCollector: MessageCollector) {
-    private val libraryImports = listOf("Kt.Base", "Kt.Int32", "Kt.Heap", "Kt.Control", "Kt.Stdlib")
+    private val libraryImports = listOf("Kt.Base", "Kt.Int32", "Kt.Pure", "Kt.Heap", "Kt.Control", "Kt.Stdlib")
 
     /** A translated function; [goal] is set when it has a contract. */
     private class TranslatedFunction(val func: AFunc, val spec: FunctionSpec?, val goal: GoalFunction?)
@@ -61,7 +66,7 @@ class ArendBackend(private val messageCollector: MessageCollector) {
         class Function(val fn: TranslatedFunction) : Slot
     }
 
-    private class ClassParts(val name: String, val slots: List<Slot>, val comment: List<String>)
+    private class ClassParts(val name: String, val slots: List<Slot>, val comment: List<String>, val data: String? = null)
 
     private class FileParts(
         val file: IrFile,
@@ -126,7 +131,7 @@ class ArendBackend(private val messageCollector: MessageCollector) {
     private fun printFile(program: ProgramInfo, parts: FileParts, goals: Goals): ArendModule {
         val file = parts.file
         val top = parts.top.flatMap { expand(it, goals) }
-        val classes = parts.classes.map { c -> AModuleBlock(c.name, c.slots.flatMap { expand(it, goals) }, c.comment) }
+        val classes = parts.classes.map { c -> AModuleBlock(c.name, c.slots.flatMap { expand(it, goals) }, c.comment, c.data) }
         val all = top + classes.flatMap { it.decls }
         val definitions = Contracts.definitions(file)
         val hasSpecs = definitions != null || parts.functions.any { it.spec != null }
@@ -155,26 +160,46 @@ class ArendBackend(private val messageCollector: MessageCollector) {
     }
 
     private fun translateFunction(program: ProgramInfo, file: IrFile, f: IrSimpleFunction, owner: IrClass?): TranslatedFunction {
+        val tier = program.tierOf(f)
+        // Tiers 0 and 1 take and return values; tier 1 runs its body on a private heap.
+        val signatureMode = if (tier == 2) Mode.HEAP else Mode.PURE
+        val bodyMode = if (tier == 0) Mode.PURE else Mode.HEAP
         val names = NameSupply()
         val params = mutableListOf<Pair<String, AExpr>>("fuel" to Id("Nat"))
         val specParams = mutableListOf<SpecParam>()
+        val thawed = mutableListOf<Triple<String, String, ArrayElement>>()
         var env = Env(emptyMap())
         for (p in f.parameters) {
             val isReceiver = p == f.dispatchReceiverParameter
             val name = if (isReceiver) "this" else names.fresh(p.name.asString())
-            val rep = program.types.rep(p.type)
+            val rep = program.types.rep(p.type, signatureMode)
             params += name to rep.type
             specParams += SpecParam(name, ArendPrinter.inline(rep.type), isReceiver)
-            env = env.withVar(p.symbol, Id(name))
+            val element = program.types.arrayElement(p.type)
+            if (tier == 1 && element != null) {
+                // The body works on a heap copy of each array argument.
+                if (p.type.isMarkedNullable()) throw Unsupported(p, "a nullable array parameter of a function that allocates arrays is not supported yet")
+                val inner = names.fresh(p.name.asString())
+                thawed += Triple(name, inner, element)
+                env = env.withVar(p.symbol, Id(inner))
+            } else {
+                env = env.withVar(p.symbol, Id(name))
+            }
         }
         val entry = file.fileEntry
         val lineOf = { e: IrElement -> if (e.startOffset < 0) null else entry.getLineNumber(e.startOffset) + 1 }
-        val tr = FunctionTranslator(program, f.returnType, names, lineOf = lineOf)
-        val resultType = program.types.rep(f.returnType).type
+        val resultRep = program.types.rep(f.returnType, signatureMode)
+        val resultType = resultRep.type
+        val tr = FunctionTranslator(program, resultRep, names, bodyMode, lineOf = lineOf)
+        val frozenResult = if (tier == 1) program.types.arrayElement(f.returnType) else null
+        if (frozenResult != null && f.returnType.isMarkedNullable()) throw Unsupported(f, "a nullable array result of a function that allocates arrays is not supported yet")
         // `pure {R}`: Arend does not propagate the expected result type through `>>=`, so a bare
         // `pure 0` would be typed at `Nat`.
         env = env.copy(returns = mapOf(f.symbol to { v, t, envAtReturn ->
-            tr.coerceK(v, t, f.returnType, envAtReturn) { cv, _ -> AExpr.App(Id("pure"), listOf(AExpr.Implicit(resultType), cv)) }
+            tr.coerceK(v, t, f.returnType, envAtReturn) { cv, _ ->
+                if (frozenResult != null) Crossing.freeze(frozenResult, cv)
+                else AExpr.App(Id(bodyMode.pure), listOf(AExpr.Implicit(resultType), cv))
+            }
         }))
         val body = when (val body = f.body) {
             is IrBlockBody -> body.statements
@@ -183,38 +208,81 @@ class ArendBackend(private val messageCollector: MessageCollector) {
         }
         val (contract, statements) = Contracts.split(file, body)
         val isUnit = f.returnType.classFqName?.asString() == "kotlin.Unit"
-        val code = tr.stmts(statements, env) { _ ->
-            if (isUnit) AExpr.app("pure", AExpr.unit) else AExpr.app("fail", Id("unreachable"))
+        val bodyCode = tr.stmts(statements, env) { _ ->
+            if (isUnit) AExpr.app(bodyMode.pure, AExpr.unit) else AExpr.app(bodyMode.fail, Id("unreachable"))
+        }
+        val code = if (tier != 1) bodyCode else {
+            AExpr.app("runLocal", thawed.foldRight(bodyCode) { (outer, inner, element), acc -> Bind(Crossing.thaw(element, Id(outer)), inner, acc) })
         }
         val name = program.arendName(f)
         val kotlinName = "${owner?.name?.asString()?.plus(".") ?: ""}${f.name}"
-        val func = elimFuel(name, params, resultType, code, listOf(kotlinName))
+        val func = elimFuel(name, params, resultType, signatureMode, code, listOf("$kotlinName: ${describeTier(program, f)}"))
         if (contract == null) return TranslatedFunction(func, null, null)
         if (contract.post.isEmpty()) {
             messageCollector.report(CompilerMessageSeverity.WARNING, "kt2ard: $kotlinName has preconditions but no postconditions, so no obligation")
             return TranslatedFunction(func, null, null)
         }
         val prefix = owner?.let { "${Names.sanitize(it.name.asString())}." } ?: ""
-        val spec = FunctionSpec(prefix, name, kotlinName, file.name, specParams, ArendPrinter.inline(resultType), contract)
-        return TranslatedFunction(func, spec, GoalFunction(spec, params.drop(1).map { it.second }, resultType, code))
+        val spec = FunctionSpec(prefix, name, kotlinName, file.name, specParams, ArendPrinter.inline(resultType), contract, pure = tier < 2)
+        return TranslatedFunction(func, spec, GoalFunction(spec, params.drop(1).map { it.second }, resultType, code, tier))
     }
 
-    private fun elimFuel(name: String, params: List<Pair<String, AExpr>>, result: AExpr, code: AExpr, comment: List<String>) =
-        AFunc(name, params, AExpr.app("KM", result), "fuel", listOf("0" to Id("noFuel"), "suc fuel" to code), comment = comment)
+    private fun describeTier(program: ProgramInfo, f: IrSimpleFunction): String {
+        val effects = program.effects[f]
+        return when (effects?.tier) {
+            0 -> "tier 0 (changes nothing)"
+            1 -> "tier 1 (changes only arrays and objects it allocates)"
+            else -> {
+                val changed = effects?.mutatedParams.orEmpty().sorted().map { i ->
+                    val p = f.parameters[i]
+                    if (p == f.dispatchReceiverParameter) "this" else p.name.asString()
+                }
+                "tier 2 (" + (if (changed.isEmpty()) "works on heap objects" else "may change ${changed.joinToString()}") + ")"
+            }
+        }
+    }
+
+    private fun elimFuel(name: String, params: List<Pair<String, AExpr>>, result: AExpr, mode: Mode, code: AExpr, comment: List<String>) =
+        AFunc(name, params, AExpr.app(mode.monad, result), "fuel", listOf("0" to Id(mode.noFuel), "suc fuel" to code), comment = comment)
 
     private fun translateClass(program: ProgramInfo, file: IrFile, c: IrClass): ClassParts {
         val name = Names.sanitize(c.name.asString())
         val funcs = mutableListOf<Slot>()
-        // Field indices by name, for specifications (`TreeNode.left-field`).
-        program.fields(c).forEachIndexed { i, p -> funcs += Slot.Decl(ARaw(listOf("\\func ${Names.plain(p.name.asString())}-field : Nat => $i"))) }
-        guarded(file, c) { translateConstructor(program, c) }?.let { funcs += Slot.Decl(it) }
+        val isValue = program.isValueClass(c)
+        if (isValue) {
+            // Accessors: `\func left (this : TreeNode) : Maybe TreeNode \elim this | mkTreeNode _ x _ => x`.
+            val fields = program.fields(c)
+            fields.forEachIndexed { i, p ->
+                val pattern = fields.indices.joinToString(" ") { j -> if (j == i) "x" else "_" }
+                val type = ArendPrinter.inline(program.types.rep(p.backingField!!.type).type)
+                funcs += Slot.Decl(ARaw(listOf(
+                    "\\func ${Names.plain(p.name.asString())} (this : $name) : $type \\elim this",
+                    "  | ${program.constructorName(c)}${if (pattern.isEmpty()) "" else " $pattern"} => x",
+                )))
+            }
+        } else {
+            // Field indices by name, for specifications (`TreeNode.left-field`).
+            program.fields(c).forEachIndexed { i, p -> funcs += Slot.Decl(ARaw(listOf("\\func ${Names.plain(p.name.asString())}-field : Nat => $i"))) }
+            guarded(file, c) { translateConstructor(program, c) }?.let { funcs += Slot.Decl(it) }
+        }
+        val members = program.functionsOf(c.declarations).toSet()
         for (d in c.declarations) {
             when {
-                d is IrSimpleFunction && !d.isFakeOverride -> guarded(file, d) { translateFunction(program, file, d, c) }?.let { funcs += Slot.Function(it) }
+                d is IrSimpleFunction && d in members -> guarded(file, d) { translateFunction(program, file, d, c) }?.let { funcs += Slot.Function(it) }
                 d is IrSimpleFunction || d is IrConstructor || d is IrAnonymousInitializer -> {}
                 d is IrProperty -> checkProperty(file, d)
                 else -> report(file, d, "${d::class.simpleName} in a class is not supported yet")
             }
+        }
+        if (isValue) {
+            val fields = program.fields(c).joinToString("") { p ->
+                " (${Names.plain(p.name.asString())} : ${ArendPrinter.inline(program.types.rep(p.backingField!!.type).type)})"
+            }
+            return ClassParts(
+                name, funcs,
+                listOf("class ${c.name}: a value class (SUBSET.md 13.7), whose instances are values of this data type"),
+                data = "\\data $name | ${program.constructorName(c)}$fields",
+            )
         }
         val fields = program.fields(c).mapIndexed { i, p -> "$i: ${p.name}" }.joinToString(", ")
         return ClassParts(name, funcs, listOf("class ${c.name}: class id ${program.classIds[c]}; fields $fields"))
@@ -243,7 +311,7 @@ class ArendBackend(private val messageCollector: MessageCollector) {
             params += name to program.types.rep(p.type).type
             env = env.withVar(p.symbol, Id(name))
         }
-        val tr = FunctionTranslator(program, c.defaultType, names)
+        val tr = FunctionTranslator(program, program.types.rep(c.defaultType), names)
         val steps = c.declarations.filter { it is IrAnonymousInitializer || (it is IrProperty && it.backingField?.initializer != null) }
 
         fun init(i: Int, env1: Env): AExpr {
@@ -251,6 +319,7 @@ class ArendBackend(private val messageCollector: MessageCollector) {
             return when (val d = steps[i]) {
                 is IrProperty -> {
                     val field = program.fieldOf(d)!!
+                    if (!Rep.storable(field.rep)) throw Unsupported(d, "a field of type ${d.backingField!!.type.classFqName} in a class whose instances live in the heap")
                     val initializer = d.backingField!!.initializer!!.expression
                     tr.expr(initializer, env1) { v, env2 ->
                         tr.coerceK(v, initializer.type, d.backingField!!.type, env2) { cv, env3 ->
@@ -263,7 +332,7 @@ class ArendBackend(private val messageCollector: MessageCollector) {
             }
         }
         val code = Bind(AExpr.app("newInst", Id("${program.classIds.getValue(c)}")), "this", init(0, env))
-        return elimFuel("new", params, Id("Ref"), code, listOf("constructor ${c.name}(${ctor.parameters.joinToString { it.name.asString() }})"))
+        return elimFuel("new", params, Id("Ref"), Mode.HEAP, code, listOf("constructor ${c.name}(${ctor.parameters.joinToString { it.name.asString() }})"))
     }
 
     private fun <T> guarded(file: IrFile, at: IrDeclaration, f: () -> T): T? = try {

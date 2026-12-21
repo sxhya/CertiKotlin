@@ -9,10 +9,9 @@ import java.util.ArrayDeque
  *     var right: TreeNode? = null
  * }
  */
-class TreeNode(var `val`: Int) {
-    var left: TreeNode? = null
-    var right: TreeNode? = null
-}
+// LeetCode's TreeNode with `val` fields set by the constructor, which makes it a value class
+// (SUBSET.md 13.7): a tree is a value.
+class TreeNode(val `val`: Int, val left: TreeNode?, val right: TreeNode?)
 
 class Solution {
     fun kthSmallest(root: TreeNode?, k: Int): Int {

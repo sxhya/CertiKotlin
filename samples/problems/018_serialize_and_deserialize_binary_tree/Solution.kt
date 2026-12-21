@@ -10,10 +10,9 @@ import java.util.Queue
  *     var right: TreeNode? = null
  * }
  */
-class TreeNode(var `val`: Int) {
-    var left: TreeNode? = null
-    var right: TreeNode? = null
-}
+// LeetCode's TreeNode with `val` fields set by the constructor, which makes it a value class
+// (SUBSET.md 13.7): a tree is a value.
+class TreeNode(val `val`: Int, val left: TreeNode?, val right: TreeNode?)
 
 class Codec {
     fun serialize(root: TreeNode?): String {
@@ -40,10 +39,10 @@ class Codec {
     private fun deserialize(queue: Queue<String>): TreeNode? {
         val token = queue.remove()
         if (token == "null") return null
-        val node = TreeNode(token.toInt())
-        node.left = deserialize(queue)
-        node.right = deserialize(queue)
-        return node
+        val value = token.toInt()
+        val left = deserialize(queue)
+        val right = deserialize(queue)
+        return TreeNode(value, left, right)
     }
 }
 

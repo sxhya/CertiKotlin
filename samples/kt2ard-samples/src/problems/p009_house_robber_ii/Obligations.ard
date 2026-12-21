@@ -2,6 +2,7 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Spec
 \import problems.p009_house_robber_ii.Solution

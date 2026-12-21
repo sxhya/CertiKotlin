@@ -16,13 +16,13 @@ import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
 object Models {
     class Call(val args: List<AExpr>, val resultRep: Rep)
 
-    /** [effectful] models produce a `KM` computation, the others a plain value. */
+    /** [effectful] models produce a computation (`KM` or `Result`, by mode), the others a plain value. */
     class Model(val effectful: Boolean, val build: (Call) -> AExpr)
 
     fun signature(f: IrFunction): String =
         "${f.fqNameWhenAvailable}(" + f.parameters.joinToString(",") { it.type.classFqName?.asString() ?: "?" } + ")"
 
-    fun find(f: IrFunction): Model? = table[signature(f)]
+    fun find(f: IrFunction, mode: Mode = Mode.HEAP): Model? = signature(f).let { common[it] ?: (if (mode == Mode.PURE) pure else heap)[it] }
 
     private fun pure(name: String) = Model(false) { c -> AExpr.App(AExpr.id(name), c.args) }
     private fun effect(name: String) = Model(true) { c -> AExpr.App(AExpr.id(name), c.args) }
@@ -32,13 +32,18 @@ object Models {
     private const val INT = "kotlin.Int"
     private const val CHAR = "kotlin.Char"
 
-    private val table: Map<String, Model> = buildMap {
-        // Int arithmetic: two's complement; / and % throw on zero (AREND_PLAN §2.2 #9).
+    private val primitiveArrays = listOf(
+        Triple("kotlin.IntArray", INT, ArrayElement.INT),
+        Triple("kotlin.CharArray", CHAR, ArrayElement.CHAR),
+        Triple("kotlin.BooleanArray", "kotlin.Boolean", ArrayElement.BOOLEAN),
+    )
+
+    /** Models that are the same in both modes: plain functions of values. */
+    private val common: Map<String, Model> = buildMap {
+        // Int arithmetic: two's complement (AREND_PLAN §2.2 #9).
         put("$INT.plus($INT,$INT)", pure("iadd"))
         put("$INT.minus($INT,$INT)", pure("isub"))
         put("$INT.times($INT,$INT)", pure("imul"))
-        put("$INT.div($INT,$INT)", effect("idiv"))
-        put("$INT.rem($INT,$INT)", effect("imod"))
         put("$INT.unaryMinus($INT)", pure("ineg"))
         put("$INT.inc($INT)", pure("iinc"))
         put("$INT.dec($INT)", pure("idec"))
@@ -63,36 +68,49 @@ object Models {
         put("kotlin.math.min($INT,$INT)", pure("imin"))
         put("kotlin.ranges.coerceAtLeast($INT,$INT)", pure("imax"))
         put("kotlin.ranges.coerceAtMost($INT,$INT)", pure("imin"))
+    }
 
-        // Primitive arrays: (array class, element class, element codec)
-        for ((array, element, codec) in listOf(
-            Triple("kotlin.IntArray", INT, "cInt"),
-            Triple("kotlin.CharArray", CHAR, "cChar"),
-            Triple("kotlin.BooleanArray", "kotlin.Boolean", "cBool"),
-        )) {
+    /** [Mode.HEAP]: `/` and `%` throw on zero; arrays are heap objects. */
+    private val heap: Map<String, Model> = buildMap {
+        put("$INT.div($INT,$INT)", effect("idiv"))
+        put("$INT.rem($INT,$INT)", effect("imod"))
+        for ((array, element, kind) in primitiveArrays) {
+            val codec = kind.elementRep!!.codec
             put("$array.get($array,$INT)", effectWithCodec("arrGet"))
-            put("$array.set($array,$INT,$element)", Model(true) { c -> AExpr.App(AExpr.id("arrSet"), listOf(AExpr.id(codec)) + c.args) })
+            put("$array.set($array,$INT,$element)", Model(true) { c -> AExpr.App(AExpr.id("arrSet"), listOf(codec) + c.args) })
             put("$array.<get-size>($array)", effect("arrSize"))
             put("kotlin.collections.isEmpty($array)", effect("arrIsEmpty"))
             put("kotlin.collections.isNotEmpty($array)", effect("arrIsNotEmpty"))
             put("kotlin.collections.<get-lastIndex>($array)", effect("arrLastIndex"))
+            put("$array.<init>($INT)", Model(true) { c -> AExpr.app("newArray", AExpr.id(kind.arendKind), c.args[0]) })
         }
-        put("kotlin.IntArray.<init>($INT)", Model(true) { c -> AExpr.app("newArray", AExpr.id("kInt"), c.args[0]) })
-        put("kotlin.CharArray.<init>($INT)", Model(true) { c -> AExpr.app("newArray", AExpr.id("kChar"), c.args[0]) })
-        put("kotlin.BooleanArray.<init>($INT)", Model(true) { c -> AExpr.app("newArray", AExpr.id("kBool"), c.args[0]) })
+    }
+
+    /** [Mode.PURE]: arrays are `Arr` values that no code changes (Kt.Pure). */
+    private val pure: Map<String, Model> = buildMap {
+        put("$INT.div($INT,$INT)", effect("idivR"))
+        put("$INT.rem($INT,$INT)", effect("imodR"))
+        for ((array, _, kind) in primitiveArrays) {
+            val rep = kind.elementRep!!
+            put("$array.get($array,$INT)", effect("aGet"))
+            put("$array.<get-size>($array)", pure("aSize"))
+            put("kotlin.collections.isEmpty($array)", pure("aIsEmpty"))
+            put("kotlin.collections.isNotEmpty($array)", pure("aIsNotEmpty"))
+            put("kotlin.collections.<get-lastIndex>($array)", pure("aLastIndex"))
+            put("$array.<init>($INT)", Model(true) { c -> AExpr.App(AExpr.id("aNew"), listOf(AExpr.Implicit(rep.type), rep.default, c.args[0])) })
+        }
     }
 
     /** `intArrayOf(...)`, `charArrayOf(...)`, `booleanArrayOf(...)`: element kind and `Val` constructor. */
-    val arrayLiterals: Map<String, Pair<String, String>> = mapOf(
-        "kotlin.intArrayOf" to ("kInt" to "vInt"),
-        "kotlin.charArrayOf" to ("kChar" to "vChar"),
-        "kotlin.booleanArrayOf" to ("kBool" to "vBool"),
+    val arrayLiterals: Map<String, Pair<ArrayElement, String>> = mapOf(
+        "kotlin.intArrayOf" to (ArrayElement.INT to "vInt"),
+        "kotlin.charArrayOf" to (ArrayElement.CHAR to "vChar"),
+        "kotlin.booleanArrayOf" to (ArrayElement.BOOLEAN to "vBool"),
     )
 
     /** Progressions that `for` loops iterate without allocating them. */
     val rangeTo = "$INT.rangeTo($INT,$INT)"
     val until = "kotlin.ranges.until($INT,$INT)"
     val downTo = "kotlin.ranges.downTo($INT,$INT)"
-    val indices = setOf("kotlin.IntArray", "kotlin.CharArray", "kotlin.BooleanArray")
-        .map { "kotlin.collections.<get-indices>($it)" }.toSet()
+    val indices = primitiveArrays.map { "kotlin.collections.<get-indices>(${it.first})" }.toSet()
 }

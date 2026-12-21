@@ -2,6 +2,7 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Stdlib
@@ -15,76 +16,69 @@
 
 -- The water above bar i: it is held by the tallest bar on each side (bar i included), so it rises
 -- to the lower of the two, minus bar i's own height, and never below zero (problem.md).
-\func water (h : Heap) (height : Ref) (i : Nat) : Int =>
-  \let | bar => \lam (j : Nat) => toZ (intAt h height j)
+\func water (height : Arr Int32) (i : Nat) : Int =>
+  \let | bar => \lam (j : Nat) => toZ (nth height j)
        | left => maxUpTo i bar
-       | right => maxUpTo (natSub (natSub (arrLength h height) 1) i) (\lam k => bar (i Nat.+ k))
+       | right => maxUpTo (natSub (natSub (alen height) 1) i) (\lam k => bar (i Nat.+ k))
   \in maxZ (pos 0) (minZ left right -Z bar i)
 
--- class Solution: class id 1; fields 
-\module Solution \where {
-  -- constructor Solution()
-  \func new (fuel : Nat) : KM Ref \elim fuel
-    | 0 => noFuel
-    | suc fuel =>
-      newInst 1 >>= (\lam this =>
-      pure this)
+-- class Solution: a value class (SUBSET.md 13.7), whose instances are values of this data type
+\data Solution | mkSolution
+  \where {
+    -- Solution.trap: tier 0 (changes nothing)
+    \func trap (fuel : Nat) (this : Solution) (height : Arr Int32) : Result Int32 \elim fuel
+      | 0 => noFuelR
+      | suc fuel =>
+        \let! volumeOfWaterTrapped : Int32 => 0 \in
+        \let! l : Int32 => 0 \in
+        \let! r : Int32 => aLastIndex height \in
+        \let! currentLeftMax : Int32 => neg32 1 \in
+        \let! currentRightMax : Int32 => neg32 1 \in
+        loopR {\Sigma Int32 Int32 Int32 Int32 Int32} {Int32} fuel (currentLeftMax, l, volumeOfWaterTrapped, currentRightMax, r) (
+          \lam s again =>
+            \let! currentLeftMax'1 : Int32 => s.1 \in
+            \let! l'1 : Int32 => s.2 \in
+            \let! volumeOfWaterTrapped'1 : Int32 => s.3 \in
+            \let! currentRightMax'1 : Int32 => s.4 \in
+            \let! r'1 : Int32 => s.5 \in
+            if (ilt l'1 r'1) (
+              \let k (currentLeftMax'2 : Int32) (l'2 : Int32) (volumeOfWaterTrapped'2 : Int32) (currentRightMax'2 : Int32) (r'2 : Int32) : Result Int32 => again (currentLeftMax'2, l'2, volumeOfWaterTrapped'2, currentRightMax'2, r'2) \in
+              aGet height l'1 >>=R (\lam t =>
+              aGet height r'1 >>=R (\lam t'1 =>
+              if (ile t t'1) (
+                aGet height l'1 >>=R (\lam t'2 =>
+                \let! currentLeftMax'3 : Int32 => imax currentLeftMax'1 t'2 \in
+                \let! unary : Int32 => l'1 \in
+                \let! l'3 : Int32 => iinc unary \in
+                aGet height l'3 >>=R (\lam t'3 =>
+                \let! volumeOfWaterTrapped'3 : Int32 => iadd volumeOfWaterTrapped'1 (imax (isub currentLeftMax'3 t'3) 0) \in
+                k currentLeftMax'3 l'3 volumeOfWaterTrapped'3 currentRightMax'1 r'1))
+              ) (
+                aGet height r'1 >>=R (\lam t'4 =>
+                \let! currentRightMax'3 : Int32 => imax currentRightMax'1 t'4 \in
+                \let! unary'1 : Int32 => r'1 \in
+                \let! r'3 : Int32 => idec unary'1 \in
+                aGet height r'3 >>=R (\lam t'5 =>
+                \let! volumeOfWaterTrapped'4 : Int32 => iadd volumeOfWaterTrapped'1 (imax (isub currentRightMax'3 t'5) 0) \in
+                k currentLeftMax'1 l'1 volumeOfWaterTrapped'4 currentRightMax'3 r'3))
+              )))
+            ) (pureR {Int32} volumeOfWaterTrapped'1)
+        )
 
-  -- Solution.trap
-  \func trap (fuel : Nat) (this : Ref) (height : Ref) : KM Int32 \elim fuel
-    | 0 => noFuel
-    | suc fuel =>
-      \let! volumeOfWaterTrapped : Int32 => 0 \in
-      \let! l : Int32 => 0 \in
-      arrLastIndex height >>= (\lam t =>
-      \let! r : Int32 => t \in
-      \let! currentLeftMax : Int32 => neg32 1 \in
-      \let! currentRightMax : Int32 => neg32 1 \in
-      loop {\Sigma Int32 Int32 Int32 Int32 Int32} {Int32} fuel (currentLeftMax, l, volumeOfWaterTrapped, currentRightMax, r) (
-        \lam s again =>
-          \let! currentLeftMax'1 : Int32 => s.1 \in
-          \let! l'1 : Int32 => s.2 \in
-          \let! volumeOfWaterTrapped'1 : Int32 => s.3 \in
-          \let! currentRightMax'1 : Int32 => s.4 \in
-          \let! r'1 : Int32 => s.5 \in
-          if (ilt l'1 r'1) (
-            \let k (currentLeftMax'2 : Int32) (l'2 : Int32) (volumeOfWaterTrapped'2 : Int32) (currentRightMax'2 : Int32) (r'2 : Int32) : KM Int32 => again (currentLeftMax'2, l'2, volumeOfWaterTrapped'2, currentRightMax'2, r'2) \in
-            arrGet cInt height l'1 >>= (\lam t'1 =>
-            arrGet cInt height r'1 >>= (\lam t'2 =>
-            if (ile t'1 t'2) (
-              arrGet cInt height l'1 >>= (\lam t'3 =>
-              \let! currentLeftMax'3 : Int32 => imax currentLeftMax'1 t'3 \in
-              \let! unary : Int32 => l'1 \in
-              \let! l'3 : Int32 => iinc unary \in
-              arrGet cInt height l'3 >>= (\lam t'4 =>
-              \let! volumeOfWaterTrapped'3 : Int32 => iadd volumeOfWaterTrapped'1 (imax (isub currentLeftMax'3 t'4) 0) \in
-              k currentLeftMax'3 l'3 volumeOfWaterTrapped'3 currentRightMax'1 r'1))
-            ) (
-              arrGet cInt height r'1 >>= (\lam t'5 =>
-              \let! currentRightMax'3 : Int32 => imax currentRightMax'1 t'5 \in
-              \let! unary'1 : Int32 => r'1 \in
-              \let! r'3 : Int32 => idec unary'1 \in
-              arrGet cInt height r'3 >>= (\lam t'6 =>
-              \let! volumeOfWaterTrapped'4 : Int32 => iadd volumeOfWaterTrapped'1 (imax (isub currentRightMax'3 t'6) 0) \in
-              k currentLeftMax'1 l'1 volumeOfWaterTrapped'4 currentRightMax'3 r'3))
-            )))
-          ) (pure {Int32} volumeOfWaterTrapped'1)
-      ))
+    -- Preconditions of Solution.trap (Solution.kt:23).
+    \func trap-pre (height : Arr Int32) : \Type =>
+      \Sigma (leN 1 (alen height)) (leN (alen height) 20000) (\Pi (i : Nat) -> ltN i (alen height) -> between 0 100000 (nth height i))
 
-  -- Preconditions of Solution.trap (Solution.kt:23), about the entry heap `heap`.
-  \func trap-pre (height : Ref) (heap : Heap) : \Type =>
-    \Sigma (leN 1 (arrLength heap height)) (leN (arrLength heap height) 20000) (\Pi (i : Nat) -> ltN i (arrLength heap height) -> between 0 100000 (intAt heap height i))
+    -- Postconditions of Solution.trap (Solution.kt:23), about its `result`.
+    \func trap-post (height : Arr Int32) (result : Int32) : \Type =>
+      toZ result = sumBelow (alen height) (water height)
 
-  -- Postconditions of Solution.trap (Solution.kt:23), about its `result` and the exit heap `heap'`.
-  \func trap-post (height : Ref) (heap : Heap) (result : Int32) (heap' : Heap) : \Type =>
-    toZ result = sumBelow (arrLength heap height) (water heap height)
-
-  -- Contract of Solution.trap: a normal return from a state satisfying the preconditions satisfies
-  -- the postconditions. Prove it as a term of this type.
-  \func trap-contract : \Type =>
-    \Pi (fuel : Nat) (this : Ref) (height : Ref) (heap : Heap)
-        (pre : Solution.trap-pre height heap)
-        {result : Int32} {heap' : Heap}
-        (returns : Solution.trap fuel this height heap = ok result heap')
-    -> Solution.trap-post height heap result heap'
-}
+    -- Contract of Solution.trap: a normal return from arguments satisfying the preconditions satisfies
+    -- the postconditions. Prove it as a term of this type.
+    \func trap-contract : \Type =>
+      \Pi (fuel : Nat) (this : Solution) (height : Arr Int32)
+          (pre : Solution.trap-pre height)
+          {result : Int32}
+          (returns : Solution.trap fuel this height = rOk result)
+      -> Solution.trap-post height result
+  }

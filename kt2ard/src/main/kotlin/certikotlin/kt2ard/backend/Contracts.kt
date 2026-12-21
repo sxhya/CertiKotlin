@@ -23,6 +23,7 @@ class SpecParam(val name: String, val type: String, val isReceiver: Boolean)
 /**
  * The specification of one translated function, and the names of the definitions generated for it.
  * [prefix] qualifies those names from outside their `\module` (`Solution.`), as generated code does.
+ * A [pure] function (tier 0 or 1) is a function of values: its specification has no heaps.
  */
 class FunctionSpec(
     val prefix: String,
@@ -32,6 +33,7 @@ class FunctionSpec(
     val params: List<SpecParam>,
     val resultType: String,
     val contract: Contract,
+    val pure: Boolean = false,
 ) {
     val function get() = prefix + name
     val specParams get() = params.filter { !it.isReceiver }
@@ -42,11 +44,13 @@ class FunctionSpec(
 /**
  * Reads specifications out of the IR and renders their proof obligations.
  *
- * `fun f(x: T): R` gets `f-pre x heap` (its preconditions, about the entry heap `heap`) and
- * `f-post x heap result heap'` (its postconditions, also about the result and the exit heap), and
- * the statement `f-contract`: for all fuel, arguments and entry heaps satisfying `f-pre`, if `f`
- * returns normally with `result` and `heap'`, then `f-post` holds. This is partial correctness: a
- * run that throws, leaves the subset or runs out of fuel promises nothing.
+ * `fun f(x: T): R` of tier 2 gets `f-pre x heap` (its preconditions, about the entry heap `heap`)
+ * and `f-post x heap result heap'` (its postconditions, also about the result and the exit heap),
+ * and the statement `f-contract`: for all fuel, arguments and entry heaps satisfying `f-pre`, if `f`
+ * returns normally with `result` and `heap'`, then `f-post` holds. A function of tier 0 or 1 is a
+ * function of values, so it gets `f-pre x` and `f-post x result`, and its contract assumes
+ * `f fuel x = rOk result`. This is partial correctness: a run that throws, leaves the subset or
+ * runs out of fuel promises nothing.
  *
  * The contract does not assume Kotlin's typing of the arguments (which object each reference
  * points to). Callers would have to prove it, which needs a heap invariant, and partial
@@ -112,27 +116,28 @@ object Contracts {
         val specBinders = spec.specParams.joinToString("") { " (${it.name} : ${it.type})" }
         val specArgs = spec.specParams.joinToString("") { " ${it.name}" }
         val decls = mutableListOf<ARaw>()
+        val heap = if (spec.pure) "" else " heap"
         if (spec.hasPre) {
             decls += ARaw(listOf(
-                "-- Preconditions of ${spec.kotlinName} (${spec.fileName}:${c.line}), about the entry heap `heap`.",
-                "\\func ${spec.name}-pre$specBinders (heap : Heap) : \\Type =>",
+                "-- Preconditions of ${spec.kotlinName} (${spec.fileName}:${c.line})" + (if (spec.pure) "." else ", about the entry heap `heap`."),
+                "\\func ${spec.name}-pre$specBinders${if (spec.pure) "" else " (heap : Heap)"} : \\Type =>",
             ) + ("  " + condition(c.pre)).lines())
         }
         decls += ARaw(listOf(
-            "-- Postconditions of ${spec.kotlinName} (${spec.fileName}:${c.line}), about its `result` and the exit heap `heap'`.",
-            "\\func ${spec.name}-post$specBinders (heap : Heap) (result : ${spec.resultType}) (heap' : Heap) : \\Type =>",
+            "-- Postconditions of ${spec.kotlinName} (${spec.fileName}:${c.line}), about its `result`" + (if (spec.pure) "." else " and the exit heap `heap'`."),
+            "\\func ${spec.name}-post$specBinders${if (spec.pure) "" else " (heap : Heap)"} (result : ${spec.resultType})${if (spec.pure) "" else " (heap' : Heap)"} : \\Type =>",
         ) + ("  " + condition(c.post)).lines())
 
         val lines = mutableListOf<String>()
-        lines += "-- Contract of ${spec.kotlinName}: a normal return from a state satisfying the preconditions satisfies"
+        lines += "-- Contract of ${spec.kotlinName}: a normal return from " + (if (spec.pure) "arguments" else "a state") + " satisfying the preconditions satisfies"
         lines += "-- the postconditions. Prove it as a term of this type."
         lines += "\\func ${spec.name}-contract : \\Type =>"
-        lines += "  \\Pi (fuel : Nat) " + spec.params.joinToString(" ") { "(${it.name} : ${it.type})" } + " (heap : Heap)"
-        if (spec.hasPre) lines += "      (pre : ${spec.ref("pre")}$specArgs heap)"
-        lines += "      {result : ${spec.resultType}} {heap' : Heap}"
-        val args = (listOf("fuel") + spec.params.map { it.name } + "heap").joinToString(" ")
-        lines += "      (returns : ${spec.function} $args = ok result heap')"
-        lines += "  -> ${spec.ref("post")}$specArgs heap result heap'"
+        lines += "  \\Pi (fuel : Nat)" + spec.params.joinToString("") { " (${it.name} : ${it.type})" } + (if (spec.pure) "" else " (heap : Heap)")
+        if (spec.hasPre) lines += "      (pre : ${spec.ref("pre")}$specArgs$heap)"
+        lines += "      {result : ${spec.resultType}}" + (if (spec.pure) "" else " {heap' : Heap}")
+        val args = (listOf("fuel") + spec.params.map { it.name } + listOfNotNull("heap".takeIf { !spec.pure })).joinToString(" ")
+        lines += "      (returns : ${spec.function} $args = " + (if (spec.pure) "rOk result)" else "ok result heap')")
+        lines += "  -> ${spec.ref("post")}$specArgs$heap result" + (if (spec.pure) "" else " heap'")
         decls += ARaw(lines)
         return decls
     }

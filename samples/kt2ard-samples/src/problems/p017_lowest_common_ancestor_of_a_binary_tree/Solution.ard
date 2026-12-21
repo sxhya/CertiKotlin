@@ -2,6 +2,7 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Stdlib
@@ -9,788 +10,630 @@
 \import Kt.Lemmas
 
 -- Specification definitions from @file:ArendDefinitions in Solution.kt.
--- The tree held at `r`, read through TreeNode's fields.
-\func NodeTree (h : Heap) (r : Maybe Ref) (t : Tree) : \Type =>
-  TreeAt h TreeNode.val-field TreeNode.left-field TreeNode.right-field r t
+-- The number of nodes.
+\func nodeCount (t : Maybe TreeNode) : Nat \elim t
+  | nothing => 0
+  | just (mkTreeNode _ l r) => suc (nodeCount l Nat.+ nodeCount r)
+
+-- Every value in the tree satisfies `p`.
+\func everyValue (t : Maybe TreeNode) (p : Int32 -> Bool) : Bool \elim t
+  | nothing => true
+  | just (mkTreeNode v l r) => p v and everyValue l p and everyValue r p
+
+-- `s` is a node of the tree `t`: the root, or a node of a subtree.
+\data Sub (t : Maybe TreeNode) (s : TreeNode)
+  | subRoot (t = just s)
+  | subLeft {n : TreeNode} (t = just n) (Sub (TreeNode.left n) s)
+  | subRight {n : TreeNode} (t = just n) (Sub (TreeNode.right n) s)
+
+-- No two nodes of the tree have the same value (problem.md, Constraints).
+\func DistinctValues (t : Maybe TreeNode) : \Type =>
+  \Pi (a b : TreeNode) -> Sub t a -> Sub t b -> TreeNode.val a = TreeNode.val b -> a = b
 
 -- `m` is a node of the tree at `root`.
-\func IsNode (h : Heap) (root : Maybe Ref) (m : Maybe Ref) : \Type =>
-  \Sigma (x : Ref) (m = just x) (Reach h TreeNode.left-field TreeNode.right-field root x)
+\func IsNode (root : Maybe TreeNode) (m : Maybe TreeNode) : \Type =>
+  \Sigma (x : TreeNode) (m = just x) (Sub root x)
 
 -- `m` is a descendant of the node `a`; a node is a descendant of itself (problem.md).
-\func Descendant (h : Heap) (a : Ref) (m : Maybe Ref) : \Type =>
-  \Sigma (x : Ref) (m = just x) (Reach h TreeNode.left-field TreeNode.right-field (just a) x)
+\func Descendant (a : TreeNode) (m : Maybe TreeNode) : \Type => IsNode (just a) m
 
--- class TreeNode: class id 1; fields 0: val, 1: left, 2: right
-\module TreeNode \where {
-  \func val-field : Nat => 0
+-- `c` is a child of `a`.
+\func ChildOf (a c : TreeNode) : \Type => Or (TreeNode.left a = just c) (TreeNode.right a = just c)
 
-  \func left-field : Nat => 1
+-- class TreeNode: a value class (SUBSET.md 13.7), whose instances are values of this data type
+\data TreeNode | mkTreeNode (val : Int32) (left : Maybe TreeNode) (right : Maybe TreeNode)
+  \where {
+    \func val (this : TreeNode) : Int32 \elim this
+      | mkTreeNode x _ _ => x
 
-  \func right-field : Nat => 2
+    \func left (this : TreeNode) : Maybe TreeNode \elim this
+      | mkTreeNode _ x _ => x
 
-  -- constructor TreeNode(val)
-  \func new (fuel : Nat) (val : Int32) : KM Ref \elim fuel
-    | 0 => noFuel
-    | suc fuel =>
-      newInst 1 >>= (\lam this =>
-      setField cInt this 0 val >>= (\lam _ =>
-      setField (cNull cRef) this 1 nothing >>= (\lam _ =>
-      setField (cNull cRef) this 2 nothing >>= (\lam _ =>
-      pure this))))
-}
+    \func right (this : TreeNode) : Maybe TreeNode \elim this
+      | mkTreeNode _ _ x => x
+  }
 
--- class Solution: class id 2; fields 
-\module Solution \where {
-  -- constructor Solution()
-  \func new (fuel : Nat) : KM Ref \elim fuel
-    | 0 => noFuel
-    | suc fuel =>
-      newInst 2 >>= (\lam this =>
-      pure this)
+-- class Solution: a value class (SUBSET.md 13.7), whose instances are values of this data type
+\data Solution | mkSolution
+  \where {
+    -- Solution.lowestCommonAncestor: tier 0 (changes nothing)
+    \func lowestCommonAncestor (fuel : Nat) (this : Solution) (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode) : Result (Maybe TreeNode) \elim fuel
+      | 0 => noFuelR
+      | suc fuel =>
+        if (isNothing root) (pureR {Maybe TreeNode} nothing) (
+          \let k (v : Bool) : Result (Maybe TreeNode) =>
+            if v (
+              smartCastR root >>=R (\lam t =>
+              pureR {Maybe TreeNode} (just t))
+            ) (
+              smartCastR root >>=R (\lam t'1 =>
+              Solution.lowestCommonAncestor fuel this (TreeNode.left t'1) p q >>=R (\lam t'2 =>
+              \let! left' : Maybe TreeNode => t'2 \in
+              smartCastR root >>=R (\lam t'3 =>
+              Solution.lowestCommonAncestor fuel this (TreeNode.right t'3) p q >>=R (\lam t'4 =>
+              \let! right' : Maybe TreeNode => t'4 \in
+              \let k'1 (v'1 : Bool) : Result (Maybe TreeNode) =>
+                if v'1 (
+                  smartCastR root >>=R (\lam t'5 =>
+                  pureR {Maybe TreeNode} (just t'5))
+                ) (
+                  \let! tmp2_elvis_lhs : Maybe TreeNode => left' \in
+                  \let k'2 (v'2 : Maybe TreeNode) : Result (Maybe TreeNode) => pureR {Maybe TreeNode} v'2 \in
+                  if (isNothing tmp2_elvis_lhs) (k'2 right') (k'2 tmp2_elvis_lhs)
+                ) \in
+              if (not (isNothing left')) (k'1 (not (isNothing right'))) (k'1 false)))))
+            ) \in
+          smartCastR root >>=R (\lam t'6 =>
+          \let! tmp0_safe_receiver : Maybe TreeNode => p \in
+          \let k'3 (v'3 : Maybe Int32) : Result (Maybe TreeNode) =>
+            if (eqMaybe ieq (just (TreeNode.val t'6)) v'3) (k true) (
+              smartCastR root >>=R (\lam t'7 =>
+              \let! tmp1_safe_receiver : Maybe TreeNode => q \in
+              \let k'4 (v'4 : Maybe Int32) : Result (Maybe TreeNode) => k (eqMaybe ieq (just (TreeNode.val t'7)) v'4) \in
+              if (isNothing tmp1_safe_receiver) (k'4 nothing) (
+                smartCastR tmp1_safe_receiver >>=R (\lam t'8 =>
+                k'4 (just (TreeNode.val t'8)))
+              ))
+            ) \in
+          if (isNothing tmp0_safe_receiver) (k'3 nothing) (
+            smartCastR tmp0_safe_receiver >>=R (\lam t'9 =>
+            k'3 (just (TreeNode.val t'9)))
+          ))
+        )
 
-  -- Solution.lowestCommonAncestor
-  \func lowestCommonAncestor (fuel : Nat) (this : Ref) (root : Maybe Ref) (p : Maybe Ref) (q : Maybe Ref) : KM (Maybe Ref) \elim fuel
-    | 0 => noFuel
-    | suc fuel =>
-      if (isNothing root) (pure {Maybe Ref} nothing) (
-        \let k (v : Bool) : KM (Maybe Ref) =>
-          if v (
-            smartCast root >>= (\lam t =>
-            pure {Maybe Ref} (just t))
-          ) (
-            smartCast root >>= (\lam t'1 =>
-            getField (cNull cRef) t'1 1 >>= (\lam t'2 =>
-            Solution.lowestCommonAncestor fuel this t'2 p q >>= (\lam t'3 =>
-            \let! left' : Maybe Ref => t'3 \in
-            smartCast root >>= (\lam t'4 =>
-            getField (cNull cRef) t'4 2 >>= (\lam t'5 =>
-            Solution.lowestCommonAncestor fuel this t'5 p q >>= (\lam t'6 =>
-            \let! right' : Maybe Ref => t'6 \in
-            \let k'1 (v'1 : Bool) : KM (Maybe Ref) =>
-              if v'1 (
-                smartCast root >>= (\lam t'7 =>
-                pure {Maybe Ref} (just t'7))
-              ) (
-                \let! tmp2_elvis_lhs : Maybe Ref => left' \in
-                \let k'2 (v'2 : Maybe Ref) : KM (Maybe Ref) => pure {Maybe Ref} v'2 \in
-                if (isNothing tmp2_elvis_lhs) (k'2 right') (k'2 tmp2_elvis_lhs)
-              ) \in
-            if (not (isNothing left')) (k'1 (not (isNothing right'))) (k'1 false)))))))
-          ) \in
-        smartCast root >>= (\lam t'8 =>
-        getField cInt t'8 0 >>= (\lam t'9 =>
-        \let! tmp0_safe_receiver : Maybe Ref => p \in
-        \let k'3 (v'3 : Maybe Int32) : KM (Maybe Ref) =>
-          if (eqMaybe ieq (just t'9) v'3) (k true) (
-            smartCast root >>= (\lam t'10 =>
-            getField cInt t'10 0 >>= (\lam t'11 =>
-            \let! tmp1_safe_receiver : Maybe Ref => q \in
-            \let k'4 (v'4 : Maybe Int32) : KM (Maybe Ref) => k (eqMaybe ieq (just t'11) v'4) \in
-            if (isNothing tmp1_safe_receiver) (k'4 nothing) (
-              smartCast tmp1_safe_receiver >>= (\lam t'12 =>
-              getField cInt t'12 0 >>= (\lam t'13 =>
-              k'4 (just t'13)))
-            )))
-          ) \in
-        if (isNothing tmp0_safe_receiver) (k'3 nothing) (
-          smartCast tmp0_safe_receiver >>= (\lam t'14 =>
-          getField cInt t'14 0 >>= (\lam t'15 =>
-          k'3 (just t'15)))
-        )))
-      )
+    -- Preconditions of Solution.lowestCommonAncestor (Solution.kt:49).
+    \func lowestCommonAncestor-pre (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode) : \Type =>
+      \Sigma (leN 2 (nodeCount root)) (leN (nodeCount root) 100000) (DistinctValues root) (IsNode root p) (IsNode root q) (p = q -> Empty)
 
-  -- Preconditions of Solution.lowestCommonAncestor (Solution.kt:32), about the entry heap `heap`.
-  \func lowestCommonAncestor-pre (root : Maybe Ref) (p : Maybe Ref) (q : Maybe Ref) (heap : Heap) : \Type =>
-    \Sigma (\Sigma (t : Tree) (NodeTree heap root t) (leN 2 (size t)) (leN (size t) 100000) (distinctValues t)) (IsNode heap root p) (IsNode heap root q) (p = q -> Empty)
+    -- Postconditions of Solution.lowestCommonAncestor (Solution.kt:49), about its `result`.
+    \func lowestCommonAncestor-post (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode) (result : Maybe TreeNode) : \Type =>
+      \Sigma (a : TreeNode) (result = just a) (IsNode root result) (Descendant a p) (Descendant a q)
+          (\Pi (c : TreeNode) -> ChildOf a c -> Descendant c p -> Descendant c q -> Empty)
 
-  -- Postconditions of Solution.lowestCommonAncestor (Solution.kt:32), about its `result` and the exit heap `heap'`.
-  \func lowestCommonAncestor-post (root : Maybe Ref) (p : Maybe Ref) (q : Maybe Ref) (heap : Heap) (result : Maybe Ref) (heap' : Heap) : \Type =>
-    \Sigma (a : Ref) (result = just a) (IsNode heap root result) (Descendant heap a p) (Descendant heap a q)
-        (\Pi (c : Ref) -> Child heap TreeNode.left-field TreeNode.right-field a c -> Descendant heap c p -> Descendant heap c q -> Empty)
+    -- Contract of Solution.lowestCommonAncestor: a normal return from arguments satisfying the preconditions satisfies
+    -- the postconditions. Prove it as a term of this type.
+    \func lowestCommonAncestor-contract : \Type =>
+      \Pi (fuel : Nat) (this : Solution) (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode)
+          (pre : Solution.lowestCommonAncestor-pre root p q)
+          {result : Maybe TreeNode}
+          (returns : Solution.lowestCommonAncestor fuel this root p q = rOk result)
+      -> Solution.lowestCommonAncestor-post root p q result
 
-  -- Contract of Solution.lowestCommonAncestor: a normal return from a state satisfying the preconditions satisfies
-  -- the postconditions. Prove it as a term of this type.
-  \func lowestCommonAncestor-contract : \Type =>
-    \Pi (fuel : Nat) (this : Ref) (root : Maybe Ref) (p : Maybe Ref) (q : Maybe Ref) (heap : Heap)
-        (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        {result : Maybe Ref} {heap' : Heap}
-        (returns : Solution.lowestCommonAncestor fuel this root p q heap = ok result heap')
-    -> Solution.lowestCommonAncestor-post root p q heap result heap'
+    -- Proof goals of Solution.lowestCommonAncestor (Solution.kt:49): `lowestCommonAncestor-sound` proves its contract from
+    -- them. One per path to a return (`retL`, L = line of the return) and per call to a function with
+    -- preconditions (`preL`). `cL` is a condition at line L, `x!` the value of a smart cast or `!!` of
+    -- `x`, `rL` the result of the call at line L and `rL-post` what its contract says about it.
+    \record lowestCommonAncestor-goals
+      | ret63 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = true)
+          -> Solution.lowestCommonAncestor-post root p q nothing
+      | pre66 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = true)
+          -> Solution.lowestCommonAncestor-pre (TreeNode.left root!) p q
+      | pre67 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          -> Solution.lowestCommonAncestor-pre (TreeNode.right root!) p q
+      | ret68 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = true)
+          -> Solution.lowestCommonAncestor-post root p q (just root!)
+      | ret69 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = false)
+          (c69 : isNothing r66 = true)
+          -> Solution.lowestCommonAncestor-post root p q r67
+      | ret69'1 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = false)
+          (c69 : isNothing r66 = false)
+          -> Solution.lowestCommonAncestor-post root p q r66
+      | ret69'2 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = false)
+          (c69 : isNothing r66 = true)
+          -> Solution.lowestCommonAncestor-post root p q r67
+      | ret69'3 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = false)
+          (c69 : isNothing r66 = false)
+          -> Solution.lowestCommonAncestor-post root p q r66
+      | ret64 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = true)
+          -> Solution.lowestCommonAncestor-post root p q (just root!)
+      | pre66'1 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          -> Solution.lowestCommonAncestor-pre (TreeNode.left root!) p q
+      | pre67'1 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          -> Solution.lowestCommonAncestor-pre (TreeNode.right root!) p q
+      | ret68'1 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = true)
+          -> Solution.lowestCommonAncestor-post root p q (just root!)
+      | ret69'4 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = false)
+          (c69 : isNothing r66 = true)
+          -> Solution.lowestCommonAncestor-post root p q r67
+      | ret69'5 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = false)
+          (c69 : isNothing r66 = false)
+          -> Solution.lowestCommonAncestor-post root p q r66
+      | ret69'6 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = false)
+          (c69 : isNothing r66 = true)
+          -> Solution.lowestCommonAncestor-post root p q r67
+      | ret69'7 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = true)
+          (c64'1 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = false)
+          (c69 : isNothing r66 = false)
+          -> Solution.lowestCommonAncestor-post root p q r66
+      | ret64'1 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = true)
+          -> Solution.lowestCommonAncestor-post root p q (just root!)
+      | pre66'2 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = true)
+          -> Solution.lowestCommonAncestor-pre (TreeNode.left root!) p q
+      | pre67'2 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          -> Solution.lowestCommonAncestor-pre (TreeNode.right root!) p q
+      | ret68'2 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = true)
+          -> Solution.lowestCommonAncestor-post root p q (just root!)
+      | ret69'8 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = false)
+          (c69 : isNothing r66 = true)
+          -> Solution.lowestCommonAncestor-post root p q r67
+      | ret69'9 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = false)
+          (c69 : isNothing r66 = false)
+          -> Solution.lowestCommonAncestor-post root p q r66
+      | ret69'10 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = false)
+          (c69 : isNothing r66 = true)
+          -> Solution.lowestCommonAncestor-post root p q r67
+      | ret69'11 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = true)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = false)
+          (c69 : isNothing r66 = false)
+          -> Solution.lowestCommonAncestor-post root p q r66
+      | ret64'2 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = true)
+          -> Solution.lowestCommonAncestor-post root p q (just root!)
+      | pre66'3 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          -> Solution.lowestCommonAncestor-pre (TreeNode.left root!) p q
+      | pre67'3 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          -> Solution.lowestCommonAncestor-pre (TreeNode.right root!) p q
+      | ret68'3 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = true)
+          -> Solution.lowestCommonAncestor-post root p q (just root!)
+      | ret69'12 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = false)
+          (c69 : isNothing r66 = true)
+          -> Solution.lowestCommonAncestor-post root p q r67
+      | ret69'13 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = true)
+          (c68'1 : not (isNothing r67) = false)
+          (c69 : isNothing r66 = false)
+          -> Solution.lowestCommonAncestor-post root p q r66
+      | ret69'14 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = false)
+          (c69 : isNothing r66 = true)
+          -> Solution.lowestCommonAncestor-post root p q r67
+      | ret69'15 : \Pi {root p q : Maybe TreeNode} (pre : Solution.lowestCommonAncestor-pre root p q)
+          (c63 : isNothing root = false)
+          {root! : TreeNode} (root!-is : root = just root!)
+          (c64 : isNothing p = false)
+          {p! : TreeNode} (p!-is : p = just p!)
+          (c64'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+          (c64'2 : isNothing q = false)
+          {q! : TreeNode} (q!-is : q = just q!)
+          (c64'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+          {r66 : Maybe TreeNode} (r66-post : Solution.lowestCommonAncestor-post (TreeNode.left root!) p q r66)
+          {r67 : Maybe TreeNode} (r67-post : Solution.lowestCommonAncestor-post (TreeNode.right root!) p q r67)
+          (c68 : not (isNothing r66) = false)
+          (c69 : isNothing r66 = false)
+          -> Solution.lowestCommonAncestor-post root p q r66
 
-  -- Solution.lowestCommonAncestor does not change the heap.
-  \func lowestCommonAncestor-frame (fuel : Nat) (this : Ref) (root : Maybe Ref) (p : Maybe Ref) (q : Maybe Ref) (heap : Heap) {result : Maybe Ref} {heap' : Heap}
-    (returns : Solution.lowestCommonAncestor fuel this root p q heap = ok result heap') : heap' = heap \elim fuel
-    | 0 => absurd (notOk returns idp)
-    | suc fuel =>
-      \case isNothing root \as cond!, idp : isNothing root = cond! \with {
-        | true, c44 =>
-          ok-heap (if-true returns c44)
-        | false, c44 =>
-          \case smartCast-step (if-false returns c44) \with {
-            | (root!, root!-is, e) =>
-              \case isNothing p \as cond!, idp : isNothing p = cond! \with {
-                | true, c45 =>
-                  \case isNothing q \as cond!, idp : isNothing q = cond! \with {
-                    | true, c45'1 =>
-                      \case bind-inv (getRef-step (smartCast-known root!-is (if-true (getInt-step (smartCast-known root!-is (if-true (getInt-step e) c45))) c45'1))) \with {
-                        | (r47, h47, call47, e'1) =>
-                          \case bind-inv (getRef-step (smartCast-known root!-is (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) e'1))) \with {
-                            | (r48, h48, call48, e'2) =>
-                              \case not (isNothing r47) \as cond!, idp : not (isNothing r47) = cond! \with {
-                                | true, c49 =>
-                                  \case not (isNothing r48) \as cond!, idp : not (isNothing r48) = cond! \with {
-                                    | true, c49'1 =>
-                                      ok-heap (smartCast-known root!-is (if-true (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c49'1))
-                                    | false, c49'1 =>
-                                      \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                        | true, c50 =>
-                                          ok-heap (if-true (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c49'1) c50)
-                                        | false, c50 =>
-                                          ok-heap (if-false (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c49'1) c50)
-                                      }
-                                  }
-                                | false, c49 =>
-                                  \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                    | true, c50 =>
-                                      ok-heap (if-true (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c50)
-                                    | false, c50 =>
-                                      ok-heap (if-false (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c50)
-                                  }
-                              }
-                          }
-                      }
-                    | false, c45'1 =>
-                      \case smartCast-step (if-false (getInt-step (smartCast-known root!-is (if-true (getInt-step e) c45))) c45'1) \with {
-                        | (q!, q!-is, e'1) =>
-                          \case eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) \as cond!, idp : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = cond! \with {
-                            | true, c45'2 =>
-                              ok-heap (smartCast-known root!-is (if-true (getInt-step e'1) c45'2))
-                            | false, c45'2 =>
-                              \case bind-inv (getRef-step (smartCast-known root!-is (if-false (getInt-step e'1) c45'2))) \with {
-                                | (r47, h47, call47, e'2) =>
-                                  \case bind-inv (getRef-step (smartCast-known root!-is (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) e'2))) \with {
-                                    | (r48, h48, call48, e'3) =>
-                                      \case not (isNothing r47) \as cond!, idp : not (isNothing r47) = cond! \with {
-                                        | true, c49 =>
-                                          \case not (isNothing r48) \as cond!, idp : not (isNothing r48) = cond! \with {
-                                            | true, c49'1 =>
-                                              ok-heap (smartCast-known root!-is (if-true (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1))
-                                            | false, c49'1 =>
-                                              \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                                | true, c50 =>
-                                                  ok-heap (if-true (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1) c50)
-                                                | false, c50 =>
-                                                  ok-heap (if-false (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1) c50)
-                                              }
-                                          }
-                                        | false, c49 =>
-                                          \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                            | true, c50 =>
-                                              ok-heap (if-true (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c50)
-                                            | false, c50 =>
-                                              ok-heap (if-false (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c50)
-                                          }
-                                      }
-                                  }
-                              }
-                          }
-                      }
-                  }
-                | false, c45 =>
-                  \case smartCast-step (if-false (getInt-step e) c45) \with {
-                    | (p!, p!-is, e'1) =>
-                      \case eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) \as cond!, idp : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = cond! \with {
-                        | true, c45'1 =>
-                          ok-heap (smartCast-known root!-is (if-true (getInt-step e'1) c45'1))
-                        | false, c45'1 =>
-                          \case isNothing q \as cond!, idp : isNothing q = cond! \with {
-                            | true, c45'2 =>
-                              \case bind-inv (getRef-step (smartCast-known root!-is (if-true (getInt-step (smartCast-known root!-is (if-false (getInt-step e'1) c45'1))) c45'2))) \with {
-                                | (r47, h47, call47, e'2) =>
-                                  \case bind-inv (getRef-step (smartCast-known root!-is (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) e'2))) \with {
-                                    | (r48, h48, call48, e'3) =>
-                                      \case not (isNothing r47) \as cond!, idp : not (isNothing r47) = cond! \with {
-                                        | true, c49 =>
-                                          \case not (isNothing r48) \as cond!, idp : not (isNothing r48) = cond! \with {
-                                            | true, c49'1 =>
-                                              ok-heap (smartCast-known root!-is (if-true (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1))
-                                            | false, c49'1 =>
-                                              \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                                | true, c50 =>
-                                                  ok-heap (if-true (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1) c50)
-                                                | false, c50 =>
-                                                  ok-heap (if-false (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1) c50)
-                                              }
-                                          }
-                                        | false, c49 =>
-                                          \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                            | true, c50 =>
-                                              ok-heap (if-true (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c50)
-                                            | false, c50 =>
-                                              ok-heap (if-false (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c50)
-                                          }
-                                      }
-                                  }
-                              }
-                            | false, c45'2 =>
-                              \case smartCast-step (if-false (getInt-step (smartCast-known root!-is (if-false (getInt-step e'1) c45'1))) c45'2) \with {
-                                | (q!, q!-is, e'2) =>
-                                  \case eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) \as cond!, idp : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = cond! \with {
-                                    | true, c45'3 =>
-                                      ok-heap (smartCast-known root!-is (if-true (getInt-step e'2) c45'3))
-                                    | false, c45'3 =>
-                                      \case bind-inv (getRef-step (smartCast-known root!-is (if-false (getInt-step e'2) c45'3))) \with {
-                                        | (r47, h47, call47, e'3) =>
-                                          \case bind-inv (getRef-step (smartCast-known root!-is (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) e'3))) \with {
-                                            | (r48, h48, call48, e'4) =>
-                                              \case not (isNothing r47) \as cond!, idp : not (isNothing r47) = cond! \with {
-                                                | true, c49 =>
-                                                  \case not (isNothing r48) \as cond!, idp : not (isNothing r48) = cond! \with {
-                                                    | true, c49'1 =>
-                                                      ok-heap (smartCast-known root!-is (if-true (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c49'1))
-                                                    | false, c49'1 =>
-                                                      \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                                        | true, c50 =>
-                                                          ok-heap (if-true (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c49'1) c50)
-                                                        | false, c50 =>
-                                                          ok-heap (if-false (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c49'1) c50)
-                                                      }
-                                                  }
-                                                | false, c49 =>
-                                                  \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                                    | true, c50 =>
-                                                      ok-heap (if-true (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c50)
-                                                    | false, c50 =>
-                                                      ok-heap (if-false (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c50)
-                                                  }
-                                              }
-                                          }
-                                      }
-                                  }
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-      }
-
-  -- Proof goals of Solution.lowestCommonAncestor (Solution.kt:32): `lowestCommonAncestor-sound` proves its contract from
-  -- them. One per path to a return (`retL`, L = line of the return) and per call to a function with
-  -- preconditions (`preL`). `cL` is a condition at line L, `x!` the value of a smart cast or `!!` of
-  -- `x`, `rL` the result of the call at line L and `rL-post` what its contract says about it.
-  \record lowestCommonAncestor-goals
-    | ret44 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = true)
-        -> Solution.lowestCommonAncestor-post root p q heap nothing heap
-    | pre47 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = true)
-        -> Solution.lowestCommonAncestor-pre (refField heap root! 1) p q heap
-    | pre48 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        -> Solution.lowestCommonAncestor-pre (refField heap root! 2) p q heap
-    | ret49 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = true)
-        -> Solution.lowestCommonAncestor-post root p q heap (just root!) heap
-    | ret50 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = false)
-        (c50 : isNothing r47 = true)
-        -> Solution.lowestCommonAncestor-post root p q heap r48 heap
-    | ret50'1 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = false)
-        (c50 : isNothing r47 = false)
-        -> Solution.lowestCommonAncestor-post root p q heap r47 heap
-    | ret50'2 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = false)
-        (c50 : isNothing r47 = true)
-        -> Solution.lowestCommonAncestor-post root p q heap r48 heap
-    | ret50'3 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = false)
-        (c50 : isNothing r47 = false)
-        -> Solution.lowestCommonAncestor-post root p q heap r47 heap
-    | ret45 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'2 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = true)
-        -> Solution.lowestCommonAncestor-post root p q heap (just root!) heap
-    | pre47'1 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'2 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        -> Solution.lowestCommonAncestor-pre (refField heap root! 1) p q heap
-    | pre48'1 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'2 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        -> Solution.lowestCommonAncestor-pre (refField heap root! 2) p q heap
-    | ret49'1 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'2 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = true)
-        -> Solution.lowestCommonAncestor-post root p q heap (just root!) heap
-    | ret50'4 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'2 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = false)
-        (c50 : isNothing r47 = true)
-        -> Solution.lowestCommonAncestor-post root p q heap r48 heap
-    | ret50'5 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'2 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = false)
-        (c50 : isNothing r47 = false)
-        -> Solution.lowestCommonAncestor-post root p q heap r47 heap
-    | ret50'6 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'2 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = false)
-        (c50 : isNothing r47 = true)
-        -> Solution.lowestCommonAncestor-post root p q heap r48 heap
-    | ret50'7 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = true)
-        (c45'1 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'2 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = false)
-        (c50 : isNothing r47 = false)
-        -> Solution.lowestCommonAncestor-post root p q heap r47 heap
-    | ret45'1 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = true)
-        -> Solution.lowestCommonAncestor-post root p q heap (just root!) heap
-    | pre47'2 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = true)
-        -> Solution.lowestCommonAncestor-pre (refField heap root! 1) p q heap
-    | pre48'2 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        -> Solution.lowestCommonAncestor-pre (refField heap root! 2) p q heap
-    | ret49'2 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = true)
-        -> Solution.lowestCommonAncestor-post root p q heap (just root!) heap
-    | ret50'8 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = false)
-        (c50 : isNothing r47 = true)
-        -> Solution.lowestCommonAncestor-post root p q heap r48 heap
-    | ret50'9 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = false)
-        (c50 : isNothing r47 = false)
-        -> Solution.lowestCommonAncestor-post root p q heap r47 heap
-    | ret50'10 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = false)
-        (c50 : isNothing r47 = true)
-        -> Solution.lowestCommonAncestor-post root p q heap r48 heap
-    | ret50'11 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = true)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = false)
-        (c50 : isNothing r47 = false)
-        -> Solution.lowestCommonAncestor-post root p q heap r47 heap
-    | ret45'2 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'3 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = true)
-        -> Solution.lowestCommonAncestor-post root p q heap (just root!) heap
-    | pre47'3 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'3 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        -> Solution.lowestCommonAncestor-pre (refField heap root! 1) p q heap
-    | pre48'3 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'3 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        -> Solution.lowestCommonAncestor-pre (refField heap root! 2) p q heap
-    | ret49'3 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'3 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = true)
-        -> Solution.lowestCommonAncestor-post root p q heap (just root!) heap
-    | ret50'12 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'3 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = false)
-        (c50 : isNothing r47 = true)
-        -> Solution.lowestCommonAncestor-post root p q heap r48 heap
-    | ret50'13 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'3 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = true)
-        (c49'1 : not (isNothing r48) = false)
-        (c50 : isNothing r47 = false)
-        -> Solution.lowestCommonAncestor-post root p q heap r47 heap
-    | ret50'14 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'3 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = false)
-        (c50 : isNothing r47 = true)
-        -> Solution.lowestCommonAncestor-post root p q heap r48 heap
-    | ret50'15 : \Pi {root p q : Maybe Ref} {heap : Heap} (pre : Solution.lowestCommonAncestor-pre root p q heap)
-        (c44 : isNothing root = false)
-        {root! : Ref} (root!-is : root = just root!)
-        (c45 : isNothing p = false)
-        {p! : Ref} (p!-is : p = just p!)
-        (c45'1 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = false)
-        (c45'2 : isNothing q = false)
-        {q! : Ref} (q!-is : q = just q!)
-        (c45'3 : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = false)
-        {r47 : Maybe Ref} (r47-post : Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47 heap)
-        {r48 : Maybe Ref} (r48-post : Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48 heap)
-        (c49 : not (isNothing r47) = false)
-        (c50 : isNothing r47 = false)
-        -> Solution.lowestCommonAncestor-post root p q heap r47 heap
-
-  -- The contract of Solution.lowestCommonAncestor, from its goals.
-  \func lowestCommonAncestor-sound (goals : Solution.lowestCommonAncestor-goals) (fuel : Nat) (this : Ref) (root : Maybe Ref) (p : Maybe Ref) (q : Maybe Ref) (heap : Heap) (pre : Solution.lowestCommonAncestor-pre root p q heap)
-    {result : Maybe Ref} {heap' : Heap}
-    (returns : Solution.lowestCommonAncestor fuel this root p q heap = ok result heap')
-    : Solution.lowestCommonAncestor-post root p q heap result heap' \elim fuel
-    | 0 => absurd (notOk returns idp)
-    | suc fuel =>
-      \case isNothing root \as cond!, idp : isNothing root = cond! \with {
-        | true, c44 =>
-          ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-true returns c44) (goals.ret44 {root} {p} {q} {heap} pre c44)
-        | false, c44 =>
-          \case smartCast-step (if-false returns c44) \with {
-            | (root!, root!-is, e) =>
-              \case isNothing p \as cond!, idp : isNothing p = cond! \with {
-                | true, c45 =>
-                  \case isNothing q \as cond!, idp : isNothing q = cond! \with {
-                    | true, c45'1 =>
-                      \case bind-inv (getRef-step (smartCast-known root!-is (if-true (getInt-step (smartCast-known root!-is (if-true (getInt-step e) c45))) c45'1))) \with {
-                        | (r47, h47, call47, e'1) =>
-                          \let r47-post => transport (Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47) (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) ((Solution.lowestCommonAncestor-sound goals) fuel this (refField heap root! 1) p q heap (goals.pre47 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1) call47) \in
-                          \case bind-inv (getRef-step (smartCast-known root!-is (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) e'1))) \with {
-                            | (r48, h48, call48, e'2) =>
-                              \let r48-post => transport (Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48) (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) ((Solution.lowestCommonAncestor-sound goals) fuel this (refField heap root! 2) p q heap (goals.pre48 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {r47} r47-post) call48) \in
-                              \case not (isNothing r47) \as cond!, idp : not (isNothing r47) = cond! \with {
-                                | true, c49 =>
-                                  \case not (isNothing r48) \as cond!, idp : not (isNothing r48) = cond! \with {
-                                    | true, c49'1 =>
-                                      ok-end (Solution.lowestCommonAncestor-post root p q heap) (smartCast-known root!-is (if-true (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c49'1)) (goals.ret49 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {r47} r47-post {r48} r48-post c49 c49'1)
-                                    | false, c49'1 =>
-                                      \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                        | true, c50 =>
-                                          ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-true (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c49'1) c50) (goals.ret50 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {r47} r47-post {r48} r48-post c49 c49'1 c50)
-                                        | false, c50 =>
-                                          ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-false (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c49'1) c50) (goals.ret50'1 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {r47} r47-post {r48} r48-post c49 c49'1 c50)
-                                      }
-                                  }
-                                | false, c49 =>
-                                  \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                    | true, c50 =>
-                                      ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-true (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c50) (goals.ret50'2 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {r47} r47-post {r48} r48-post c49 c50)
-                                    | false, c50 =>
-                                      ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-false (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'2) c49) c50) (goals.ret50'3 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {r47} r47-post {r48} r48-post c49 c50)
-                                  }
-                              }
-                          }
-                      }
-                    | false, c45'1 =>
-                      \case smartCast-step (if-false (getInt-step (smartCast-known root!-is (if-true (getInt-step e) c45))) c45'1) \with {
-                        | (q!, q!-is, e'1) =>
-                          \case eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) \as cond!, idp : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = cond! \with {
-                            | true, c45'2 =>
-                              ok-end (Solution.lowestCommonAncestor-post root p q heap) (smartCast-known root!-is (if-true (getInt-step e'1) c45'2)) (goals.ret45 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {q!} q!-is c45'2)
-                            | false, c45'2 =>
-                              \case bind-inv (getRef-step (smartCast-known root!-is (if-false (getInt-step e'1) c45'2))) \with {
-                                | (r47, h47, call47, e'2) =>
-                                  \let r47-post => transport (Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47) (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) ((Solution.lowestCommonAncestor-sound goals) fuel this (refField heap root! 1) p q heap (goals.pre47'1 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {q!} q!-is c45'2) call47) \in
-                                  \case bind-inv (getRef-step (smartCast-known root!-is (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) e'2))) \with {
-                                    | (r48, h48, call48, e'3) =>
-                                      \let r48-post => transport (Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48) (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) ((Solution.lowestCommonAncestor-sound goals) fuel this (refField heap root! 2) p q heap (goals.pre48'1 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {q!} q!-is c45'2 {r47} r47-post) call48) \in
-                                      \case not (isNothing r47) \as cond!, idp : not (isNothing r47) = cond! \with {
-                                        | true, c49 =>
-                                          \case not (isNothing r48) \as cond!, idp : not (isNothing r48) = cond! \with {
-                                            | true, c49'1 =>
-                                              ok-end (Solution.lowestCommonAncestor-post root p q heap) (smartCast-known root!-is (if-true (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1)) (goals.ret49'1 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {q!} q!-is c45'2 {r47} r47-post {r48} r48-post c49 c49'1)
-                                            | false, c49'1 =>
-                                              \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                                | true, c50 =>
-                                                  ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-true (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1) c50) (goals.ret50'4 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {q!} q!-is c45'2 {r47} r47-post {r48} r48-post c49 c49'1 c50)
-                                                | false, c50 =>
-                                                  ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-false (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1) c50) (goals.ret50'5 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {q!} q!-is c45'2 {r47} r47-post {r48} r48-post c49 c49'1 c50)
-                                              }
-                                          }
-                                        | false, c49 =>
-                                          \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                            | true, c50 =>
-                                              ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-true (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c50) (goals.ret50'6 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {q!} q!-is c45'2 {r47} r47-post {r48} r48-post c49 c50)
-                                            | false, c50 =>
-                                              ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-false (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c50) (goals.ret50'7 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 c45'1 {q!} q!-is c45'2 {r47} r47-post {r48} r48-post c49 c50)
-                                          }
-                                      }
-                                  }
-                              }
-                          }
-                      }
-                  }
-                | false, c45 =>
-                  \case smartCast-step (if-false (getInt-step e) c45) \with {
-                    | (p!, p!-is, e'1) =>
-                      \case eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) \as cond!, idp : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap p! 0)) = cond! \with {
-                        | true, c45'1 =>
-                          ok-end (Solution.lowestCommonAncestor-post root p q heap) (smartCast-known root!-is (if-true (getInt-step e'1) c45'1)) (goals.ret45'1 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1)
-                        | false, c45'1 =>
-                          \case isNothing q \as cond!, idp : isNothing q = cond! \with {
-                            | true, c45'2 =>
-                              \case bind-inv (getRef-step (smartCast-known root!-is (if-true (getInt-step (smartCast-known root!-is (if-false (getInt-step e'1) c45'1))) c45'2))) \with {
-                                | (r47, h47, call47, e'2) =>
-                                  \let r47-post => transport (Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47) (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) ((Solution.lowestCommonAncestor-sound goals) fuel this (refField heap root! 1) p q heap (goals.pre47'2 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2) call47) \in
-                                  \case bind-inv (getRef-step (smartCast-known root!-is (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) e'2))) \with {
-                                    | (r48, h48, call48, e'3) =>
-                                      \let r48-post => transport (Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48) (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) ((Solution.lowestCommonAncestor-sound goals) fuel this (refField heap root! 2) p q heap (goals.pre48'2 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {r47} r47-post) call48) \in
-                                      \case not (isNothing r47) \as cond!, idp : not (isNothing r47) = cond! \with {
-                                        | true, c49 =>
-                                          \case not (isNothing r48) \as cond!, idp : not (isNothing r48) = cond! \with {
-                                            | true, c49'1 =>
-                                              ok-end (Solution.lowestCommonAncestor-post root p q heap) (smartCast-known root!-is (if-true (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1)) (goals.ret49'2 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {r47} r47-post {r48} r48-post c49 c49'1)
-                                            | false, c49'1 =>
-                                              \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                                | true, c50 =>
-                                                  ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-true (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1) c50) (goals.ret50'8 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {r47} r47-post {r48} r48-post c49 c49'1 c50)
-                                                | false, c50 =>
-                                                  ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-false (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c49'1) c50) (goals.ret50'9 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {r47} r47-post {r48} r48-post c49 c49'1 c50)
-                                              }
-                                          }
-                                        | false, c49 =>
-                                          \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                            | true, c50 =>
-                                              ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-true (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c50) (goals.ret50'10 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {r47} r47-post {r48} r48-post c49 c50)
-                                            | false, c50 =>
-                                              ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-false (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'3) c49) c50) (goals.ret50'11 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {r47} r47-post {r48} r48-post c49 c50)
-                                          }
-                                      }
-                                  }
-                              }
-                            | false, c45'2 =>
-                              \case smartCast-step (if-false (getInt-step (smartCast-known root!-is (if-false (getInt-step e'1) c45'1))) c45'2) \with {
-                                | (q!, q!-is, e'2) =>
-                                  \case eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) \as cond!, idp : eqMaybe ieq (just (intField heap root! 0)) (just (intField heap q! 0)) = cond! \with {
-                                    | true, c45'3 =>
-                                      ok-end (Solution.lowestCommonAncestor-post root p q heap) (smartCast-known root!-is (if-true (getInt-step e'2) c45'3)) (goals.ret45'2 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {q!} q!-is c45'3)
-                                    | false, c45'3 =>
-                                      \case bind-inv (getRef-step (smartCast-known root!-is (if-false (getInt-step e'2) c45'3))) \with {
-                                        | (r47, h47, call47, e'3) =>
-                                          \let r47-post => transport (Solution.lowestCommonAncestor-post (refField heap root! 1) p q heap r47) (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) ((Solution.lowestCommonAncestor-sound goals) fuel this (refField heap root! 1) p q heap (goals.pre47'3 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {q!} q!-is c45'3) call47) \in
-                                          \case bind-inv (getRef-step (smartCast-known root!-is (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 1) p q heap call47) e'3))) \with {
-                                            | (r48, h48, call48, e'4) =>
-                                              \let r48-post => transport (Solution.lowestCommonAncestor-post (refField heap root! 2) p q heap r48) (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) ((Solution.lowestCommonAncestor-sound goals) fuel this (refField heap root! 2) p q heap (goals.pre48'3 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {q!} q!-is c45'3 {r47} r47-post) call48) \in
-                                              \case not (isNothing r47) \as cond!, idp : not (isNothing r47) = cond! \with {
-                                                | true, c49 =>
-                                                  \case not (isNothing r48) \as cond!, idp : not (isNothing r48) = cond! \with {
-                                                    | true, c49'1 =>
-                                                      ok-end (Solution.lowestCommonAncestor-post root p q heap) (smartCast-known root!-is (if-true (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c49'1)) (goals.ret49'3 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {q!} q!-is c45'3 {r47} r47-post {r48} r48-post c49 c49'1)
-                                                    | false, c49'1 =>
-                                                      \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                                        | true, c50 =>
-                                                          ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-true (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c49'1) c50) (goals.ret50'12 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {q!} q!-is c45'3 {r47} r47-post {r48} r48-post c49 c49'1 c50)
-                                                        | false, c50 =>
-                                                          ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-false (if-false (if-true (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c49'1) c50) (goals.ret50'13 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {q!} q!-is c45'3 {r47} r47-post {r48} r48-post c49 c49'1 c50)
-                                                      }
-                                                  }
-                                                | false, c49 =>
-                                                  \case isNothing r47 \as cond!, idp : isNothing r47 = cond! \with {
-                                                    | true, c50 =>
-                                                      ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-true (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c50) (goals.ret50'14 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {q!} q!-is c45'3 {r47} r47-post {r48} r48-post c49 c50)
-                                                    | false, c50 =>
-                                                      ok-end (Solution.lowestCommonAncestor-post root p q heap) (if-false (if-false (heap-subst (Solution.lowestCommonAncestor-frame fuel this (refField heap root! 2) p q heap call48) e'4) c49) c50) (goals.ret50'15 {root} {p} {q} {heap} pre c44 {root!} root!-is c45 {p!} p!-is c45'1 c45'2 {q!} q!-is c45'3 {r47} r47-post {r48} r48-post c49 c50)
-                                                  }
-                                              }
-                                          }
-                                      }
-                                  }
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-      }
-}
+    -- The contract of Solution.lowestCommonAncestor, from its goals.
+    \func lowestCommonAncestor-sound (goals : Solution.lowestCommonAncestor-goals) (fuel : Nat) (this : Solution) (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode) (pre : Solution.lowestCommonAncestor-pre root p q)
+      {result : Maybe TreeNode}
+      (returns : Solution.lowestCommonAncestor fuel this root p q = rOk result)
+      : Solution.lowestCommonAncestor-post root p q result \elim fuel
+      | 0 => absurd (notOkR returns idp)
+      | suc fuel =>
+        \case isNothing root \as cond!, idp : isNothing root = cond! \with {
+          | true, c63 =>
+            okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-true returns c63) (goals.ret63 {root} {p} {q} pre c63)
+          | false, c63 =>
+            \case smartCastR-step (ifR-false returns c63) \with {
+              | (root!, root!-is, e) =>
+                \case isNothing p \as cond!, idp : isNothing p = cond! \with {
+                  | true, c64 =>
+                    \case isNothing q \as cond!, idp : isNothing q = cond! \with {
+                      | true, c64'1 =>
+                        \case bindR-inv (smartCastR-known root!-is (ifR-true (smartCastR-known root!-is (ifR-true e c64)) c64'1)) \with {
+                          | (r66, call66, e'1) =>
+                            \let r66-post => (Solution.lowestCommonAncestor-sound goals) fuel this (TreeNode.left root!) p q (goals.pre66 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1) call66 \in
+                            \case bindR-inv (smartCastR-known root!-is e'1) \with {
+                              | (r67, call67, e'2) =>
+                                \let r67-post => (Solution.lowestCommonAncestor-sound goals) fuel this (TreeNode.right root!) p q (goals.pre67 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {r66} r66-post) call67 \in
+                                \case not (isNothing r66) \as cond!, idp : not (isNothing r66) = cond! \with {
+                                  | true, c68 =>
+                                    \case not (isNothing r67) \as cond!, idp : not (isNothing r67) = cond! \with {
+                                      | true, c68'1 =>
+                                        okR-end (Solution.lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true (ifR-true e'2 c68) c68'1)) (goals.ret68 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {r66} r66-post {r67} r67-post c68 c68'1)
+                                      | false, c68'1 =>
+                                        \case isNothing r66 \as cond!, idp : isNothing r66 = cond! \with {
+                                          | true, c69 =>
+                                            okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-true (ifR-false (ifR-true e'2 c68) c68'1) c69) (goals.ret69 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {r66} r66-post {r67} r67-post c68 c68'1 c69)
+                                          | false, c69 =>
+                                            okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-false (ifR-false (ifR-true e'2 c68) c68'1) c69) (goals.ret69'1 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {r66} r66-post {r67} r67-post c68 c68'1 c69)
+                                        }
+                                    }
+                                  | false, c68 =>
+                                    \case isNothing r66 \as cond!, idp : isNothing r66 = cond! \with {
+                                      | true, c69 =>
+                                        okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-true (ifR-false e'2 c68) c69) (goals.ret69'2 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {r66} r66-post {r67} r67-post c68 c69)
+                                      | false, c69 =>
+                                        okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-false (ifR-false e'2 c68) c69) (goals.ret69'3 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {r66} r66-post {r67} r67-post c68 c69)
+                                    }
+                                }
+                            }
+                        }
+                      | false, c64'1 =>
+                        \case smartCastR-step (ifR-false (smartCastR-known root!-is (ifR-true e c64)) c64'1) \with {
+                          | (q!, q!-is, e'1) =>
+                            \case eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) \as cond!, idp : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = cond! \with {
+                              | true, c64'2 =>
+                                okR-end (Solution.lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true e'1 c64'2)) (goals.ret64 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {q!} q!-is c64'2)
+                              | false, c64'2 =>
+                                \case bindR-inv (smartCastR-known root!-is (ifR-false e'1 c64'2)) \with {
+                                  | (r66, call66, e'2) =>
+                                    \let r66-post => (Solution.lowestCommonAncestor-sound goals) fuel this (TreeNode.left root!) p q (goals.pre66'1 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {q!} q!-is c64'2) call66 \in
+                                    \case bindR-inv (smartCastR-known root!-is e'2) \with {
+                                      | (r67, call67, e'3) =>
+                                        \let r67-post => (Solution.lowestCommonAncestor-sound goals) fuel this (TreeNode.right root!) p q (goals.pre67'1 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {q!} q!-is c64'2 {r66} r66-post) call67 \in
+                                        \case not (isNothing r66) \as cond!, idp : not (isNothing r66) = cond! \with {
+                                          | true, c68 =>
+                                            \case not (isNothing r67) \as cond!, idp : not (isNothing r67) = cond! \with {
+                                              | true, c68'1 =>
+                                                okR-end (Solution.lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true (ifR-true e'3 c68) c68'1)) (goals.ret68'1 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {q!} q!-is c64'2 {r66} r66-post {r67} r67-post c68 c68'1)
+                                              | false, c68'1 =>
+                                                \case isNothing r66 \as cond!, idp : isNothing r66 = cond! \with {
+                                                  | true, c69 =>
+                                                    okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-true (ifR-false (ifR-true e'3 c68) c68'1) c69) (goals.ret69'4 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {q!} q!-is c64'2 {r66} r66-post {r67} r67-post c68 c68'1 c69)
+                                                  | false, c69 =>
+                                                    okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-false (ifR-false (ifR-true e'3 c68) c68'1) c69) (goals.ret69'5 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {q!} q!-is c64'2 {r66} r66-post {r67} r67-post c68 c68'1 c69)
+                                                }
+                                            }
+                                          | false, c68 =>
+                                            \case isNothing r66 \as cond!, idp : isNothing r66 = cond! \with {
+                                              | true, c69 =>
+                                                okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-true (ifR-false e'3 c68) c69) (goals.ret69'6 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {q!} q!-is c64'2 {r66} r66-post {r67} r67-post c68 c69)
+                                              | false, c69 =>
+                                                okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-false (ifR-false e'3 c68) c69) (goals.ret69'7 {root} {p} {q} pre c63 {root!} root!-is c64 c64'1 {q!} q!-is c64'2 {r66} r66-post {r67} r67-post c68 c69)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                  | false, c64 =>
+                    \case smartCastR-step (ifR-false e c64) \with {
+                      | (p!, p!-is, e'1) =>
+                        \case eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) \as cond!, idp : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = cond! \with {
+                          | true, c64'1 =>
+                            okR-end (Solution.lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true e'1 c64'1)) (goals.ret64'1 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1)
+                          | false, c64'1 =>
+                            \case isNothing q \as cond!, idp : isNothing q = cond! \with {
+                              | true, c64'2 =>
+                                \case bindR-inv (smartCastR-known root!-is (ifR-true (smartCastR-known root!-is (ifR-false e'1 c64'1)) c64'2)) \with {
+                                  | (r66, call66, e'2) =>
+                                    \let r66-post => (Solution.lowestCommonAncestor-sound goals) fuel this (TreeNode.left root!) p q (goals.pre66'2 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2) call66 \in
+                                    \case bindR-inv (smartCastR-known root!-is e'2) \with {
+                                      | (r67, call67, e'3) =>
+                                        \let r67-post => (Solution.lowestCommonAncestor-sound goals) fuel this (TreeNode.right root!) p q (goals.pre67'2 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {r66} r66-post) call67 \in
+                                        \case not (isNothing r66) \as cond!, idp : not (isNothing r66) = cond! \with {
+                                          | true, c68 =>
+                                            \case not (isNothing r67) \as cond!, idp : not (isNothing r67) = cond! \with {
+                                              | true, c68'1 =>
+                                                okR-end (Solution.lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true (ifR-true e'3 c68) c68'1)) (goals.ret68'2 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {r66} r66-post {r67} r67-post c68 c68'1)
+                                              | false, c68'1 =>
+                                                \case isNothing r66 \as cond!, idp : isNothing r66 = cond! \with {
+                                                  | true, c69 =>
+                                                    okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-true (ifR-false (ifR-true e'3 c68) c68'1) c69) (goals.ret69'8 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {r66} r66-post {r67} r67-post c68 c68'1 c69)
+                                                  | false, c69 =>
+                                                    okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-false (ifR-false (ifR-true e'3 c68) c68'1) c69) (goals.ret69'9 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {r66} r66-post {r67} r67-post c68 c68'1 c69)
+                                                }
+                                            }
+                                          | false, c68 =>
+                                            \case isNothing r66 \as cond!, idp : isNothing r66 = cond! \with {
+                                              | true, c69 =>
+                                                okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-true (ifR-false e'3 c68) c69) (goals.ret69'10 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {r66} r66-post {r67} r67-post c68 c69)
+                                              | false, c69 =>
+                                                okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-false (ifR-false e'3 c68) c69) (goals.ret69'11 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {r66} r66-post {r67} r67-post c68 c69)
+                                            }
+                                        }
+                                    }
+                                }
+                              | false, c64'2 =>
+                                \case smartCastR-step (ifR-false (smartCastR-known root!-is (ifR-false e'1 c64'1)) c64'2) \with {
+                                  | (q!, q!-is, e'2) =>
+                                    \case eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) \as cond!, idp : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = cond! \with {
+                                      | true, c64'3 =>
+                                        okR-end (Solution.lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true e'2 c64'3)) (goals.ret64'2 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {q!} q!-is c64'3)
+                                      | false, c64'3 =>
+                                        \case bindR-inv (smartCastR-known root!-is (ifR-false e'2 c64'3)) \with {
+                                          | (r66, call66, e'3) =>
+                                            \let r66-post => (Solution.lowestCommonAncestor-sound goals) fuel this (TreeNode.left root!) p q (goals.pre66'3 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {q!} q!-is c64'3) call66 \in
+                                            \case bindR-inv (smartCastR-known root!-is e'3) \with {
+                                              | (r67, call67, e'4) =>
+                                                \let r67-post => (Solution.lowestCommonAncestor-sound goals) fuel this (TreeNode.right root!) p q (goals.pre67'3 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {q!} q!-is c64'3 {r66} r66-post) call67 \in
+                                                \case not (isNothing r66) \as cond!, idp : not (isNothing r66) = cond! \with {
+                                                  | true, c68 =>
+                                                    \case not (isNothing r67) \as cond!, idp : not (isNothing r67) = cond! \with {
+                                                      | true, c68'1 =>
+                                                        okR-end (Solution.lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true (ifR-true e'4 c68) c68'1)) (goals.ret68'3 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {q!} q!-is c64'3 {r66} r66-post {r67} r67-post c68 c68'1)
+                                                      | false, c68'1 =>
+                                                        \case isNothing r66 \as cond!, idp : isNothing r66 = cond! \with {
+                                                          | true, c69 =>
+                                                            okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-true (ifR-false (ifR-true e'4 c68) c68'1) c69) (goals.ret69'12 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {q!} q!-is c64'3 {r66} r66-post {r67} r67-post c68 c68'1 c69)
+                                                          | false, c69 =>
+                                                            okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-false (ifR-false (ifR-true e'4 c68) c68'1) c69) (goals.ret69'13 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {q!} q!-is c64'3 {r66} r66-post {r67} r67-post c68 c68'1 c69)
+                                                        }
+                                                    }
+                                                  | false, c68 =>
+                                                    \case isNothing r66 \as cond!, idp : isNothing r66 = cond! \with {
+                                                      | true, c69 =>
+                                                        okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-true (ifR-false e'4 c68) c69) (goals.ret69'14 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {q!} q!-is c64'3 {r66} r66-post {r67} r67-post c68 c69)
+                                                      | false, c69 =>
+                                                        okR-end (Solution.lowestCommonAncestor-post root p q) (ifR-false (ifR-false e'4 c68) c69) (goals.ret69'15 {root} {p} {q} pre c63 {root!} root!-is c64 {p!} p!-is c64'1 c64'2 {q!} q!-is c64'3 {r66} r66-post {r67} r67-post c68 c69)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+  }

@@ -1,20 +1,10 @@
--- | Running translated programs from the empty heap, for tests.
+-- | Running translated programs, for tests.
 \import Kt.Base
+\import Kt.Pure
 \import Kt.Heap
 
-\data Result (A : \Type)
-  | rOk (a : A)
-  | rThrown (e : Exn)
-  | rUnsupported (r : Reason)
-  | rOutOfFuel
-
-\func result {A : \Type} (o : Outcome A) : Result A \elim o
-  | ok a _ => rOk a
-  | thrown e _ => rThrown e
-  | unsupported r => rUnsupported r
-  | outOfFuel => rOutOfFuel
-
-\func run {A : \Type} (m : KM A) : Result A => result (m emptyHeap)
+-- | A run of `KM` code from the empty heap. Code of tiers 0 and 1 is a `Result` already.
+\func run {A : \Type} (m : KM A) : Result A => runLocal m
 
 -- | Do two results agree? Tests are stated as `sameResult eq (run p) expected = true` rather than
 -- `run p = expected`, because when the latter fails, Arend's error printer normalises

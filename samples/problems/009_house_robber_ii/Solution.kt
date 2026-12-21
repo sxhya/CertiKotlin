@@ -7,8 +7,8 @@
          (leN 2 n -> not (robbed 0 and robbed (natSub n 1)))
 
 -- The money taken by a choice of houses.
-\func loot (h : Heap) (nums : Ref) (robbed : Nat -> Bool) : Int =>
-  sumBelow (arrLength h nums) (\lam i => if (robbed i) (toZ (intAt h nums i)) (pos 0))
+\func loot (nums : Arr Int32) (robbed : Nat -> Bool) : Int =>
+  sumBelow (alen nums) (\lam i => if (robbed i) (toZ (nth nums i)) (pos 0))
 """)
 package problems.p009_house_robber_ii
 
@@ -17,13 +17,13 @@ import certikotlin.spec.*
 class Solution {
     fun rob(nums: IntArray): Int {
         preconditions(
-            """leN 1 (arrLength heap nums)""",
-            """leN (arrLength heap nums) 100""",
-            """\Pi (i : Nat) -> ltN i (arrLength heap nums) -> between 0 1000 (intAt heap nums i)""",
+            """leN 1 (alen nums)""",
+            """leN (alen nums) 100""",
+            """\Pi (i : Nat) -> ltN i (alen nums) -> between 0 1000 (nth nums i)""",
         )
         postconditions(
-            """\Pi (robbed : Nat -> Bool) -> Allowed (arrLength heap nums) robbed -> loot heap nums robbed <=Z toZ result""",
-            """\Sigma (robbed : Nat -> Bool) (Allowed (arrLength heap nums) robbed) (loot heap nums robbed = toZ result)""",
+            """\Pi (robbed : Nat -> Bool) -> Allowed (alen nums) robbed -> loot nums robbed <=Z toZ result""",
+            """\Sigma (robbed : Nat -> Bool) (Allowed (alen nums) robbed) (loot nums robbed = toZ result)""",
         )
         if (nums.isEmpty()) return 0
         if (nums.size == 1) return nums[0]

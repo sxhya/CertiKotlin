@@ -2,147 +2,133 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Stdlib
 \import problems.p004_product_of_array_except_self.Solution
 
--- case1
-\func case1 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case1: tier 0 (changes nothing)
+\func case1 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 1 :: vInt 2 :: vInt 3 :: vInt 4 :: nil) >>= (\lam t'1 =>
-    Solution.productExceptSelf fuel t t'1 >>= (\lam t'2 =>
-    \let! r : Ref => t'2 \in
-    \let k (v : Bool) : KM Bool => pure {Bool} v \in
-    \let k'1 (v'1 : Bool) : KM Bool =>
+    Solution.productExceptSelf fuel mkSolution (aOf {Int32} 0 (1 :: 2 :: 3 :: 4 :: nil)) >>=R (\lam t =>
+    \let! r : Arr Int32 => t \in
+    \let k (v : Bool) : Result Bool => pureR {Bool} v \in
+    \let k'1 (v'1 : Bool) : Result Bool =>
       if v'1 (
-        arrGet cInt r 3 >>= (\lam t'3 =>
-        k (ieq t'3 6))
+        aGet r 3 >>=R (\lam t'1 =>
+        k (ieq t'1 6))
       ) (k false) \in
-    \let k'2 (v'2 : Bool) : KM Bool =>
+    \let k'2 (v'2 : Bool) : Result Bool =>
       if v'2 (
-        arrGet cInt r 2 >>= (\lam t'4 =>
-        k'1 (ieq t'4 8))
+        aGet r 2 >>=R (\lam t'2 =>
+        k'1 (ieq t'2 8))
       ) (k'1 false) \in
-    \let k'3 (v'3 : Bool) : KM Bool =>
+    \let k'3 (v'3 : Bool) : Result Bool =>
       if v'3 (
-        arrGet cInt r 1 >>= (\lam t'5 =>
-        k'2 (ieq t'5 12))
+        aGet r 1 >>=R (\lam t'3 =>
+        k'2 (ieq t'3 12))
       ) (k'2 false) \in
-    arrSize r >>= (\lam t'6 =>
-    if (ieq t'6 4) (
-      arrGet cInt r 0 >>= (\lam t'7 =>
-      k'3 (ieq t'7 24))
-    ) (k'3 false)))))
+    if (ieq (aSize r) 4) (
+      aGet r 0 >>=R (\lam t'4 =>
+      k'3 (ieq t'4 24))
+    ) (k'3 false))
 
--- case2
-\func case2 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case2: tier 0 (changes nothing)
+\func case2 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt (neg32 1) :: vInt 1 :: vInt 0 :: vInt (neg32 3) :: vInt 3 :: nil) >>= (\lam t'1 =>
-    Solution.productExceptSelf fuel t t'1 >>= (\lam t'2 =>
-    \let! r : Ref => t'2 \in
-    \let k (v : Bool) : KM Bool => pure {Bool} v \in
-    \let k'1 (v'1 : Bool) : KM Bool =>
+    Solution.productExceptSelf fuel mkSolution (aOf {Int32} 0 (neg32 1 :: 1 :: 0 :: neg32 3 :: 3 :: nil)) >>=R (\lam t =>
+    \let! r : Arr Int32 => t \in
+    \let k (v : Bool) : Result Bool => pureR {Bool} v \in
+    \let k'1 (v'1 : Bool) : Result Bool =>
       if v'1 (
-        arrGet cInt r 4 >>= (\lam t'3 =>
-        k (ieq t'3 0))
+        aGet r 4 >>=R (\lam t'1 =>
+        k (ieq t'1 0))
       ) (k false) \in
-    \let k'2 (v'2 : Bool) : KM Bool =>
+    \let k'2 (v'2 : Bool) : Result Bool =>
       if v'2 (
-        arrGet cInt r 3 >>= (\lam t'4 =>
-        k'1 (ieq t'4 0))
+        aGet r 3 >>=R (\lam t'2 =>
+        k'1 (ieq t'2 0))
       ) (k'1 false) \in
-    \let k'3 (v'3 : Bool) : KM Bool =>
+    \let k'3 (v'3 : Bool) : Result Bool =>
       if v'3 (
-        arrGet cInt r 2 >>= (\lam t'5 =>
-        k'2 (ieq t'5 9))
+        aGet r 2 >>=R (\lam t'3 =>
+        k'2 (ieq t'3 9))
       ) (k'2 false) \in
-    \let k'4 (v'4 : Bool) : KM Bool =>
+    \let k'4 (v'4 : Bool) : Result Bool =>
       if v'4 (
-        arrGet cInt r 1 >>= (\lam t'6 =>
-        k'3 (ieq t'6 0))
+        aGet r 1 >>=R (\lam t'4 =>
+        k'3 (ieq t'4 0))
       ) (k'3 false) \in
-    arrSize r >>= (\lam t'7 =>
-    if (ieq t'7 5) (
-      arrGet cInt r 0 >>= (\lam t'8 =>
-      k'4 (ieq t'8 0))
-    ) (k'4 false)))))
+    if (ieq (aSize r) 5) (
+      aGet r 0 >>=R (\lam t'5 =>
+      k'4 (ieq t'5 0))
+    ) (k'4 false))
 
--- case3
-\func case3 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case3: tier 0 (changes nothing)
+\func case3 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 3 :: vInt 5 :: nil) >>= (\lam t'1 =>
-    Solution.productExceptSelf fuel t t'1 >>= (\lam t'2 =>
-    \let! r : Ref => t'2 \in
-    \let k (v : Bool) : KM Bool => pure {Bool} v \in
-    \let k'1 (v'1 : Bool) : KM Bool =>
+    Solution.productExceptSelf fuel mkSolution (aOf {Int32} 0 (3 :: 5 :: nil)) >>=R (\lam t =>
+    \let! r : Arr Int32 => t \in
+    \let k (v : Bool) : Result Bool => pureR {Bool} v \in
+    \let k'1 (v'1 : Bool) : Result Bool =>
       if v'1 (
-        arrGet cInt r 1 >>= (\lam t'3 =>
-        k (ieq t'3 3))
+        aGet r 1 >>=R (\lam t'1 =>
+        k (ieq t'1 3))
       ) (k false) \in
-    arrSize r >>= (\lam t'4 =>
-    if (ieq t'4 2) (
-      arrGet cInt r 0 >>= (\lam t'5 =>
-      k'1 (ieq t'5 5))
-    ) (k'1 false)))))
+    if (ieq (aSize r) 2) (
+      aGet r 0 >>=R (\lam t'2 =>
+      k'1 (ieq t'2 5))
+    ) (k'1 false))
 
--- case4
-\func case4 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case4: tier 0 (changes nothing)
+\func case4 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt (neg32 1) :: vInt (neg32 1) :: vInt (neg32 1) :: vInt (neg32 1) :: nil) >>= (\lam t'1 =>
-    Solution.productExceptSelf fuel t t'1 >>= (\lam t'2 =>
-    \let! r : Ref => t'2 \in
-    \let k (v : Bool) : KM Bool => pure {Bool} v \in
-    \let k'1 (v'1 : Bool) : KM Bool =>
+    Solution.productExceptSelf fuel mkSolution (aOf {Int32} 0 (neg32 1 :: neg32 1 :: neg32 1 :: neg32 1 :: nil)) >>=R (\lam t =>
+    \let! r : Arr Int32 => t \in
+    \let k (v : Bool) : Result Bool => pureR {Bool} v \in
+    \let k'1 (v'1 : Bool) : Result Bool =>
       if v'1 (
-        arrGet cInt r 3 >>= (\lam t'3 =>
-        k (ieq t'3 (neg32 1)))
+        aGet r 3 >>=R (\lam t'1 =>
+        k (ieq t'1 (neg32 1)))
       ) (k false) \in
-    \let k'2 (v'2 : Bool) : KM Bool =>
+    \let k'2 (v'2 : Bool) : Result Bool =>
       if v'2 (
-        arrGet cInt r 2 >>= (\lam t'4 =>
-        k'1 (ieq t'4 (neg32 1)))
+        aGet r 2 >>=R (\lam t'2 =>
+        k'1 (ieq t'2 (neg32 1)))
       ) (k'1 false) \in
-    \let k'3 (v'3 : Bool) : KM Bool =>
+    \let k'3 (v'3 : Bool) : Result Bool =>
       if v'3 (
-        arrGet cInt r 1 >>= (\lam t'5 =>
-        k'2 (ieq t'5 (neg32 1)))
+        aGet r 1 >>=R (\lam t'3 =>
+        k'2 (ieq t'3 (neg32 1)))
       ) (k'2 false) \in
-    arrSize r >>= (\lam t'6 =>
-    if (ieq t'6 4) (
-      arrGet cInt r 0 >>= (\lam t'7 =>
-      k'3 (ieq t'7 (neg32 1)))
-    ) (k'3 false)))))
+    if (ieq (aSize r) 4) (
+      aGet r 0 >>=R (\lam t'4 =>
+      k'3 (ieq t'4 (neg32 1)))
+    ) (k'3 false))
 
--- case5
-\func case5 (fuel : Nat) : KM Bool \elim fuel
-  | 0 => noFuel
+-- case5: tier 0 (changes nothing)
+\func case5 (fuel : Nat) : Result Bool \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 0 :: vInt 4 :: vInt 0 :: nil) >>= (\lam t'1 =>
-    Solution.productExceptSelf fuel t t'1 >>= (\lam t'2 =>
-    \let! r : Ref => t'2 \in
-    \let k (v : Bool) : KM Bool => pure {Bool} v \in
-    \let k'1 (v'1 : Bool) : KM Bool =>
+    Solution.productExceptSelf fuel mkSolution (aOf {Int32} 0 (0 :: 4 :: 0 :: nil)) >>=R (\lam t =>
+    \let! r : Arr Int32 => t \in
+    \let k (v : Bool) : Result Bool => pureR {Bool} v \in
+    \let k'1 (v'1 : Bool) : Result Bool =>
       if v'1 (
-        arrGet cInt r 2 >>= (\lam t'3 =>
-        k (ieq t'3 0))
+        aGet r 2 >>=R (\lam t'1 =>
+        k (ieq t'1 0))
       ) (k false) \in
-    \let k'2 (v'2 : Bool) : KM Bool =>
+    \let k'2 (v'2 : Bool) : Result Bool =>
       if v'2 (
-        arrGet cInt r 1 >>= (\lam t'4 =>
-        k'1 (ieq t'4 0))
+        aGet r 1 >>=R (\lam t'2 =>
+        k'1 (ieq t'2 0))
       ) (k'1 false) \in
-    arrSize r >>= (\lam t'5 =>
-    if (ieq t'5 3) (
-      arrGet cInt r 0 >>= (\lam t'6 =>
-      k'2 (ieq t'6 0))
-    ) (k'2 false)))))
+    if (ieq (aSize r) 3) (
+      aGet r 0 >>=R (\lam t'3 =>
+      k'2 (ieq t'3 0))
+    ) (k'2 false))

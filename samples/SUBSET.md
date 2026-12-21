@@ -14,10 +14,12 @@ the ones cited.
   Kotlin stdlib functions (`import kotlin.math.max`, `003`, `030`) and Java collection classes
   (`import java.util.LinkedList`, `import java.util.PriorityQueue`, `import java.util.ArrayDeque`;
   `015`, `014`, `020`, `021`, `026`, `029`).
-- **Classes with a primary constructor + body properties**: `class TreeNode(var `val`: Int) { var
-  left: TreeNode? = null; var right: TreeNode? = null }` (`016`, `017`, `018`, `019`, `020`) and the
-  analogous `Node` in `013`. Constructor parameter promoted to a mutable property (`var`), plus
-  further mutable properties declared in the class body with default initializers.
+- **Classes with a primary constructor + body properties**: `013`'s `class Node(var `val`: Int) { var
+  neighbors: ArrayList<Node?> = ArrayList() }`. Constructor parameter promoted to a mutable property
+  (`var`), plus a further mutable property declared in the class body with a default initializer.
+  LeetCode declares `TreeNode` (`016`–`020`) the same way, with `var left`/`var right`; the corpus
+  declares it as `class TreeNode(val `val`: Int, val left: TreeNode?, val right: TreeNode?)`, a value
+  class (13.7), since none of these solutions changes a node after building it.
 - **Backtick-escaped identifiers**: the property name `` `val` `` (a reserved keyword) is used
   throughout the tree/graph node classes, e.g. `node.`val`` (`016`, `017`, `019`).
 - **Member functions, `private` visibility, helper/overload methods**: nearly every solution splits
@@ -221,8 +223,8 @@ Caveats:
   cells: IntArray)` the cells can still be mutated, and the generated `equals`/`hashCode` compare
   array properties by identity, not content. A checker should either forbid array and
   mutable-collection properties in data types or model both effects.
-- The LeetCode node classes (`TreeNode`, `Node`) are ordinary final classes, not data types, so they
-  keep their `var` fields.
+- The LeetCode node classes are ordinary final classes, not data types. `013`'s `Node` keeps its
+  `var` fields; `TreeNode` has `val` fields and is a value class (13.7).
 
 Open points:
 
@@ -338,6 +340,38 @@ insertion order, as Kotlin documents.
 **Corpus:** `002`, `021`, `028` and `029` iterate hash maps with `String`, `Int` and `Char` keys, all
 covered without edits. This rule replaces the earlier proposal (AREND_PLAN §2.2 #1) to require
 `mutableMapOf` in those four files.
+
+### 13.7 Value classes and effect tiers
+
+A **value class** is a final class whose fields are all `val`s initialized from primary constructor
+parameters, with no `init` blocks, and whose fields have value types: `Int`, `Char`, `Boolean`, value
+classes, and nullable versions of those. Nothing can change an instance, and nothing may observe its
+identity: `==` and `===` on instances of value classes are outside the subset, since Kotlin compares
+them by reference. (For a `data class` with these properties, `==` is structural and could be
+allowed; it is not translated yet.) An instance is then a value, and a checker can treat a value
+class as an inductive type.
+
+A function's **effect tier** is what it changes that its caller can see:
+
+| Tier | The function may change | How a checker can treat it |
+|---|---|---|
+| 0 | nothing | a function of values |
+| 1 | only arrays and objects it allocates, which it may return | a function of values, whose body uses a private heap |
+| 2 | its caller's arrays or objects | a function of the heap, with frame conditions |
+
+Arrays and instances of classes that are not value classes are the data a function can change. An
+array that is allocated and never changed is a value. A function is of tier 2 if it may change data
+reachable from a parameter, may return one of its arguments, or takes or returns an instance of a
+class that is not a value class. The tiers are inferred, not declared: kt2ard computes them by an
+analysis of which arrays and objects each local may hold (kt2ard README, "Effect tiers"). The rule is
+what makes specifications of tier 0 and 1 functions statements about values, with no heap.
+
+**Corpus:** `TreeNode` is declared with `val` fields (section 1), which made `018`'s `deserialize`
+build each node with its children instead of assigning them after construction. `Solution` and
+`Codec` have no fields, so they are value classes too. Of the translatable problems, `005`, `009`,
+`016`, `017` and `030` are of tier 0; `004` and `019`'s `maxPathSum` are of tier 1; `019`'s `maxGain`,
+which changes its `best` argument, is of tier 2. Among the others, `012`, `024` and `025` change their
+input grid or board in place (tier 2), and `013` builds a mutable, cyclic graph of `Node`s.
 
 ## Appendix: quick feature → problem lookup
 

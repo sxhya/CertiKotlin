@@ -2,61 +2,50 @@
 
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Stdlib
 \import problems.p005_container_with_most_water.Solution
 
--- case1
-\func case1 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case1: tier 0 (changes nothing)
+\func case1 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 1 :: vInt 8 :: vInt 6 :: vInt 2 :: vInt 5 :: vInt 4 :: vInt 8 :: vInt 3 :: vInt 7 :: nil) >>= (\lam t'1 =>
-    Solution.maxArea fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.maxArea fuel mkSolution (aOf {Int32} 0 (1 :: 8 :: 6 :: 2 :: 5 :: 4 :: 8 :: 3 :: 7 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case2
-\func case2 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case2: tier 0 (changes nothing)
+\func case2 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 1 :: vInt 1 :: nil) >>= (\lam t'1 =>
-    Solution.maxArea fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.maxArea fuel mkSolution (aOf {Int32} 0 (1 :: 1 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case3
-\func case3 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case3: tier 0 (changes nothing)
+\func case3 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 4 :: vInt 3 :: vInt 2 :: vInt 1 :: vInt 4 :: nil) >>= (\lam t'1 =>
-    Solution.maxArea fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.maxArea fuel mkSolution (aOf {Int32} 0 (4 :: 3 :: 2 :: 1 :: 4 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case4
-\func case4 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case4: tier 0 (changes nothing)
+\func case4 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 1 :: vInt 2 :: vInt 3 :: vInt 4 :: vInt 5 :: nil) >>= (\lam t'1 =>
-    Solution.maxArea fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.maxArea fuel mkSolution (aOf {Int32} 0 (1 :: 2 :: 3 :: 4 :: 5 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case5
-\func case5 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case5: tier 0 (changes nothing)
+\func case5 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 5 :: vInt 5 :: vInt 5 :: vInt 5 :: nil) >>= (\lam t'1 =>
-    Solution.maxArea fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.maxArea fuel mkSolution (aOf {Int32} 0 (5 :: 5 :: 5 :: 5 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)
 
--- case6
-\func case6 (fuel : Nat) : KM Int32 \elim fuel
-  | 0 => noFuel
+-- case6: tier 0 (changes nothing)
+\func case6 (fuel : Nat) : Result Int32 \elim fuel
+  | 0 => noFuelR
   | suc fuel =>
-    Solution.new fuel >>= (\lam t =>
-    arrayOf kInt (vInt 1 :: vInt 3 :: vInt 2 :: vInt 5 :: vInt 4 :: nil) >>= (\lam t'1 =>
-    Solution.maxArea fuel t t'1 >>= (\lam t'2 =>
-    pure {Int32} t'2)))
+    Solution.maxArea fuel mkSolution (aOf {Int32} 0 (1 :: 3 :: 2 :: 5 :: 4 :: nil)) >>=R (\lam t =>
+    pureR {Int32} t)

@@ -4,11 +4,12 @@
 -- walks through the code of `f` with inversion lemmas, one step per effect: `bind-inv` for `>>=`,
 -- `if-true`/`if-false` for branches, `getInt-step`/`getRef-step` for field reads. Their
 -- continuations are implicit, so Arend reads them off the code by unification and the proof never
--- has to restate the generated code. Path utilities are copied from arend-lib (`Paths.ard`,
--- `Logic.ard`).
+-- has to restate the generated code. Code without a heap (tiers 0 and 1) has the same steps for
+-- `Result`, named with an `R`. Path utilities are copied from arend-lib (`Paths.ard`, `Logic.ard`).
 \import Kt.Base
 \import Kt.Int32
 \import Kt.Trie
+\import Kt.Pure
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Spec
@@ -181,6 +182,66 @@
 
 -- | The end of a normal run that returned the heap `H`.
 \func ok-heap {A : \Type} {v r : A} {H h' : Heap} (e : ok v H = ok r h') : h' = H => inv (ok-inj e).2
+
+-- Steps through code without a heap (tiers 0 and 1, see Kt.Pure)
+--
+-- The same steps for `Result`: a contract of a tier 0 function assumes `f ... = rOk result`.
+
+\func isOkR {A : \Type} (o : Result A) : Bool \elim o
+  | rOk _ => true
+  | _ => false
+
+-- | A computation that throws, leaves the subset or runs out of fuel did not return normally.
+\func notOkR {A : \Type} {o : Result A} {a : A} (p : o = rOk a) (n : isOkR o = false) : Empty
+  => false/=true (inv n *> pmap isOkR p)
+
+\func okRValue {A : \Type} (d : A) (o : Result A) : A \elim o
+  | rOk a => a
+  | _ => d
+
+\func okR-inj {A : \Type} {a b : A} (p : rOk a = rOk b) : a = b => pmap (okRValue a) p
+
+-- | A normal run of `m >>=R k` is a normal run of `m` followed by one of `k`.
+\func bindR-inv {A B : \Type} {m : Result A} {k : A -> Result B} {r : B}
+  (e : (m >>=R k) = rOk r) : \Sigma (a : A) (m = rOk a) (k a = rOk r)
+  => \case \elim m, e \with {
+    | rOk a, e => (a, idp, e)
+    | rThrown _, e => absurd (notOkR e idp)
+    | rUnsupported _, e => absurd (notOkR e idp)
+    | rOutOfFuel, e => absurd (notOkR e idp)
+  }
+
+\func ifR-true {A : \Type} {c : Bool} {X Y : Result A} {o : Result A} (e : if c X Y = o) (q : c = true) : X = o
+  => transport (\lam c => if c X Y = o) q e
+
+\func ifR-false {A : \Type} {c : Bool} {X Y : Result A} {o : Result A} (e : if c X Y = o) (q : c = false) : Y = o
+  => transport (\lam c => if c X Y = o) q e
+
+\func smartCastR-step {A B : \Type} {m : Maybe A} {k : A -> Result B} {r : B}
+  (e : (smartCastR m >>=R k) = rOk r) : \Sigma (a : A) (m = just a) (k a = rOk r)
+  => \case \elim m, e \with {
+    | just a, e => (a, idp, e)
+    | nothing, e => absurd (notOkR e idp)
+  }
+
+\func smartCastR-known {A B : \Type} {m : Maybe A} {a : A} {k : A -> Result B} {o : Result B}
+  (q : m = just a) (e : (smartCastR m >>=R k) = o) : k a = o
+  => transport (\lam m' => (smartCastR m' >>=R k) = o) q e
+
+\func notNullR-step {A B : \Type} {m : Maybe A} {k : A -> Result B} {r : B}
+  (e : (notNullR m >>=R k) = rOk r) : \Sigma (a : A) (m = just a) (k a = rOk r)
+  => \case \elim m, e \with {
+    | just a, e => (a, idp, e)
+    | nothing, e => absurd (notOkR e idp)
+  }
+
+\func notNullR-known {A B : \Type} {m : Maybe A} {a : A} {k : A -> Result B} {o : Result B}
+  (q : m = just a) (e : (notNullR m >>=R k) = o) : k a = o
+  => transport (\lam m' => (notNullR m' >>=R k) = o) q e
+
+-- | The end of a normal run: what holds of the returned value holds of the result.
+\func okR-end {A : \Type} (P : A -> \Type) {v r : A} (e : rOk v = rOk r) (p : P v) : P r
+  => transport P (okR-inj e) p
 
 -- Comparisons
 

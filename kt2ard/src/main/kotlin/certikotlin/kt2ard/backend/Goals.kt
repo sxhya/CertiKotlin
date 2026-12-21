@@ -15,7 +15,11 @@ class GoalFunction(
     val resultType: AExpr,
     /** The body: the code after `| suc fuel =>`. */
     val code: AExpr,
-)
+    /** The effect tier ([Effects]): 0 and 1 are functions of values to a `Result`, 2 of the heap. */
+    val tier: Int = 2,
+) {
+    val pure get() = tier < 2
+}
 
 /** A construct that goal generation does not handle yet. */
 class GoalsUnsupported(message: String) : Exception(message)
@@ -49,10 +53,14 @@ sealed interface GoalResult {
  * Callees that only read the heap get a lemma `g-frame : g ... heap = ok r h' -> h' = heap`, proved
  * the same way, so that goals after such a call still talk about the same `heap`.
  *
+ * A function of tier 0 has no heap: its goals quantify over its arguments only, field reads of
+ * value classes are plain accessor applications in them, and its `-sound` steps through `Result`
+ * with the `R` lemmas (`bindR-inv`, `ifR-true`, `smartCastR-step`, ...).
+ *
  * Supported so far: conditions, local values, join points, field reads of `Int` and nullable
  * references, smart casts, `!!`, and calls to functions with contracts (other than mutual
- * recursion). Loops, writes and other library calls make generation skip the function, which then
- * keeps only its contract.
+ * recursion). Loops, writes, other library calls and tier 1 bodies make generation skip the
+ * function, which then keeps only its contract.
  */
 class Goals(private val functions: List<GoalFunction>) {
     private val byName = functions.associateBy { it.spec.function }
@@ -61,7 +69,7 @@ class Goals(private val functions: List<GoalFunction>) {
     val frames: Map<String, ARaw>
 
     init {
-        var readOnly = functions.filter { !writes(it.code) }.map { it.spec.function }.toSet()
+        var readOnly = functions.filter { !it.pure && !writes(it.code) }.map { it.spec.function }.toSet()
         var proofs: Map<String, ARaw>
         while (true) {
             val current = readOnly
@@ -82,6 +90,7 @@ class Goals(private val functions: List<GoalFunction>) {
     }
 
     fun generate(f: GoalFunction): GoalResult = try {
+        if (f.tier == 1) throw GoalsUnsupported("its body runs on a private heap (tier 1), which goal generation does not support yet")
         GoalResult.Generated(sound(f))
     } catch (e: GoalsUnsupported) {
         GoalResult.Skipped(e.message ?: "unsupported")
@@ -131,23 +140,33 @@ class Goals(private val functions: List<GoalFunction>) {
         for (g in walker.goals) renderGoal(g, goalLines)
 
         val calleeBinders = callees.joinToString("") { " (${calleeParams.getValue(it.spec.function)} : ${it.spec.ref("contract")})" }
-        val pre = if (s.hasPre) " (pre : ${s.ref("pre")}${specArgs(f)} heap)" else ""
+        val heap = if (f.pure) "" else " heap"
+        val pre = if (s.hasPre) " (pre : ${s.ref("pre")}${specArgs(f)}$heap)" else ""
         val soundLines = mutableListOf<String>()
         soundLines += "-- The contract of ${s.kotlinName}, from its goals" + (if (callees.isEmpty()) "." else " and the contracts of the functions it calls.")
         soundLines += "\\func ${s.name}-sound (goals : ${s.ref("goals")})$calleeBinders${functionBinders(f)}$pre"
-        soundLines += "  {result : ${ArendPrinter.inline(f.resultType)}} {heap' : Heap}"
-        soundLines += "  (returns : ${s.function} ${callArgs(f)} = ok result heap')"
-        soundLines += "  : ${s.ref("post")}${specArgs(f)} heap result heap' \\elim fuel"
-        soundLines += "  | 0 => absurd (notOk returns idp)"
+        if (f.pure) {
+            soundLines += "  {result : ${ArendPrinter.inline(f.resultType)}}"
+            soundLines += "  (returns : ${s.function} ${callArgs(f)} = rOk result)"
+            soundLines += "  : ${s.ref("post")}${specArgs(f)} result \\elim fuel"
+            soundLines += "  | 0 => absurd (notOkR returns idp)"
+        } else {
+            soundLines += "  {result : ${ArendPrinter.inline(f.resultType)}} {heap' : Heap}"
+            soundLines += "  (returns : ${s.function} ${callArgs(f)} = ok result heap')"
+            soundLines += "  : ${s.ref("post")}${specArgs(f)} heap result heap' \\elim fuel"
+            soundLines += "  | 0 => absurd (notOk returns idp)"
+        }
         soundLines += "  | suc fuel =>"
         render(proof, 2, soundLines)
         return listOf(ARaw(goalLines), ARaw(soundLines))
     }
 
     private fun functionBinders(f: GoalFunction) =
-        " (fuel : Nat)" + f.spec.params.zip(f.paramTypes).joinToString("") { (p, t) -> " (${p.name} : ${ArendPrinter.inline(t)})" } + " (heap : Heap)"
+        " (fuel : Nat)" + f.spec.params.zip(f.paramTypes).joinToString("") { (p, t) -> " (${p.name} : ${ArendPrinter.inline(t)})" } +
+            (if (f.pure) "" else " (heap : Heap)")
 
-    private fun callArgs(f: GoalFunction) = (listOf("fuel") + f.spec.params.map { it.name } + "heap").joinToString(" ")
+    private fun callArgs(f: GoalFunction) =
+        (listOf("fuel") + f.spec.params.map { it.name } + listOfNotNull("heap".takeIf { !f.pure })).joinToString(" ")
 
     private fun specArgs(f: GoalFunction) = f.spec.specParams.joinToString("") { " ${it.name}" }
 
@@ -212,11 +231,17 @@ class Goals(private val functions: List<GoalFunction>) {
         val goals = mutableListOf<Goal>()
         private val goalNames = mutableSetOf<String>()
         private val s = f.spec
+        private val pure = f.pure
+
+        /** The heap, as an argument of specifications: none for a function of values. */
+        private fun heapArgs(h: AExpr): List<AExpr> = if (pure) emptyList() else listOf(h)
+
+        private fun lemma(name: String) = if (pure) "${name}R" else name
 
         fun run(): Proof {
             val params = s.params.zip(f.paramTypes)
-            val ctx = params.map { (p, t) -> Binder(p.name, t, true) } + Binder("heap", Id("Heap"), true) +
-                (if (s.hasPre && mode == Mode.SOUND) listOf(Binder("pre", App(Id(s.ref("pre")), specArgIds() + Id("heap")), false)) else emptyList())
+            val ctx = params.map { (p, t) -> Binder(p.name, t, true) } + (if (pure) emptyList() else listOf(Binder("heap", Id("Heap"), true))) +
+                (if (s.hasPre && mode == Mode.SOUND) listOf(Binder("pre", App(Id(s.ref("pre")), specArgIds() + heapArgs(Id("heap"))), false)) else emptyList())
             val used = params.map { it.first.name }.toSet() + calleeParams.values +
                 setOf("heap", "pre", "goals", "fuel", "result", "heap'", "returns", "cond!")
             val st = State(
@@ -244,15 +269,15 @@ class Goals(private val functions: List<GoalFunction>) {
                 val head = (code.head as? Id)?.text
                 when {
                     head == "if" && code.args.size == 3 -> branch(code.args[0], code.args[1], code.args[2], st)
-                    head == "pure" -> leaf(code.args.last(), st)
-                    head == "fail" || head == "throw" -> fail(st)
+                    head == lemma("pure") -> leaf(code.args.last(), st)
+                    head == lemma("fail") || head == lemma("throw") -> fail(st)
                     head != null && head in st.joins -> jump(head, code.args, st)
                     else -> throw GoalsUnsupported("`${head ?: ArendPrinter.inline(code.head)}` is not supported yet")
                 }
             }
             is Id -> when {
                 code.text in st.joins -> jump(code.text, emptyList(), st)
-                code.text == "noFuel" -> fail(st)
+                code.text == lemma("noFuel") -> fail(st)
                 else -> throw GoalsUnsupported("`${code.text}` is not supported yet")
             }
             else -> throw GoalsUnsupported("${code::class.simpleName} is not supported yet")
@@ -263,11 +288,11 @@ class Goals(private val functions: List<GoalFunction>) {
             if (cond == TRUE) return walk(t, st)
             if (cond == FALSE) return walk(e, st)
             val (fact, st1) = st.fresh("c${st.line ?: ""}")
-            fun side(value: AExpr, lemma: String) = st1.copy(
+            fun side(value: AExpr, step: String) = st1.copy(
                 ctx = st1.ctx + Binder(fact, Id("${ArendPrinter.inline(cond)} = ${ArendPrinter.inline(value)}"), false),
-                e = App(Id(lemma), listOf(st.e, Id(fact))),
+                e = App(Id(step), listOf(st.e, Id(fact))),
             )
-            return Proof.CaseBool(cond, fact, walk(t, side(TRUE, "if-true")), walk(e, side(FALSE, "if-false")))
+            return Proof.CaseBool(cond, fact, walk(t, side(TRUE, if (pure) "ifR-true" else "if-true")), walk(e, side(FALSE, if (pure) "ifR-false" else "if-false")))
         }
 
         private fun bind(code: AExpr.Bind, st0: State): Proof {
@@ -280,9 +305,9 @@ class Goals(private val functions: List<GoalFunction>) {
             val head = ((m as? App)?.head as? Id)?.text
             val args = (m as? App)?.args.orEmpty()
             return when {
-                head == "getField" && args.size == 3 -> read(args, code, st)
-                (head == "smartCast" || head == "notNull") && args.size == 1 -> cast(head, args[0], code, st)
-                head == "pure" -> walk(code.k, st.copy(vars = st.vars + (code.x to subst(args.last(), st))))
+                head == "getField" && args.size == 3 && !pure -> read(args, code, st)
+                (head == lemma("smartCast") || head == lemma("notNull")) && args.size == 1 -> cast(head, args[0], code, st)
+                head == lemma("pure") -> walk(code.k, st.copy(vars = st.vars + (code.x to subst(args.last(), st))))
                 head != null && isUserCall(m) -> call(head, args.drop(1), code, st)
                 else -> throw GoalsUnsupported("`${head ?: ArendPrinter.inline(m)}` is not supported yet")
             }
@@ -331,16 +356,17 @@ class Goals(private val functions: List<GoalFunction>) {
             val argValues = args.map { subst(it, st) }
             val specValues = g.spec.params.zip(argValues).filter { !it.first.isReceiver }.map { it.second }
             val line = st.line?.toString() ?: ""
+            if (g.pure != pure) throw GoalsUnsupported("calls between tiers are not supported yet")
             var st1 = st
             val preProof = if (mode == Mode.SOUND && g.spec.hasPre) {
-                goal("pre$line", st1, App(Id(g.spec.ref("pre")), specValues + st.heap))
+                goal("pre$line", st1, App(Id(g.spec.ref("pre")), specValues + heapArgs(st.heap)))
             } else null
             val (r, s1) = st1.fresh("r$line"); st1 = s1
             val (h, s2) = st1.fresh("h$line"); st1 = s2
             val (callName, s3) = st1.fresh("call$line"); st1 = s3
             val (e, s4) = st1.fresh("e"); st1 = s4
             val call = Id(callName)
-            val calleeArgs = listOf(Id("fuel")) + argValues + st.heap
+            val calleeArgs = listOf(Id("fuel")) + argValues + heapArgs(st.heap)
             val frame = App(Id(g.spec.ref("frame")), calleeArgs + call)
             val contract = if (mode == Mode.SOUND) {
                 val head = if (name == s.function) {
@@ -350,6 +376,16 @@ class Goals(private val functions: List<GoalFunction>) {
             } else null
             val type = g.resultType
             val body: (State) -> Proof = { stIn -> walk(code.k, stIn.copy(vars = stIn.vars + (code.x to Id(r)), types = stIn.types + (code.x to type))) }
+            if (pure) {
+                // `bindR-inv e : \Sigma (r : _) (g ... = rOk r) (k r = rOk result)`.
+                val next = st1.copy(e = Id(e))
+                val inner = if (contract == null) body(next) else {
+                    val (post, s5) = next.fresh("$r-post")
+                    val postType = App(Id(g.spec.ref("post")), specValues + Id(r))
+                    Proof.Let(post, contract, body(s5.copy(ctx = s5.ctx + Binder(r, type, true) + Binder(post, postType, false))))
+                }
+                return Proof.CaseTuple(App(Id("bindR-inv"), listOf(st.e)), listOf(r, callName, e), inner)
+            }
             val inner: Proof = if (gReadOnly) {
                 val next = st1.copy(e = App(Id("heap-subst"), listOf(frame, Id(e))))
                 if (contract == null) body(next) else {
@@ -387,13 +423,18 @@ class Goals(private val functions: List<GoalFunction>) {
                 return Proof.Term(App(Id("ok-heap"), listOf(st.e)))
             }
             val v = subst(value, st)
+            if (pure) {
+                val goalProof = goal("ret${st.line ?: ""}", st, App(Id(s.ref("post")), specArgIds() + v))
+                val motive = App(Id(s.ref("post")), specArgIds())
+                return Proof.Term(App(Id("okR-end"), listOf(motive, st.e, goalProof)))
+            }
             val target = App(Id(s.ref("post")), specArgIds() + listOf(Id("heap"), v, st.heap))
             val goalProof = goal("ret${st.line ?: ""}", st, target)
             val motive = App(Id(s.ref("post")), specArgIds() + Id("heap"))
             return Proof.Term(App(Id("ok-end"), listOf(motive, st.e, goalProof)))
         }
 
-        private fun fail(st: State): Proof = Proof.Term(App(Id("absurd"), listOf(App(Id("notOk"), listOf(st.e, Id("idp"))))))
+        private fun fail(st: State): Proof = Proof.Term(App(Id("absurd"), listOf(App(Id(lemma("notOk")), listOf(st.e, Id("idp"))))))
 
         /** Records a goal for the current path and returns its use in the proof. */
         private fun goal(base: String, st: State, target: AExpr): AExpr {
@@ -558,8 +599,8 @@ class Goals(private val functions: List<GoalFunction>) {
     companion object {
         private val TRUE = Id("true")
         private val FALSE = Id("false")
-        private val WRITES = setOf("setField", "arrSet", "newArray", "arrayOf", "newInst")
-        private val COMBINATORS = setOf("loop", "forProgression")
+        private val WRITES = setOf("setField", "arrSet", "newArray", "arrayOf", "newInst", "thaw")
+        private val COMBINATORS = setOf("loop", "forProgression", "loopR", "forProgressionR")
 
         /** A call of a user function or constructor: generated code passes them `fuel` first. */
         private fun isUserCall(e: AExpr): Boolean =

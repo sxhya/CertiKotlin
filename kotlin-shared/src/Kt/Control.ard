@@ -3,8 +3,12 @@
 --
 -- Loops take fuel (AREND_PLAN §3.5). Each loop gets the fuel of the function it is in, and a run
 -- that needs more iterations ends in `outOfFuel`.
+--
+-- Each combinator comes twice: for `KM` (tier 2 code and tier 1 bodies) and, with an `R`, for
+-- `Result` (tier 0 code). See Kt.Pure on tiers.
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 
 -- | A loop: `body s again` runs one iteration from state `s` and calls `again s'` to go on.
@@ -44,4 +48,36 @@
 \func imod (a b : Int32) : KM Int32 => \case ieq b 0 \with {
   | true => throw ArithmeticException
   | false => pure (irem a b)
+}
+
+-- The same for `Result`
+
+\func loopR {S R : \Type} (fuel : Nat) (\strict s : S) (body : S -> (S -> Result R) -> Result R) : Result R \elim fuel
+  | 0 => noFuelR
+  | suc f => body s (\lam s' => loopR f s' body)
+
+\func forProgressionR {S R : \Type} (fuel : Nat) (\strict i : Int32) (\strict more : Bool) (last step : Int32)
+                      (\strict s : S) (body : Int32 -> S -> (S -> Result R) -> Result R) (exit : S -> Result R) : Result R \elim fuel
+  | 0 => noFuelR
+  | suc f => \case more \with {
+    | false => exit s
+    | true => body i s (\lam s' => forProgressionR f (iadd i step) (not (ieq i last)) last step s' body exit)
+  }
+
+\func notNullR {A : \Type} (m : Maybe A) : Result A \elim m
+  | nothing => throwR NullPointerException
+  | just a => pureR a
+
+\func smartCastR {A : \Type} (m : Maybe A) : Result A \elim m
+  | nothing => failR unreachable
+  | just a => pureR a
+
+\func idivR (a b : Int32) : Result Int32 => \case ieq b 0 \with {
+  | true => throwR ArithmeticException
+  | false => pureR (iquot a b)
+}
+
+\func imodR (a b : Int32) : Result Int32 => \case ieq b 0 \with {
+  | true => throwR ArithmeticException
+  | false => pureR (irem a b)
 }

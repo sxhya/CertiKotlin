@@ -1,0 +1,90 @@
+-- | Computations without a heap: exceptions, the `Result` monad, and arrays as values.
+--
+-- kt2ard translates a function by its effect tier (kt2ard README, "Effect tiers"). A function of
+-- tier 0 (it changes nothing) or tier 1 (it changes only arrays it allocates) is a function of
+-- values to a `Result`: it can throw, leave the subset or run out of fuel, but it neither reads nor
+-- writes a heap that its caller can see. Its array arguments and results are `Arr` values. Only
+-- tier 2 code, which changes its caller's data, runs in `Kt.Heap`'s `KM`.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Trie
+
+-- | The exceptions the subset can throw (AREND_PLAN §3.3). An exception is only its class.
+\data Exn
+  | ArithmeticException
+  | ArrayIndexOutOfBoundsException
+  | IndexOutOfBoundsException
+  | StringIndexOutOfBoundsException
+  | NullPointerException
+  | NoSuchElementException
+  | IllegalArgumentException
+  | IllegalStateException
+  | NumberFormatException
+  | NegativeArraySizeException
+
+-- | Why a run left the modelled semantics. None of these are Kotlin behaviours: each is a state
+-- that a well-typed translation can be shown never to reach.
+\data Reason
+  | badTag       -- a heap slot held a value of the wrong kind
+  | dangling     -- a reference to no object, or to an object of the wrong kind
+  | badField     -- an instance without the requested field
+  | unreachable  -- control reached a point Kotlin's type checker rules out
+
+-- | How a computation without a heap ends.
+\data Result (A : \Type)
+  | rOk (\strict a : A)
+  | rThrown (e : Exn)
+  | rUnsupported (r : Reason)
+  | rOutOfFuel
+
+-- The monad. The names are those of `Kt.Heap`'s `KM` with an `R`.
+
+\func pureR {A : \Type} (\strict a : A) : Result A => rOk a
+
+\func \infixl 1 >>=R {A B : \Type} (m : Result A) (f : A -> Result B) : Result B \elim m
+  | rOk a => f a
+  | rThrown e => rThrown e
+  | rUnsupported r => rUnsupported r
+  | rOutOfFuel => rOutOfFuel
+
+\func throwR {A : \Type} (e : Exn) : Result A => rThrown e
+\func failR {A : \Type} (r : Reason) : Result A => rUnsupported r
+\func noFuelR {A : \Type} : Result A => rOutOfFuel
+
+-- Arrays as values
+
+-- | An `IntArray`, `CharArray` or `BooleanArray` that no code changes: its length and elements.
+-- Element `i` is at trie key `suc i`, as in a heap array, and a missing element is `dflt`, the
+-- JVM's default for the element type. Specifications read arrays with `alen` and `nth` only.
+\data Arr (A : \Type) | arr (dflt : A) (len : Nat) (elems : Trie A)
+
+\func alen {A : \Type} (xs : Arr A) : Nat \elim xs
+  | arr _ n _ => n
+
+-- | Element `i` (the default outside the array).
+\func nth {A : \Type} (xs : Arr A) (i : Nat) : A \elim xs
+  | arr d _ es => maybe d (\lam x => x) (tget es (suc i))
+
+-- | `xs[i]`. The unsigned representation of a negative index is at least 2^31, above every length.
+\func aGet {A : \Type} (xs : Arr A) (i : Int32) : Result A => \case ltN i (alen xs) \with {
+  | true => rOk (nth xs i)
+  | false => rThrown ArrayIndexOutOfBoundsException
+}
+
+\func aSize {A : \Type} (xs : Arr A) : Int32 => alen xs Nat.mod 4294967296
+\func aIsEmpty {A : \Type} (xs : Arr A) : Bool => ieq (aSize xs) 0
+\func aIsNotEmpty {A : \Type} (xs : Arr A) : Bool => not (ieq (aSize xs) 0)
+\func aLastIndex {A : \Type} (xs : Arr A) : Int32 => isub (aSize xs) 1
+
+-- | `IntArray(n)` and friends: `n` default elements.
+\func aNew {A : \Type} (d : A) (n : Int32) : Result (Arr A) => \case isNeg n \with {
+  | true => rThrown NegativeArraySizeException
+  | false => rOk (arr d n leaf)
+}
+
+-- | `intArrayOf(...)` and friends.
+\func aOf {A : \Type} (d : A) (xs : Array A) : Arr A => arr d xs.len (fill xs 1 leaf)
+  \where
+    \func fill {A : \Type} (xs : Array A) (\strict i : Nat) (t : Trie A) : Trie A \elim xs
+      | nil => t
+      | x :: xs => fill xs (suc i) (tforce (tset t i x))

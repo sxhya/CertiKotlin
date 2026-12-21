@@ -9,12 +9,13 @@ arend-lib, `Bool` and `Maybe`, are copied into `Kt.Base`.
 |---|---|
 | `Kt.Base` | `Bool`, `Maybe` (from arend-lib), `eqMaybe`, comparisons on `Nat` that compute natively |
 | `Kt.Int32` | `Int32 = Fin 2^32` (two's complement), `Char16 = Fin 2^16`, with Kotlin's arithmetic: wraparound, truncating `/`, remainder with the dividend's sign |
-| `Kt.Trie` | persistent maps from `Nat` keys, the storage behind the heap and every object |
-| `Kt.Heap` | `Val`, `Codec`, objects (instances and arrays), `Heap`, `Exn`, `Outcome`, the monad `KM A = Heap -> Outcome A`, field and array operations |
-| `Kt.Control` | `loop` (`while`), `forProgression` (`for` over `Int` ranges), `notNull` (`!!`), `smartCast`, `idiv`/`imod` |
+| `Kt.Trie` | persistent maps from `Nat` keys, the storage behind the heap, every object and array values |
+| `Kt.Pure` | computations without a heap: `Exn`, `Reason`, the monad `Result` (`pureR`, `>>=R`, `throwR`, `failR`), and arrays as values, `Arr A` (`alen`, `nth`, `aGet`, `aSize`, `aNew`, `aOf`) |
+| `Kt.Heap` | `Val`, `Codec`, objects (instances and arrays), `Heap`, `Outcome`, the monad `KM A = Heap -> Outcome A`, field and array operations, and the passage to and from `Result`: `runLocal`, `liftR`, `freeze`, `thaw` |
+| `Kt.Control` | `loop` (`while`), `forProgression` (`for` over `Int` ranges), `notNull` (`!!`), `smartCast`, `idiv`/`imod`, each also for `Result` with an `R` |
 | `Kt.Stdlib` | models of stdlib functions that are more than one primitive operation |
-| `Kt.Run` | `run` from the empty heap, `Result`, `sameResult` for tests |
-| `Kt.Lemmas` | for proofs of contracts: paths (`pmap`, `transport`, `inv`, `*>`, from arend-lib), the steps through runs that kt2ard's generated proofs use (`ok-inj`, `bind-inv`, `if-true`/`if-false`, `getInt-step`, `getRef-step`, `smartCast-step`/`-known`, `notNull-step`/`-known`, `ok-end`, `ok-heap`, `heap-subst`), booleans, transitivity of signed `<`, `allValues` |
+| `Kt.Run` | `run` from the empty heap, `sameResult` for tests |
+| `Kt.Lemmas` | for proofs of contracts: paths (`pmap`, `transport`, `inv`, `*>`, from arend-lib), the steps through runs that kt2ard's generated proofs use (`ok-inj`, `bind-inv`, `if-true`/`if-false`, `getInt-step`, `getRef-step`, `smartCast-step`/`-known`, `notNull-step`/`-known`, `ok-end`, `ok-heap`, `heap-subst`, and for `Result` `bindR-inv`, `ifR-true`/`ifR-false`, `smartCastR-step`/`-known`, `notNullR-step`/`-known`, `okR-end`, `notOkR`), booleans, transitivity of signed `<`, `allValues` |
 | `Kt.Spec` | the vocabulary of specifications: reading arrays and fields from a heap, unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, `productBelow`), binary trees in the heap (`TreeAt`, `Reach`, `Child`), `Empty` and `Or` (from arend-lib) |
 
 `Kt.Base` also makes a `Bool` usable as a type, meaning "is `true`" (a `\use \coerce`), so that
@@ -22,18 +23,28 @@ specifications can be boolean expressions.
 
 ## Meaning of a translated program
 
-A Kotlin function `f(x: Int): Int` becomes `f (fuel : Nat) (x : Int32) : KM Int32`. It returns one of:
-- `ok v h`: a value and the heap after the call;
-- `thrown e h`: an exception, which is only its class;
-- `unsupported r`: the run left the subset at run time;
-- `outOfFuel`.
+kt2ard translates each function by its effect tier ([kt2ard README](../kt2ard/README.md#effect-tiers)).
+A function that changes no data its caller can see (tiers 0 and 1) is a function of values:
+`f(x: Int): Int` becomes `f (fuel : Nat) (x : Int32) : Result Int32`, with array arguments and
+results as `Arr` values. It returns one of:
+- `rOk v`: a value;
+- `rThrown e`: an exception, which is only its class;
+- `rUnsupported r`: the run left the subset at run time;
+- `rOutOfFuel`.
 
-The last two are not Kotlin behaviours. `unsupported` marks states that a well-typed translation can be
-shown never to reach. Fuel bounds call depth and the iterations of each loop. Exceeding it gives
-`outOfFuel`, never a wrong answer.
+A function that may change its caller's data (tier 2) is a function of the heap,
+`f (fuel : Nat) (x : Int32) : KM Int32`, and returns the same with the heap after the call: `ok v h`,
+`thrown e h`, `unsupported r` or `outOfFuel`. A function of tier 1 changes arrays it allocates: its
+body is `KM` code run by `runLocal` on a private heap that starts empty, with its array arguments
+copied in by `thaw` and its array result copied out by `freeze`. `KM` code calls a function of
+values through `liftR`, freezing array arguments and thawing an array result in the same way.
 
-Nothing in the library is an axiom or a non-computing definition, so `run p` normalises and a test
-`sameResult eq (run p) (rOk v) = true` is proved by `idp`.
+`unsupported` and running out of fuel are not Kotlin behaviours. `unsupported` marks states that a
+well-typed translation can be shown never to reach. Fuel bounds call depth and the iterations of
+each loop. Exceeding it gives `outOfFuel`, never a wrong answer.
+
+Nothing in the library is an axiom or a non-computing definition, so programs normalise and a test
+`sameResult eq p (rOk v) = true` (`run p` for `KM` code) is proved by `idp`.
 
 ## Evaluation
 
@@ -60,6 +71,7 @@ on the JVM.
 
 ```sh
 arend --no-daemon kotlin-shared -t Kt.Int32Test     # integer and char semantics against JVM results
+arend --no-daemon kotlin-shared -t Kt.PureTest      # arrays as values, private heaps, freeze/thaw
 ```
 
 The end-to-end tests are in kt2ard: `./gradlew :kt2ard:checkSamples`.

@@ -12,10 +12,34 @@ import org.jetbrains.kotlin.ir.util.render
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 
 /**
+ * The two ways generated code runs (kt2ard README, "Effect tiers"). [HEAP] code is `KM`, a function
+ * of the heap: tier 2 functions, which change their caller's data, and the bodies of tier 1
+ * functions, which run on a private heap. [PURE] code is `Result`, with no heap: tier 0 functions.
+ * The names are those of the combinators kotlin-shared defines for each.
+ */
+enum class Mode(
+    val monad: String,
+    val bind: String,
+    val pure: String,
+    val fail: String,
+    val noFuel: String,
+    val loop: String,
+    val forProgression: String,
+    val smartCast: String,
+    val notNull: String,
+) {
+    HEAP("KM", ">>=", "pure", "fail", "noFuel", "loop", "forProgression", "smartCast", "notNull"),
+    PURE("Result", ">>=R", "pureR", "failR", "noFuelR", "loopR", "forProgressionR", "smartCastR", "notNullR"),
+}
+
+/**
  * How a Kotlin type is represented in generated Arend code (AREND_PLAN §3.4, BACKEND_PLAN §3.1).
  *
- * Primitive and nullable types are Arend values; every object (arrays, instances of user classes,
- * collections) is a heap reference. [codec] converts the value to and from the heap's `Val`.
+ * Primitive and nullable types are Arend values, and so are instances of value classes
+ * ([ValueRep]). Arrays are heap references in [Mode.HEAP] code and [ArrRep] values in [Mode.PURE]
+ * code and in the signatures of tier 0 and 1 functions. Instances of other user classes are heap
+ * references. [codec] converts a value to and from the heap's `Val`; values that cannot be stored
+ * in the heap have [NO_CODEC].
  */
 sealed class Rep(val type: AExpr, val codec: AExpr, val default: AExpr) {
     data object IntRep : Rep(AExpr.id("Int32"), AExpr.id("cInt"), AExpr.id("0"))
@@ -28,6 +52,24 @@ sealed class Rep(val type: AExpr, val codec: AExpr, val default: AExpr) {
 
     data class NullableRep(val base: Rep) :
         Rep(AExpr.app("Maybe", base.type), AExpr.app("cNull", base.codec), AExpr.id("nothing"))
+
+    /** A primitive array as a value, `Arr A` of kotlin-shared's Kt.Pure. */
+    data class ArrRep(val element: ArrayElement) :
+        Rep(AExpr.app("Arr", element.elementRep!!.type), NO_CODEC, AExpr.App(AExpr.id("aOf"), listOf(AExpr.Implicit(element.elementRep.type), element.elementRep.default, AExpr.id("nil"))))
+
+    /** An instance of a value class: the Arend data type of the same name. */
+    data class ValueRep(val irClass: IrClass, val name: String) : Rep(AExpr.id(name), NO_CODEC, NO_DEFAULT)
+
+    companion object {
+        val NO_CODEC = AExpr.id("noCodec")
+        val NO_DEFAULT = AExpr.id("noDefault")
+
+        fun storable(rep: Rep): Boolean = when (rep) {
+            is NullableRep -> storable(rep.base)
+            is ArrRep, is ValueRep -> false
+            else -> true
+        }
+    }
 }
 
 sealed interface RefKind {
@@ -45,31 +87,43 @@ enum class ArrayElement(val arendKind: String, val elementRep: Rep?) {
 
 class UnsupportedType(val type: IrType) : Exception("type ${type.render()} is not in the subset yet")
 
-/** Maps IR types to [Rep]s. User classes are the ones declared in the module being translated. */
+/**
+ * Maps IR types to [Rep]s. User classes are the ones declared in the module being translated;
+ * [valueClass] gives the Arend name of those that are value classes.
+ */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
-class TypeMapper(private val isUserClass: (IrClass) -> Boolean) {
-    fun rep(type: IrType): Rep {
+class TypeMapper(private val isUserClass: (IrClass) -> Boolean, private val valueClass: (IrClass) -> String?) {
+    fun rep(type: IrType, mode: Mode = Mode.HEAP): Rep {
         if (type.isMarkedNullable()) {
             val base = type.makeNotNull()
             if (base.classFqName?.asString() == "kotlin.Nothing") return Rep.NullableRep(Rep.UnitRep)
-            return Rep.NullableRep(rep(base))
+            return Rep.NullableRep(rep(base, mode))
         }
+        arrayElement(type)?.let { return if (mode == Mode.PURE) Rep.ArrRep(it) else Rep.RefRep(RefKind.Array(it)) }
         return when (type.classFqName?.asString()) {
             "kotlin.Int" -> Rep.IntRep
             "kotlin.Char" -> Rep.CharRep
             "kotlin.Boolean" -> Rep.BoolRep
             "kotlin.Unit" -> Rep.UnitRep
             "kotlin.Nothing" -> Rep.UnitRep
-            "kotlin.IntArray" -> Rep.RefRep(RefKind.Array(ArrayElement.INT))
-            "kotlin.CharArray" -> Rep.RefRep(RefKind.Array(ArrayElement.CHAR))
-            "kotlin.BooleanArray" -> Rep.RefRep(RefKind.Array(ArrayElement.BOOLEAN))
             else -> {
-                val irClass = (type as? IrSimpleType)?.classOrNull?.owner
-                if (irClass != null && isUserClass(irClass)) Rep.RefRep(RefKind.UserClass(irClass))
-                else throw UnsupportedType(type)
+                val irClass = userClass(type) ?: throw UnsupportedType(type)
+                valueClass(irClass)?.let { Rep.ValueRep(irClass, it) } ?: Rep.RefRep(RefKind.UserClass(irClass))
             }
         }
     }
+
+    /** The element kind of a primitive array type (nullable or not). */
+    fun arrayElement(type: IrType): ArrayElement? = when (type.makeNotNull().classFqName?.asString()) {
+        "kotlin.IntArray" -> ArrayElement.INT
+        "kotlin.CharArray" -> ArrayElement.CHAR
+        "kotlin.BooleanArray" -> ArrayElement.BOOLEAN
+        else -> null
+    }
+
+    /** The user class of a type (nullable or not). */
+    fun userClass(type: IrType): IrClass? =
+        (type.makeNotNull() as? IrSimpleType)?.classOrNull?.owner?.takeIf(isUserClass)
 
     fun isNothing(type: IrType) = !type.isMarkedNullable() && type.classFqName?.asString() == "kotlin.Nothing"
 }

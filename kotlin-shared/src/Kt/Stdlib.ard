@@ -1,6 +1,7 @@
 -- | Models of Kotlin standard-library functions that are not single primitive operations.
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Pure
 \import Kt.Heap
 
 \func arrIsEmpty (r : Ref) : KM Bool => arrSize r >>= \lam n => pure (ieq n 0)

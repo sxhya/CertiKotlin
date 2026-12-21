@@ -1,12 +1,16 @@
 -- | Vocabulary for specifications: the Arend side of Kotlin's `preconditions`/`postconditions`.
 --
--- Specifications describe what a function computes, so they read the heap as plain Arend values
--- and do arithmetic in the unbounded integers `Int`, not in `Int32`: a specification taken from a
--- problem statement should not inherit Kotlin's wraparound. `Empty` and `Or` are copied from
+-- Specifications describe what a function computes, so they do arithmetic in the unbounded integers
+-- `Int`, not in `Int32`: a specification taken from a problem statement should not inherit Kotlin's
+-- wraparound. A function of tier 0 or 1 (see Kt.Pure) takes values: arrays are read with `alen` and
+-- `nth`, and instances of value classes are values of their generated data types. For a function of
+-- tier 2, which works on the heap, this module also reads arrays, fields and trees from a heap as
+-- plain Arend values. `Empty` and `Or` are copied from
 -- arend-lib (`Logic.ard`, `Data/Or.ard`).
 \import Kt.Base
 \import Kt.Int32
 \import Kt.Trie
+\import Kt.Pure
 \import Kt.Heap
 
 \data Empty

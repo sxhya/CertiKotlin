@@ -11,6 +11,7 @@ import certikotlin.kt2ard.backend.arend.ArendPrinter
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.IrStatement
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
+import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.declarations.IrValueDeclaration
 import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.IrBlock
@@ -44,6 +45,7 @@ import org.jetbrains.kotlin.ir.types.classFqName
 import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
+import org.jetbrains.kotlin.ir.util.parentAsClass
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
 import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.jetbrains.kotlin.ir.visitors.acceptVoid
@@ -70,9 +72,15 @@ typealias StmtK = (Env) -> AExpr
  * Translates the body of one Kotlin function to Arend in continuation-passing style.
  *
  * Every translation function receives the code that follows as a continuation `k` and returns
- * Arend code of type `KM R`, where `R` is the function's result type. Effectful operations become
- * `m >>= \lam t => k t`; `return` ignores `k`; a construct whose continuation is reached from
- * several branches binds it once as a join point (`\let k (x : T) ... : KM R => ... \in`).
+ * Arend code of type `M R`, where `R` is [resultRep] and `M` is `KM` in [Mode.HEAP] and `Result` in
+ * [Mode.PURE] (see [Mode]). Effectful operations become `m >>= \lam t => k t` (`>>=R` in pure
+ * code); `return` ignores `k`; a construct whose continuation is reached from several branches binds
+ * it once as a join point (`\let k (x : T) ... : M R => ... \in`).
+ *
+ * Instances of value classes are values in both modes: their fields are read with the data type's
+ * accessors and they are built with its constructor. Arrays are heap references in heap code and
+ * `Arr` values in pure code. Heap code calls a function of tier 0 or 1, which takes and returns
+ * arrays as values, by freezing its array arguments and thawing its array result.
  *
  * Mutable locals are not heap cells: each assignment binds a new Arend variable, a join point
  * takes the variables a construct assigns as parameters, and a loop carries them as its state.
@@ -86,15 +94,17 @@ typealias StmtK = (Env) -> AExpr
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 class FunctionTranslator(
     private val program: ProgramInfo,
-    private val resultType: IrType,
+    private val resultRep: Rep,
     private val names: NameSupply,
+    val mode: Mode = Mode.HEAP,
     private val fuel: String = "fuel",
     private val lineOf: (IrElement) -> Int? = { null },
 ) {
     private val types get() = program.types
-    private val resultRep: Rep = types.rep(resultType)
 
-    private fun km(t: AExpr) = AExpr.app("KM", t)
+    private fun rep(t: IrType): Rep = types.rep(t, mode)
+
+    private fun km(t: AExpr) = AExpr.app(mode.monad, t)
 
     private fun at(element: IrElement, e: AExpr): AExpr = lineOf(element)?.let { AExpr.At(it, e) } ?: e
 
@@ -106,7 +116,7 @@ class FunctionTranslator(
     fun stmt(s: IrStatement, env: Env, k: StmtK): AExpr = when (s) {
         is IrVariable -> {
             val init = s.initializer
-            if (init == null) bindVar(s, types.rep(s.type).default, env, k)
+            if (init == null) bindVar(s, defaultOf(s), env, k)
             else expr(init, env) { v, env1 -> coerceK(v, init.type, s.type, env1) { cv, env2 -> bindVar(s, cv, env2, k) } }
         }
         is IrExpression -> expr(s, env) { _, env1 -> k(env1) }
@@ -115,7 +125,13 @@ class FunctionTranslator(
 
     private fun bindVar(v: IrValueDeclaration, value: AExpr, env: Env, k: StmtK): AExpr {
         val name = names.fresh(v.name.asString())
-        return Let(true, name, emptyList(), types.rep(v.type).type, value, k(env.withVar(v.symbol, Id(name))))
+        return Let(true, name, emptyList(), rep(v.type).type, value, k(env.withVar(v.symbol, Id(name))))
+    }
+
+    private fun defaultOf(v: IrVariable): AExpr {
+        val d = rep(v.type).default
+        if (d == Rep.NO_DEFAULT) throw Unsupported(v, "a variable of a value class type must be initialized where it is declared")
+        return d
     }
 
     // Expressions
@@ -180,7 +196,7 @@ class FunctionTranslator(
      */
     fun coerceK(v: AExpr, from: IrType, to: IrType, env: Env, k: ValueK): AExpr =
         if (from.isMarkedNullable() && !to.isMarkedNullable() && !types.isNothing(to) && !isNothingType(from)) {
-            bindEffect(AExpr.app("smartCast", v), env, k)
+            bindEffect(AExpr.app(mode.smartCast, v), env, k)
         } else {
             k(coerce(v, from, to), env)
         }
@@ -196,7 +212,7 @@ class FunctionTranslator(
 
     private fun bindEffect(m: AExpr, env: Env, k: ValueK): AExpr {
         val t = names.fresh("t")
-        return Bind(m, t, k(Id(t), env))
+        return Bind(m, t, k(Id(t), env), mode.bind)
     }
 
     // Branching
@@ -224,7 +240,7 @@ class FunctionTranslator(
         val joinEnv = assigned.zip(paramNames).fold(env) { acc, (d, n) -> acc.withVar(d.symbol, Id(n)) }
         val body = k(valueName?.let(::Id) ?: AExpr.unit, joinEnv)
         val params = listOfNotNull(valueName?.let { it to valueRep.type }) +
-            assigned.zip(paramNames).map { (d, n) -> n to types.rep(d.type).type }
+            assigned.zip(paramNames).map { (d, n) -> n to rep(d.type).type }
         val call: ValueK = { v, envAtJump ->
             val args = listOfNotNull(if (valueRep != null) v else null) + assigned.map { envAtJump.vars.getValue(it.symbol) }
             if (args.isEmpty()) Id(j) else App(Id(j), args)
@@ -233,7 +249,7 @@ class FunctionTranslator(
     }
 
     private fun whenExpr(e: IrWhen, env: Env, k: ValueK, asStatement: Boolean = false): AExpr {
-        val valueRep = if (asStatement || isUnitOrNothing(e.type)) null else types.rep(e.type)
+        val valueRep = if (asStatement || isUnitOrNothing(e.type)) null else rep(e.type)
         val assigned = assignedOuterVars(e, env)
         return withJoin(env, assigned, valueRep, k) { jk -> branches(e, 0, env, jk) }
     }
@@ -253,8 +269,8 @@ class FunctionTranslator(
 
     private fun stateType(state: List<IrValueDeclaration>): AExpr = when (state.size) {
         0 -> AExpr.Sigma(emptyList())
-        1 -> types.rep(state[0].type).type
-        else -> AExpr.Sigma(state.map { types.rep(it.type).type })
+        1 -> rep(state[0].type).type
+        else -> AExpr.Sigma(state.map { rep(it.type).type })
     }
 
     private fun pack(state: List<IrValueDeclaration>, env: Env): AExpr = when (state.size) {
@@ -276,7 +292,7 @@ class FunctionTranslator(
             val inner = state.zip(fresh).fold(env) { acc, (d, n) -> acc.withVar(d.symbol, Id(n)) }
             Triple(s, inner) { body ->
                 state.zip(fresh).withIndex().reversed().fold(body) { acc, (i, p) ->
-                    Let(true, p.second, emptyList(), types.rep(p.first.type).type, AExpr.Proj(Id(s), i + 1), acc)
+                    Let(true, p.second, emptyList(), rep(p.first.type).type, AExpr.Proj(Id(s), i + 1), acc)
                 }
             }
         }
@@ -292,7 +308,7 @@ class FunctionTranslator(
             val body = expr(loop.condition, loopEnv) { c, env1 ->
                 ifThenElse(c, optionalExpr(loop.body, env1) { env2 -> continueCode(env2) }, exit(AExpr.unit, env1))
             }
-            App(Id("loop"), listOf(
+            App(Id(mode.loop), listOf(
                 Implicit(stateType(state)), Implicit(resultRep.type), Id(fuel), pack(state, env),
                 Lam(listOf(param, again), unpackCode(body)),
             ))
@@ -330,7 +346,7 @@ class FunctionTranslator(
                     .let { it.copy(loops = it.loops + (inner to LoopTarget({ en -> exit(AExpr.unit, en) }, continueCode))) }
                 val bodyCode = stmts(body.statements.drop(1), loopEnv) { en -> continueCode(en) }
                 val (exitParam, exitEnv, exitUnpack) = unpack(state, env1)
-                App(Id("forProgression"), listOf(
+                App(Id(mode.forProgression), listOf(
                     Implicit(stateType(state)), Implicit(resultRep.type), Id(fuel), first, more, last, step, pack(state, env1),
                     Lam(listOf(i, param, again), unpackCode(bodyCode)),
                     Lam(listOf(exitParam), exitUnpack(exit(AExpr.unit, exitEnv))),
@@ -355,9 +371,9 @@ class FunctionTranslator(
             }
             Models.downTo -> argsBound(call, env) { a, b, e -> k(a, AExpr.app("ige", a, b), b, AExpr.app("neg32", one), e) }
             in Models.indices -> args(call, env) { vs, env1 ->
-                bindEffect(AExpr.app("arrSize", vs[0]), env1) { n, env2 ->
-                    k(Id("0"), AExpr.app("ilt", Id("0"), n), AExpr.app("isub", n, one), one, env2)
-                }
+                val fromSize: ValueK = { n, env2 -> k(Id("0"), AExpr.app("ilt", Id("0"), n), AExpr.app("isub", n, one), one, env2) }
+                if (mode == Mode.PURE) bindValue("size", AExpr.app("aSize", vs[0]), Rep.IntRep, env1, fromSize)
+                else bindEffect(AExpr.app("arrSize", vs[0]), env1, fromSize)
             }
             else -> throw Unsupported(r, "for-loops over $sig are not supported yet")
         }
@@ -401,18 +417,26 @@ class FunctionTranslator(
         val fq = callee.fqNameWhenAvailable?.asString()
         when (fq) {
             "kotlin.internal.ir.EQEQ" -> return equality(e, env, k)
-            "kotlin.internal.ir.EQEQEQ" -> return args(e, env) { vs, env1 -> k(AExpr.app("eqN", vs[0], vs[1]), env1) }
+            "kotlin.internal.ir.EQEQEQ" -> {
+                checkComparable(e, e.arguments[0]!!.type)
+                return args(e, env) { vs, env1 -> k(AExpr.app("eqN", vs[0], vs[1]), env1) }
+            }
             "kotlin.internal.ir.less", "kotlin.internal.ir.lessOrEqual",
             "kotlin.internal.ir.greater", "kotlin.internal.ir.greaterOrEqual" -> return comparison(e, fq, env, k)
         }
         if (Contracts.isSpecCall(e)) throw Unsupported(e, "preconditions and postconditions must be the first statements of a function body")
-        Models.arrayLiterals[fq]?.let { (kind, con) -> return arrayLiteral(e, kind, con, env, k) }
+        Models.arrayLiterals[fq]?.let { (element, con) -> return arrayLiteral(e, element, con, env, k) }
 
-        // A default accessor of a property of a user class: a field of the object.
+        // A default accessor of a property of a user class: a field of the object or value.
         val property = callee.correspondingPropertySymbol?.owner
         if (property != null && callee.origin == IrDeclarationOrigin.DEFAULT_PROPERTY_ACCESSOR) {
+            program.accessorRef(property)?.let { accessor ->
+                return args(e, env) { vs, env1 -> k(App(accessor, vs), env1) }
+            }
             val field = program.fieldOf(property)
             if (field != null) {
+                if (mode == Mode.PURE) throw Unsupported(e, "internal: a field of a heap object in code without a heap")
+                if (!Rep.storable(field.rep)) throw Unsupported(e, "a field of type ${property.backingField!!.type.classFqName} in a class whose instances live in the heap")
                 return args(e, env) { vs, env1 ->
                     if (callee.parameters.size == 1) {
                         bindEffect(AExpr.app("getField", field.rep.codec, vs[0], Id("${field.index}")), env1, k)
@@ -424,49 +448,107 @@ class FunctionTranslator(
         }
 
         program.functionRef(callee)?.let { ref ->
-            return args(e, env) { vs, env1 -> bindEffect(at(e, App(ref, listOf(Id(fuel)) + vs)), env1, k) }
+            return args(e, env) { vs, env1 -> userCall(e, ref, callee, vs, env1, k) }
         }
 
-        val model = Models.find(callee)
+        val model = Models.find(callee, mode)
             ?: throw Unsupported(e, "call to ${Models.signature(callee)}: no model in kotlin-shared")
         return args(e, env) { vs, env1 ->
-            val code = model.build(Models.Call(vs, types.rep(e.type)))
+            val code = model.build(Models.Call(vs, rep(e.type)))
             if (model.effectful) bindEffect(code, env1, k) else k(code, env1)
         }
+    }
+
+    /**
+     * A call of a user function. Heap code calls a function of tier 0 or 1 through `liftR`, with its
+     * array arguments frozen to values and its array result thawed into a new heap array.
+     */
+    private fun userCall(e: IrCall, ref: AExpr, callee: IrSimpleFunction, vs: List<AExpr>, env: Env, k: ValueK): AExpr {
+        val calleeTier = program.tierOf(callee)
+        val direct = mode == Mode.PURE || calleeTier == 2
+        if (mode == Mode.PURE && calleeTier == 2) throw Unsupported(e, "internal: code without a heap calls ${callee.name}, which needs one")
+        if (direct) return bindEffect(at(e, App(ref, listOf(Id(fuel)) + vs)), env, k)
+        fun go(i: Int, acc: List<AExpr>, env1: Env): AExpr {
+            if (i == vs.size) {
+                val call = AExpr.app("liftR", at(e, App(ref, listOf(Id(fuel)) + acc)))
+                val element = crossing(e, callee.returnType)
+                return bindEffect(call, env1) { r, env2 ->
+                    if (element == null) k(r, env2) else bindEffect(Crossing.thaw(element, r), env2, k)
+                }
+            }
+            val element = crossing(e, callee.parameters[i].type) ?: return go(i + 1, acc + vs[i], env1)
+            return bindEffect(Crossing.freeze(element, vs[i]), env1) { a, env2 -> go(i + 1, acc + a, env2) }
+        }
+        return go(0, emptyList(), env)
+    }
+
+    /** The element kind of an array passed between heap code and a function of tier 0 or 1. */
+    private fun crossing(at: IrElement, t: IrType): ArrayElement? {
+        val element = types.arrayElement(t) ?: return null
+        if (t.isMarkedNullable()) throw Unsupported(at, "a nullable array passed between tiers is not supported yet")
+        return element
     }
 
     private fun constructorCall(e: IrConstructorCall, env: Env, k: ValueK): AExpr {
         val ctor = e.symbol.owner
+        program.valueConstructorRef(ctor)?.let { ref ->
+            // The data constructor takes the fields, each the value of one constructor parameter.
+            val owner = ctor.parentAsClass
+            val positions = program.fields(owner).map { p -> ctor.parameters.indexOf(Effects.initializingParameter(p)) }
+            return args(e, env) { vs, env1 -> k(if (positions.isEmpty()) ref else App(ref, positions.map { vs[it] }), env1) }
+        }
         program.constructorRef(ctor)?.let { ref ->
+            if (mode == Mode.PURE) throw Unsupported(e, "internal: a heap object built in code without a heap")
             return args(e, env) { vs, env1 -> bindEffect(App(ref, listOf(Id(fuel)) + vs), env1, k) }
         }
-        val model = Models.find(ctor)
+        val model = Models.find(ctor, mode)
             ?: throw Unsupported(e, "constructor ${Models.signature(ctor)}: no model in kotlin-shared")
         return args(e, env) { vs, env1 ->
-            val code = model.build(Models.Call(vs, types.rep(e.type)))
+            val code = model.build(Models.Call(vs, rep(e.type)))
             if (model.effectful) bindEffect(code, env1, k) else k(code, env1)
         }
     }
 
-    private fun arrayLiteral(e: IrCall, kind: String, con: String, env: Env, k: ValueK): AExpr {
+    private fun arrayLiteral(e: IrCall, element: ArrayElement, con: String, env: Env, k: ValueK): AExpr {
         // `intArrayOf()` with no elements has no vararg argument at all.
         val vararg = e.arguments.singleOrNull() as? IrVararg
         val elements = vararg?.elements.orEmpty().map { it as? IrExpression ?: throw Unsupported(e, "spread arguments are not supported") }
         fun go(i: Int, env1: Env, acc: List<AExpr>): AExpr {
             if (i == elements.size) {
+                if (mode == Mode.PURE) {
+                    // `aOf {Int32} 0 (1 :: 8 :: nil)`, an array value.
+                    val rep = element.elementRep!!
+                    val items = acc.map { ArendPrinter.inline(it) } + "nil"
+                    return k(App(Id("aOf"), listOf(AExpr.Implicit(rep.type), rep.default, Id(items.joinToString(" :: ", "(", ")")))), env1)
+                }
                 // `(vInt 1 :: vInt 8 :: nil)`, an Arend array literal of stored values.
                 val items = acc.map { ArendPrinter.inline(AExpr.app(con, it)) } + "nil"
-                return bindEffect(AExpr.app("arrayOf", Id(kind), Id(items.joinToString(" :: ", "(", ")"))), env1, k)
+                return bindEffect(AExpr.app("arrayOf", Id(element.arendKind), Id(items.joinToString(" :: ", "(", ")"))), env1, k)
             }
             return expr(elements[i], env1) { v, env2 -> go(i + 1, env2, acc + v) }
         }
         return go(0, env, emptyList())
     }
 
+    /**
+     * Rejects `==` and `===` on values that have no identity in the translation: instances of value
+     * classes, and arrays in code without a heap. Kotlin compares both by reference.
+     */
+    private fun checkComparable(e: IrCall, t: IrType) {
+        val c = types.userClass(t)
+        if (c != null && program.isValueClass(c)) {
+            throw Unsupported(e, "== on ${c.name} compares references, and instances of value classes (SUBSET.md 13.7) have none")
+        }
+        if (mode == Mode.PURE && types.arrayElement(t) != null) {
+            throw Unsupported(e, "== on arrays compares references, and arrays are values in this function (it does not change them)")
+        }
+    }
+
     /** Kotlin `==`: structural for primitives, identity for instances of user classes (which are final and have no `equals`). */
     private fun equality(e: IrCall, env: Env, k: ValueK): AExpr {
         val a = e.arguments[0]!!
         val b = e.arguments[1]!!
+        if (!isNullConst(a) && !isNullConst(b)) checkComparable(e, a.type)
         return expr(a, env) { va, env1 ->
             expr(b, env1) { vb, env2 ->
                 when {
@@ -474,7 +556,7 @@ class FunctionTranslator(
                     isNullConst(a) -> k(if (b.type.isMarkedNullable()) AExpr.app("isNothing", vb) else Id("false"), env2)
                     isNullConst(b) -> k(if (a.type.isMarkedNullable()) AExpr.app("isNothing", va) else Id("false"), env2)
                     else -> {
-                        val base = types.rep(a.type.makeNotNull())
+                        val base = rep(a.type.makeNotNull())
                         val eq = equalityFunction(base, e)
                         if (!a.type.isMarkedNullable() && !b.type.isMarkedNullable()) {
                             k(App(eq, listOf(va, vb)), env2)
@@ -499,8 +581,7 @@ class FunctionTranslator(
     }
 
     private fun comparison(e: IrCall, fq: String, env: Env, k: ValueK): AExpr {
-        val rep = types.rep(e.arguments[0]!!.type)
-        val prefix = when (rep) {
+        val prefix = when (rep(e.arguments[0]!!.type)) {
             Rep.IntRep -> "i"
             Rep.CharRep -> "c"
             else -> throw Unsupported(e, "comparison on this type is not supported yet")
@@ -522,12 +603,12 @@ class FunctionTranslator(
         IrTypeOperator.IMPLICIT_INTEGER_COERCION -> expr(e.argument, env, k)
         IrTypeOperator.IMPLICIT_CAST ->
             if (e.argument.type.isMarkedNullable() && !e.typeOperand.isMarkedNullable()) {
-                expr(e.argument, env) { v, env1 -> bindEffect(AExpr.app("smartCast", v), env1, k) }
+                expr(e.argument, env) { v, env1 -> bindEffect(AExpr.app(mode.smartCast, v), env1, k) }
             } else {
                 expr(e.argument, env, k)
             }
         IrTypeOperator.IMPLICIT_NOTNULL ->
-            expr(e.argument, env) { v, env1 -> bindEffect(AExpr.app("notNull", v), env1, k) }
+            expr(e.argument, env) { v, env1 -> bindEffect(AExpr.app(mode.notNull, v), env1, k) }
         else -> throw Unsupported(e, "type operator ${e.operator} is not supported yet")
     }
 
@@ -552,4 +633,17 @@ class FunctionTranslator(
         })
         return result.toList()
     }
+}
+
+/** Arrays passing between heap code and functions of tier 0 or 1 (kotlin-shared's Kt.Heap). */
+object Crossing {
+    /** `freeze cInt 0 r`: the contents of heap array `r`, as a value. */
+    fun freeze(element: ArrayElement, r: AExpr): AExpr {
+        val rep = element.elementRep!!
+        return AExpr.App(Id("freeze"), listOf(rep.codec, rep.default, r))
+    }
+
+    /** `thaw cInt kInt xs`: a new heap array holding the value `xs`. */
+    fun thaw(element: ArrayElement, xs: AExpr): AExpr =
+        AExpr.App(Id("thaw"), listOf(element.elementRep!!.codec, Id(element.arendKind), xs))
 }
