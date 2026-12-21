@@ -19,7 +19,7 @@ object Names {
         "isNothing", "eqMaybe", "natSub", "ltN", "leN", "eqN",
         // Kt.Int32
         "Int32", "Char16", "neg32", "iadd", "isub", "imul", "ineg", "iinc", "idec", "MIN_VALUE", "MAX_VALUE",
-        "isNeg", "bias", "ilt", "ile", "igt", "ige", "ieq", "iabs", "iquot", "irem", "imax", "imin",
+        "isNeg", "iltSign", "ilt", "ile", "igt", "ige", "ieq", "iabs", "iquot", "irem", "imax", "imin",
         "ceq", "clt", "cle", "cgt", "cge", "csub", "cplus", "cminus", "ccode",
         // Kt.Trie, Kt.Heap
         "Trie", "leaf", "branch", "tget", "tset", "tnode", "tforce", "Ref", "Val", "Codec", "enc", "dec",

@@ -65,7 +65,7 @@ class Kt2ArdTest {
     }
 
     @Test
-    fun `turns preconditions and postconditions into a contract obligation`() {
+    fun `turns preconditions and postconditions into a contract, goals and its proof from them`() {
         val source = kotlinFile(
             "Double.kt",
             """
@@ -90,11 +90,17 @@ class Kt2ArdTest {
             "\\func twiceZ (x : Int) : Int => x +Z x",
             "\\func double (fuel : Nat) (x : Int32) : KM Int32 \\elim fuel",
             "| suc fuel => pure {Int32} (iadd x x)",
-            "\\func double-contract (fuel : Nat) (x : Int32) (heap : Heap)",
-            "(pre1 : (between (-1000) 1000 x))",
+            "\\func double-pre (x : Int32) (heap : Heap) : \\Type =>\n  between (-1000) 1000 x",
+            "\\func double-post (x : Int32) (heap : Heap) (result : Int32) (heap' : Heap) : \\Type =>\n  \\Sigma (toZ result = twiceZ (toZ x)) (heap' = heap)",
+            "\\func double-contract : \\Type =>",
+            "\\Pi (fuel : Nat) (x : Int32) (heap : Heap)",
+            "(pre : double-pre x heap)",
+            "{result : Int32} {heap' : Heap}",
             "(returns : double fuel x heap = ok result heap')",
-            ": \\Sigma (toZ result = twiceZ (toZ x)) (heap' = heap)",
-            "=> {?}",
+            "-> double-post x heap result heap'",
+            "\\func double-frame (fuel : Nat) (x : Int32) (heap : Heap)",
+            "\\record double-goals\n  | ret9 : \\Pi {x : Int32} {heap : Heap} (pre : double-pre x heap)\n      -> double-post x heap (iadd x x) heap",
+            "\\func double-sound (goals : double-goals) (fuel : Nat) (x : Int32) (heap : Heap) (pre : double-pre x heap)",
         )) {
             assertTrue(expected in text, "missing `$expected` in:\n$text")
         }
@@ -149,6 +155,56 @@ class Kt2ArdTest {
     }
 
     @Test
+    fun `generated goals prove the contract of a recursive function over the heap`() {
+        val arend = arendCli()
+        assumeTrue(arend != null, "the arend CLI is not installed")
+        val source = kotlinFile(
+            "src/List.kt",
+            """
+            package demo.list
+
+            import certikotlin.spec.*
+
+            class Node(var value: Int) {
+                var next: Node? = null
+            }
+
+            fun length(n: Node?): Int {
+                postconditions("heap' = heap")
+                if (n == null) return 0
+                return length(n.next) + 1
+            }
+            """,
+        )
+        val (result, messages) = compile(source)
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
+        for (expected in listOf(
+            "| ret11 : \\Pi {n : Maybe Ref} {heap : Heap} (c11 : isNothing n = true)\n      -> length-post n heap 0 heap",
+            "{n! : Ref} (n!-is : n = just n!)",
+            "{r12 : Int32} (r12-post : length-post (refField heap n! 1) heap r12 heap)\n      -> length-post n heap (iadd r12 1) heap",
+        )) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+        // The goals are `heap = heap`; with them, `length-sound` must prove the contract.
+        val proof = out.resolve("demo/list/Proof.ard")
+        proof.writeText(
+            """
+            \import Kt.Base
+            \import Kt.Heap
+            \import Kt.Spec
+            \import demo.list.List
+
+            \func goals : length-goals \cowith
+              | ret11 _ => idp
+              | ret12 _ _ _ => idp
+
+            \func proof : length-contract => length-sound goals
+            """.trimIndent(),
+        )
+        assertArendAccepts(arend!!)
+    }
+
+    @Test
     fun `translates the supported samples and reports the rest without crashing`() {
         val supported = setOf("004", "005", "009", "016", "017", "019", "030")
         val samples = File(System.getProperty("certikotlin.samples")).listFiles { d -> d.resolve("Solution.kt").isFile }!!.sorted()
@@ -166,20 +222,26 @@ class Kt2ArdTest {
 
     @Test
     fun `generated Arend typechecks against kotlin-shared`() {
-        val arend = listOf("/usr/bin/arend", "/usr/local/bin/arend").map(::File).firstOrNull { it.canExecute() }
+        val arend = arendCli()
         assumeTrue(arend != null, "the arend CLI is not installed")
         val (result, messages) = compile(kotlinFile("src/Counter.kt", counter))
         assertEquals(ExitCode.OK, result.exitCode, messages.joinToString("\n"))
+        assertArendAccepts(arend!!)
+    }
 
+    private fun arendCli(): File? = listOf("/usr/bin/arend", "/usr/local/bin/arend").map(::File).firstOrNull { it.canExecute() }
+
+    /** Typechecks the generated modules in [out], as a library depending on kotlin-shared. */
+    private fun assertArendAccepts(arend: File) {
         val library = tmp.resolve("lib").apply { mkdirs() }
         out.copyRecursively(library.resolve("src"))
         library.resolve("arend.yaml").writeText("langVersion: 1.13\nversion: 0.1\nsourcesDir: src\ndependencies: [kotlin-shared]\n")
         val repo = File(System.getProperty("certikotlin.samples")).parentFile.parentFile
-        val process = ProcessBuilder(arend!!.path, "--no-daemon", "-L", repo.path, library.path).redirectErrorStream(true).start()
+        val process = ProcessBuilder(arend.path, "--no-daemon", "-L", repo.path, library.path).redirectErrorStream(true).start()
         val finished = process.waitFor(5, TimeUnit.MINUTES)
         val output = process.inputStream.bufferedReader().readText()
         assertTrue(finished, "arend did not finish")
-        assertTrue("--- Done" in output && "[ERROR]" !in output && "[✗]" !in output, output)
+        assertTrue("--- Done" in output && "[ERROR]" !in output && "[GOAL]" !in output && "[✗]" !in output, output)
     }
 
     private fun assertNoOutput() = assertTrue(!out.exists() || out.walk().none { it.isFile })

@@ -14,6 +14,7 @@ arend-lib, `Bool` and `Maybe`, are copied into `Kt.Base`.
 | `Kt.Control` | `loop` (`while`), `forProgression` (`for` over `Int` ranges), `notNull` (`!!`), `smartCast`, `idiv`/`imod` |
 | `Kt.Stdlib` | models of stdlib functions that are more than one primitive operation |
 | `Kt.Run` | `run` from the empty heap, `Result`, `sameResult` for tests |
+| `Kt.Lemmas` | for proofs of contracts: paths (`pmap`, `transport`, `inv`, `*>`, from arend-lib), the steps through runs that kt2ard's generated proofs use (`ok-inj`, `bind-inv`, `if-true`/`if-false`, `getInt-step`, `getRef-step`, `smartCast-step`/`-known`, `notNull-step`/`-known`, `ok-end`, `ok-heap`, `heap-subst`), booleans, transitivity of signed `<`, `allValues` |
 | `Kt.Spec` | the vocabulary of specifications: reading arrays and fields from a heap, unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, `productBelow`), binary trees in the heap (`TreeAt`, `Reach`, `Child`), `Empty` and `Or` (from arend-lib) |
 
 `Kt.Base` also makes a `Bool` usable as a type, meaning "is `true`" (a `\use \coerce`), so that
@@ -46,6 +47,10 @@ memoises. Measured rules, which the library follows (`Kt.Trie` has the details):
   built from already evaluated parts (`tnode`, `mkHeap`, `okH`), so an update costs its path length.
 - Comparisons use the Prelude's natively computed `Nat.-`, `div` and `mod`. Recursing in unary on
   numbers near 2^32 does not terminate in practice.
+- In proofs the arguments are unknown, and arithmetic on unknown numbers unfolds one `suc` at a time:
+  signed `<` used to shift both sides by 2^31, and a proof that only had to unify a comparison ran
+  out of 8 GB. `ilt` now decides by the signs first and does no arithmetic on its arguments. The
+  same will matter for `iadd` and friends once proofs reason about arithmetic.
 
 With these rules the sample tests take well under 100 ms each. Heap-heavy programs still grow
 superlinearly, at about 1 ms per heap operation at a thousand operations, so large inputs belong

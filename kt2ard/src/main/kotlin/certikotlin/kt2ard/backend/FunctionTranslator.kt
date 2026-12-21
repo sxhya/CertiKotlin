@@ -3,7 +3,6 @@ package certikotlin.kt2ard.backend
 import certikotlin.kt2ard.backend.arend.AExpr
 import certikotlin.kt2ard.backend.arend.AExpr.App
 import certikotlin.kt2ard.backend.arend.AExpr.Bind
-import certikotlin.kt2ard.backend.arend.AExpr.Case
 import certikotlin.kt2ard.backend.arend.AExpr.Id
 import certikotlin.kt2ard.backend.arend.AExpr.Implicit
 import certikotlin.kt2ard.backend.arend.AExpr.Lam
@@ -80,6 +79,9 @@ typealias StmtK = (Env) -> AExpr
  *
  * [fuel] is the name of the fuel variable after the function's entry decrement. Calls and loops
  * all receive it.
+ *
+ * [lineOf] gives the Kotlin source line of an IR element. Returns, conditions and calls of user
+ * functions are marked with theirs ([AExpr.At]), which proof goals are named after.
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 class FunctionTranslator(
@@ -87,11 +89,14 @@ class FunctionTranslator(
     private val resultType: IrType,
     private val names: NameSupply,
     private val fuel: String = "fuel",
+    private val lineOf: (IrElement) -> Int? = { null },
 ) {
     private val types get() = program.types
     private val resultRep: Rep = types.rep(resultType)
 
     private fun km(t: AExpr) = AExpr.app("KM", t)
+
+    private fun at(element: IrElement, e: AExpr): AExpr = lineOf(element)?.let { AExpr.At(it, e) } ?: e
 
     // Statements
 
@@ -137,7 +142,7 @@ class FunctionTranslator(
         is IrContinue -> (env.loops[e.loop] ?: throw Unsupported(e, "continue outside a translated loop")).continueCode(env)
         is IrReturn -> expr(e.value, env) { v, env1 ->
             val handler = env1.returns[e.returnTargetSymbol] ?: throw Unsupported(e, "return to an untranslated target")
-            handler(v, e.value.type, env1)
+            at(e, handler(v, e.value.type, env1))
         }
         is IrTypeOperatorCall -> typeOperator(e, env, k)
         is IrCall -> call(e, env, k)
@@ -181,6 +186,13 @@ class FunctionTranslator(
         }
 
     private fun isNothingType(t: IrType) = t.classFqName?.asString() == "kotlin.Nothing"
+
+    /**
+     * `if c t e`, kotlin-shared's `if`, rather than `\case c \with { ... }`: a call to a named
+     * function can be matched by lemmas such as "a run of `if c t e` with `c = true` is a run of
+     * `t`", while every `\case` is an anonymous definition of its own.
+     */
+    private fun ifThenElse(c: AExpr, t: AExpr, e: AExpr): AExpr = App(Id("if"), listOf(c, t, e))
 
     private fun bindEffect(m: AExpr, env: Env, k: ValueK): AExpr {
         val t = names.fresh("t")
@@ -233,7 +245,7 @@ class FunctionTranslator(
             else { v, env1 -> coerceK(v, b.result.type, e.type, env1, jk) }
         if (b is IrElseBranch || (b.condition as? IrConst)?.value == true) return expr(b.result, env, resultK)
         return expr(b.condition, env) { c, env1 ->
-            Case(c, listOf("true" to expr(b.result, env1, resultK), "false" to branches(e, i + 1, env1, jk)))
+            at(b.condition, ifThenElse(c, expr(b.result, env1, resultK), branches(e, i + 1, env1, jk)))
         }
     }
 
@@ -278,10 +290,7 @@ class FunctionTranslator(
             val continueCode = { e: Env -> App(Id(again), listOf(pack(state, e))) }
             val loopEnv = inner.copy(loops = inner.loops + (loop to LoopTarget({ e -> exit(AExpr.unit, e) }, continueCode)))
             val body = expr(loop.condition, loopEnv) { c, env1 ->
-                Case(c, listOf(
-                    "true" to optionalExpr(loop.body, env1) { env2 -> continueCode(env2) },
-                    "false" to exit(AExpr.unit, env1),
-                ))
+                ifThenElse(c, optionalExpr(loop.body, env1) { env2 -> continueCode(env2) }, exit(AExpr.unit, env1))
             }
             App(Id("loop"), listOf(
                 Implicit(stateType(state)), Implicit(resultRep.type), Id(fuel), pack(state, env),
@@ -415,7 +424,7 @@ class FunctionTranslator(
         }
 
         program.functionRef(callee)?.let { ref ->
-            return args(e, env) { vs, env1 -> bindEffect(App(ref, listOf(Id(fuel)) + vs), env1, k) }
+            return args(e, env) { vs, env1 -> bindEffect(at(e, App(ref, listOf(Id(fuel)) + vs)), env1, k) }
         }
 
         val model = Models.find(callee)

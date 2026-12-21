@@ -29,7 +29,8 @@ ArendBackendPipelinePhase       IR → one Arend module per Kotlin file   (ours)
 | `backend/ArendBackend.kt` | per-file modules: top-level `\func`s, a `\module` per class with its constructor `new` |
 | `backend/FunctionTranslator.kt` | the translation of function bodies (below) |
 | `backend/Models.kt` | the model table: what each library call means in kotlin-shared |
-| `backend/Contracts.kt` | specifications: reads `preconditions`/`postconditions`, writes the obligations |
+| `backend/Contracts.kt` | specifications: reads `preconditions`/`postconditions`, writes `-pre`, `-post` and `-contract` |
+| `backend/Goals.kt` | proof goals for contracts, and the generated proofs of the contracts from them |
 | `backend/Types.kt` | Kotlin types → Arend types and heap codecs |
 | `backend/arend/Ast.kt` | the Arend syntax that is generated, and its printer |
 | `samples/` | the `checkSamples` harness |
@@ -94,19 +95,65 @@ fun maxArea(heights: IntArray): Int {
   the unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, ...), and trees (`TreeAt`, `Reach`,
   `Child`). Problem-specific definitions go in `@file:ArendDefinitions`, which is copied into the
   generated module. Each class gets its field indices as `C.<property>-field`.
-- **Obligations.** For each function with postconditions, kt2ard emits `<fun>-contract` next to it.
-  It quantifies over fuel, arguments and the entry heap; assumes Kotlin's typing of the arguments
-  (`isArrayOf`, `isInstanceOf`, which a heap invariant will prove later) and the preconditions; and,
-  if the run returns `ok result heap'`, states the postconditions. Its body is `{?}`: an open goal,
-  to be replaced by a proof. This is partial correctness; a run that throws or runs out of fuel
-  promises nothing.
+- **Contracts.** For each function `f` with postconditions, kt2ard emits `f-pre` (the
+  preconditions, over the parameters and `heap`), `f-post` (the postconditions, also over `result`
+  and `heap'`), and the statement `f-contract : \Type`: for all fuel, arguments and entry heaps
+  satisfying `f-pre`, if the run returns `ok result heap'`, then `f-post` holds. This is partial
+  correctness: a run that throws, leaves the subset or runs out of fuel promises nothing. The
+  contract does not assume Kotlin's typing of the arguments (which object a reference points to).
+  A caller could not discharge it without a heap invariant, and partial correctness does not need
+  it, because code and specifications read the heap through the same functions.
+- **Goals.** For each such function whose code goal generation supports, kt2ard also emits the
+  record `f-goals` and the function `f-sound : f-goals -> (contracts of the callees) -> f-contract`.
+  This is Rattle's approach, verification conditions: the walk through the generated code is
+  generated and checked by Arend, and the user proves only plain propositions. There is one goal per
+  path to a return, `retL` (L = the Kotlin line of the return), and one per call to a function with
+  preconditions, `preL`. A goal quantifies over what is known on its path:
+  - the arguments and `heap` (implicit), and the preconditions, `pre`;
+  - the outcome of each condition, `cL : <condition> = true` (or `false`);
+  - the value of each smart cast or `!!` of `x`, `x!`, with `x!-is : x = just x!`;
+  - the result `rL` of each call, with `rL-post`, the callee's postconditions about it.
+
+  Fields read on the way appear as `intField heap p i` and `refField heap p i`. A return goal
+  states `f-post` of the returned value. `f-sound` goes by induction on fuel with the lemmas of
+  `Kt.Lemmas`. It uses `f`'s own contract for recursive calls, and parameters `g-c : g-contract` for
+  other callees, so callees need contracts too (helpers included). Functions that only read the heap
+  also get `f-frame : f ... heap = ok r h' -> h' = heap`. Goals after calling them still talk about
+  the same `heap`, and the user never proves frame conditions. Supported so far: conditions, locals,
+  join points, reads of `Int` and nullable reference fields, smart casts, `!!`, and calls to
+  functions with contracts, mutual recursion excepted. A function with loops, writes or other
+  library calls gets a warning and keeps only its contract.
+- **Proofs.** They live outside the generated code, in the Arend library
+  [`samples/proofs`](../samples/proofs), one module `<package>.Proof` per problem. It depends on
+  kotlin-shared and on [`samples/kt2ard-samples`](../samples/kt2ard-samples), the generated code,
+  which is kept in the repository so that the goals can be read and proofs written against them.
+  A proof implements the goal records and applies the generated `-sound` functions:
+  ```arend
+  \func helper-goals : Solution.isValidBST'2-goals \cowith
+    | ret58 c => ...                                  -- node == null
+    | ret59 _ _ q lq c => ...                         -- the left bound check fails
+    ...
+  \func isValidBST'2-proof : Solution.isValidBST'2-contract => Solution.isValidBST'2-sound helper-goals
+  \func isValidBST-proof : Solution.isValidBST-contract => Solution.isValidBST-sound main-goals isValidBST'2-proof
+  ```
+  `checkSamples` writes every contract that no proof module gives a term of into `Obligations.ard`
+  as an open goal, `<fun>-open : … => {?}`, and fails if a proof module has an error or a goal.
 - **Kotlin side.** The calls do nothing on the JVM. They must be the first statements of the body,
   and their arguments must be string constants (`.trimIndent()` is allowed).
 
 The seven translatable samples carry contracts written from their `problem.md` alone, without
 looking at the code. That surfaced a gap in 004's statement: the constraints bound prefix and suffix
 products, which does not bound every answer, so its postcondition promises the exact product only
-when it fits in 32 bits. `checkSamples` reports the obligations as open goals; none is proved yet.
+when it fits in 32 bits.
+
+**016's contracts are proved** (`samples/proofs/src/problems/p016_validate_binary_search_tree/Proof.ard`).
+`isValidBST` returns `validBST t`, the problem's definition of a BST, for every tree in the heap.
+Its helper has its own contract: it returns `bstIn left' right' t`, the tree is a BST within the
+bounds. The helper's 12 goals are each one case of `bstIn` (a bound check fails, or the result is
+that of the subtrees), and the main function's single goal is the pure lemma that `bstIn` without
+bounds is `validBST`, which uses transitivity of `<`. 017's goals are generated, and its proof
+from them checks; the goals themselves are open. The others lack goals: 009 and 019 call helpers
+without contracts, and 004, 005 and 030 use arrays and loops.
 
 ## Usage
 
@@ -116,14 +163,24 @@ kt2ard/build/install/kt2ard/bin/kt2ard -d out/src path/to/Foo.kt          # kotl
 
 ./gradlew :kt2ard:checkSamples                    # all of samples/problems; -Pproblems=005,016 for a subset
 ./gradlew :kt2ard:test
+
+# after checkSamples, by hand (-L: where kotlin-shared and kt2ard-samples are)
+arend -L . samples/kt2ard-samples                 # tests, goals, generated proofs, open obligations
+arend -L . -L samples samples/proofs              # the proofs
 ```
 
 `checkSamples` does the following for each problem:
 1. generates `Harness.kt`, which builds each `tests.json` input with plain Kotlin;
 2. runs it on the JVM and compares the results with `tests.json`;
 3. translates `Solution.kt` and `Harness.kt`;
-4. writes `Tests.ard`, one theorem per case stating that the translation computes the JVM's result;
-5. if the `arend` CLI is installed, typechecks the lot.
+4. writes `Tests.ard`, one theorem per case stating that the translation computes the JVM's result,
+   and `Obligations.ard`, the contracts without a proof in `samples/proofs`;
+5. if the `arend` CLI is installed, typechecks the generated library `samples/kt2ard-samples`, and
+   then the proof modules of the translated problems.
+
+The generated library is written into the repository and the run lists the modules that changed,
+so a change in kt2ard's output, and in the goals proofs depend on, shows up in `git diff`. The
+Kotlin harnesses and JVM classes go to `kt2ard/build/samples`.
 
 The JVM run covers all 30 problems, and every `tests.json` expectation holds.
 

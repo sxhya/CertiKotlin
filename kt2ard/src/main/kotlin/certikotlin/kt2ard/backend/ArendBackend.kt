@@ -41,15 +41,42 @@ import org.jetbrains.kotlin.ir.util.primaryConstructor
  * Every generated function takes `fuel : Nat` first and eliminates it (AREND_PLAN §3.5). A
  * construct outside the subset is a compile error at its source position, and then nothing is
  * written.
+ *
+ * Translation runs in two passes: every function is translated first, and then functions with
+ * contracts get their specification, and where [Goals] supports their code, proof goals and the
+ * proof of the contract from them. Those need the whole program: which callees have contracts,
+ * and which leave the heap unchanged.
  */
 // The backend only sees IR after fir2ir has finished, so reading declaration lists is safe.
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 class ArendBackend(private val messageCollector: MessageCollector) {
     private val libraryImports = listOf("Kt.Base", "Kt.Int32", "Kt.Heap", "Kt.Control", "Kt.Stdlib")
 
+    /** A translated function; [goal] is set when it has a contract. */
+    private class TranslatedFunction(val func: AFunc, val spec: FunctionSpec?, val goal: GoalFunction?)
+
+    /** A declaration of a module, or a translated function whose specification decls come later. */
+    private sealed interface Slot {
+        class Decl(val decl: ADecl) : Slot
+        class Function(val fn: TranslatedFunction) : Slot
+    }
+
+    private class ClassParts(val name: String, val slots: List<Slot>, val comment: List<String>)
+
+    private class FileParts(
+        val file: IrFile,
+        val top: List<Slot>,
+        val classes: List<ClassParts>,
+        val referenced: Set<IrFile>,
+    ) {
+        val functions get() = (top + classes.flatMap { it.slots }).filterIsInstance<Slot.Function>().map { it.fn }
+    }
+
     fun generate(module: IrModuleFragment): List<ArendModule> {
         val program = ProgramInfo(module)
-        val modules = program.files.map { translateFile(program, it) }
+        val parts = program.files.map { collectFile(program, it) }
+        val goals = Goals(parts.flatMap { it.functions }.mapNotNull { it.goal })
+        val modules = parts.map { printFile(program, it, goals) }
         for ((name, clashing) in modules.groupBy { it.name }) {
             if (clashing.size > 1) {
                 messageCollector.report(
@@ -62,30 +89,63 @@ class ArendBackend(private val messageCollector: MessageCollector) {
         return modules
     }
 
-    private fun translateFile(program: ProgramInfo, file: IrFile): ArendModule {
+    private fun collectFile(program: ProgramInfo, file: IrFile): FileParts {
         program.referencedFiles.clear()
-        val funcs = program.functionsOf(file.declarations).flatMap { guarded(file, it) { translateFunction(program, file, it, null) }.orEmpty() }
+        val funcs = program.functionsOf(file.declarations).mapNotNull { f ->
+            guarded(file, f) { translateFunction(program, file, f, null) }?.let { Slot.Function(it) }
+        }
         val classes = file.declarations.filterIsInstance<IrClass>().map { translateClass(program, file, it) }
         for (d in file.declarations) {
             if (d !is IrSimpleFunction && d !is IrClass) report(file, d, "top-level ${d::class.simpleName} is not supported yet")
         }
+        return FileParts(file, funcs, classes, program.referencedFiles.toSet())
+    }
+
+    /** The declarations a slot stands for: a function is followed by its specification, frame lemma, goals and their proof. */
+    private fun expand(slot: Slot, goals: Goals): List<ADecl> = when (slot) {
+        is Slot.Decl -> listOf(slot.decl)
+        is Slot.Function -> {
+            val fn = slot.fn
+            val spec = fn.spec
+            if (spec == null) listOf(fn.func) else {
+                val generated = when (val r = goals.generate(fn.goal!!)) {
+                    is GoalResult.Generated -> r.decls
+                    is GoalResult.Skipped -> {
+                        messageCollector.report(
+                            CompilerMessageSeverity.WARNING,
+                            "kt2ard: no proof goals for ${spec.kotlinName}: ${r.reason}. Its contract is a single obligation.",
+                        )
+                        emptyList()
+                    }
+                }
+                listOf(fn.func) + Contracts.specification(spec) + listOfNotNull(goals.frames[spec.function]) + generated
+            }
+        }
+    }
+
+    private fun printFile(program: ProgramInfo, parts: FileParts, goals: Goals): ArendModule {
+        val file = parts.file
+        val top = parts.top.flatMap { expand(it, goals) }
+        val classes = parts.classes.map { c -> AModuleBlock(c.name, c.slots.flatMap { expand(it, goals) }, c.comment) }
+        val all = top + classes.flatMap { it.decls }
         val definitions = Contracts.definitions(file)
-        val hasSpecs = definitions != null ||
-            (funcs + classes.flatMap { it.decls }).any { it is ARaw && it.lines.any { l -> "-contract" in l } }
+        val hasSpecs = definitions != null || parts.functions.any { it.spec != null }
+        val hasProofs = all.any { it is ARaw && it.lines.any { l -> Regex("""^\\func \S+-(frame|sound) """).containsMatchIn(l) } }
 
         val printer = ArendPrinter()
         printer.line("-- Generated by kt2ard from ${file.name} in package ${file.packageFqName.asString().ifEmpty { "<root>" }}. Do not edit.")
         printer.line()
-        for (import in libraryImports + (if (hasSpecs) listOf("Kt.Spec") else emptyList())) printer.line("\\import $import")
-        for (other in program.referencedFiles - file) printer.line("\\import ${program.modulePath(other).joinToString(".")}")
+        val imports = libraryImports + listOfNotNull("Kt.Spec".takeIf { hasSpecs }, "Kt.Lemmas".takeIf { hasProofs })
+        for (import in imports) printer.line("\\import $import")
+        for (other in parts.referenced - file) printer.line("\\import ${program.modulePath(other).joinToString(".")}")
         if (definitions != null) {
             printer.line()
             printer.line("-- Specification definitions from @file:ArendDefinitions in ${file.name}.")
             definitions.lines().forEach { printer.line(it) }
         }
-        for (f in funcs) {
+        for (d in top) {
             printer.line()
-            printer.decl(f)
+            printer.decl(d)
         }
         for (c in classes) {
             printer.line()
@@ -94,20 +154,22 @@ class ArendBackend(private val messageCollector: MessageCollector) {
         return ArendModule(program.modulePath(file), printer.toString())
     }
 
-    /** The function's `\func`, followed by its contract obligation if it has `postconditions`. */
-    private fun translateFunction(program: ProgramInfo, file: IrFile, f: IrSimpleFunction, owner: IrClass?): List<ADecl> {
+    private fun translateFunction(program: ProgramInfo, file: IrFile, f: IrSimpleFunction, owner: IrClass?): TranslatedFunction {
         val names = NameSupply()
         val params = mutableListOf<Pair<String, AExpr>>("fuel" to Id("Nat"))
-        val obligationParams = mutableListOf<ObligationParam>()
+        val specParams = mutableListOf<SpecParam>()
         var env = Env(emptyMap())
         for (p in f.parameters) {
-            val name = if (p == f.dispatchReceiverParameter) "this" else names.fresh(p.name.asString())
+            val isReceiver = p == f.dispatchReceiverParameter
+            val name = if (isReceiver) "this" else names.fresh(p.name.asString())
             val rep = program.types.rep(p.type)
             params += name to rep.type
-            obligationParams += ObligationParam(name, ArendPrinter.inline(rep.type), rep.takeIf { p != f.dispatchReceiverParameter })
+            specParams += SpecParam(name, ArendPrinter.inline(rep.type), isReceiver)
             env = env.withVar(p.symbol, Id(name))
         }
-        val tr = FunctionTranslator(program, f.returnType, names)
+        val entry = file.fileEntry
+        val lineOf = { e: IrElement -> if (e.startOffset < 0) null else entry.getLineNumber(e.startOffset) + 1 }
+        val tr = FunctionTranslator(program, f.returnType, names, lineOf = lineOf)
         val resultType = program.types.rep(f.returnType).type
         // `pure {R}`: Arend does not propagate the expected result type through `>>=`, so a bare
         // `pure 0` would be typed at `Nat`.
@@ -127,35 +189,35 @@ class ArendBackend(private val messageCollector: MessageCollector) {
         val name = program.arendName(f)
         val kotlinName = "${owner?.name?.asString()?.plus(".") ?: ""}${f.name}"
         val func = elimFuel(name, params, resultType, code, listOf(kotlinName))
-        if (contract == null) return listOf(func)
+        if (contract == null) return TranslatedFunction(func, null, null)
         if (contract.post.isEmpty()) {
             messageCollector.report(CompilerMessageSeverity.WARNING, "kt2ard: $kotlinName has preconditions but no postconditions, so no obligation")
-            return listOf(func)
+            return TranslatedFunction(func, null, null)
         }
-        val qualified = owner?.let { "${Names.sanitize(it.name.asString())}.$name" } ?: name
-        return listOf(func, Contracts.obligation("$name-contract", qualified, kotlinName, file.name, obligationParams,
-            ArendPrinter.inline(resultType), contract, program.classIds))
+        val prefix = owner?.let { "${Names.sanitize(it.name.asString())}." } ?: ""
+        val spec = FunctionSpec(prefix, name, kotlinName, file.name, specParams, ArendPrinter.inline(resultType), contract)
+        return TranslatedFunction(func, spec, GoalFunction(spec, params.drop(1).map { it.second }, resultType, code))
     }
 
     private fun elimFuel(name: String, params: List<Pair<String, AExpr>>, result: AExpr, code: AExpr, comment: List<String>) =
         AFunc(name, params, AExpr.app("KM", result), "fuel", listOf("0" to Id("noFuel"), "suc fuel" to code), comment = comment)
 
-    private fun translateClass(program: ProgramInfo, file: IrFile, c: IrClass): AModuleBlock {
+    private fun translateClass(program: ProgramInfo, file: IrFile, c: IrClass): ClassParts {
         val name = Names.sanitize(c.name.asString())
-        val funcs = mutableListOf<ADecl>()
+        val funcs = mutableListOf<Slot>()
         // Field indices by name, for specifications (`TreeNode.left-field`).
-        program.fields(c).forEachIndexed { i, p -> funcs += ARaw(listOf("\\func ${Names.plain(p.name.asString())}-field : Nat => $i")) }
-        guarded(file, c) { translateConstructor(program, c) }?.let(funcs::add)
+        program.fields(c).forEachIndexed { i, p -> funcs += Slot.Decl(ARaw(listOf("\\func ${Names.plain(p.name.asString())}-field : Nat => $i"))) }
+        guarded(file, c) { translateConstructor(program, c) }?.let { funcs += Slot.Decl(it) }
         for (d in c.declarations) {
             when {
-                d is IrSimpleFunction && !d.isFakeOverride -> guarded(file, d) { translateFunction(program, file, d, c) }?.let(funcs::addAll)
+                d is IrSimpleFunction && !d.isFakeOverride -> guarded(file, d) { translateFunction(program, file, d, c) }?.let { funcs += Slot.Function(it) }
                 d is IrSimpleFunction || d is IrConstructor || d is IrAnonymousInitializer -> {}
                 d is IrProperty -> checkProperty(file, d)
                 else -> report(file, d, "${d::class.simpleName} in a class is not supported yet")
             }
         }
         val fields = program.fields(c).mapIndexed { i, p -> "$i: ${p.name}" }.joinToString(", ")
-        return AModuleBlock(name, funcs, listOf("class ${c.name}: class id ${program.classIds[c]}; fields $fields"))
+        return ClassParts(name, funcs, listOf("class ${c.name}: class id ${program.classIds[c]}; fields $fields"))
     }
 
     private fun checkProperty(file: IrFile, p: IrProperty) {

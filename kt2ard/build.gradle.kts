@@ -35,7 +35,8 @@ tasks.test {
 
 tasks.register<JavaExec>("checkSamples") {
     group = "certikotlin"
-    description = "Runs sample problems on the JVM and through kt2ard; writes the Arend library build/samples/arend. " +
+    description = "Runs sample problems on the JVM and through kt2ard; writes the Arend library samples/kt2ard-samples " +
+        "and checks the proofs in samples/proofs against it. " +
         "Select problems with -Pproblems=005,016 (default: all)."
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "certikotlin.kt2ard.samples.SamplesKt"

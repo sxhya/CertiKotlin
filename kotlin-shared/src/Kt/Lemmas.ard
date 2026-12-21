@@ -1,0 +1,228 @@
+-- | Lemmas for proving the contracts of translated code.
+--
+-- A contract assumes `f ... heap = ok result heap'` and proves something about `result`. The proof
+-- walks through the code of `f` with inversion lemmas, one step per effect: `bind-inv` for `>>=`,
+-- `if-true`/`if-false` for branches, `getInt-step`/`getRef-step` for field reads. Their
+-- continuations are implicit, so Arend reads them off the code by unification and the proof never
+-- has to restate the generated code. Path utilities are copied from arend-lib (`Paths.ard`,
+-- `Logic.ard`).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Trie
+\import Kt.Heap
+\import Kt.Control
+\import Kt.Spec
+
+-- Paths
+
+\func pmap {A B : \Type} (f : A -> B) {a a' : A} (p : a = a') : f a = f a' => path (\lam i => f (p @ i))
+
+\func transport {A : \Type} (B : A -> \Type) {a a' : A} (p : a = a') (b : B a) : B a' => coe (\lam i => B (p @ i)) b right
+
+\func inv {A : \Type} {a a' : A} (p : a = a') : a' = a => transport (\lam x => x = a) p idp
+
+\func \infixr 9 *> {A : \Type} {a a' a'' : A} (p : a = a') (q : a' = a'') : a = a'' => transport (\lam x => a = x) q p
+
+\func absurd {A : \Type} (e : Empty) : A \elim e
+
+\func false/=true (p : false = true) : Empty => transport (\lam b => if b Empty (\Sigma)) p ()
+
+\func nothing/=just {A : \Type} {a : A} (p : nothing = just a) : Empty => false/=true (inv (pmap isNothing p))
+
+-- Booleans
+
+\func and-true {a b : Bool} (p : a and b = true) : \Sigma (a = true) (b = true) \elim a, b
+  | true, true => (idp, idp)
+  | true, false => absurd (false/=true p)
+  | false, _ => absurd (false/=true p)
+
+\func true-and {a b : Bool} (pa : a = true) (pb : b = true) : a and b = true \elim a, b
+  | true, true => idp
+  | false, _ => absurd (false/=true pa)
+  | true, false => absurd (false/=true pb)
+
+\func not-true {a : Bool} (p : not a = true) : a = false \elim a
+  | false => idp
+  | true => absurd (false/=true p)
+
+\func not-false {a : Bool} (p : not a = false) : a = true \elim a
+  | true => idp
+  | false => absurd (false/=true (inv p))
+
+-- | Two booleans that are true together are equal.
+\func bool-ext {a b : Bool} (f : a = true -> b = true) (g : b = true -> a = true) : a = b \elim a, b
+  | true, true => idp
+  | false, false => idp
+  | true, false => absurd (false/=true (f idp))
+  | false, true => absurd (false/=true (g idp))
+
+-- Outcomes
+
+\func okValue {A : \Type} (d : A) (o : Outcome A) : A \elim o
+  | ok a _ => a
+  | _ => d
+
+\func okHeap {A : \Type} (d : Heap) (o : Outcome A) : Heap \elim o
+  | ok _ h => h
+  | _ => d
+
+\func ok-inj {A : \Type} {a b : A} {h h' : Heap} (p : ok a h = ok b h') : \Sigma (a = b) (h = h')
+  => (pmap (okValue a) p, pmap (okHeap h) p)
+
+\func isOk {A : \Type} (o : Outcome A) : Bool \elim o
+  | ok _ _ => true
+  | _ => false
+
+-- | A run that throws, leaves the subset or runs out of fuel did not return normally.
+\func notOk {A : \Type} {o : Outcome A} {a : A} {h : Heap} (p : o = ok a h) (n : isOk o = false) : Empty
+  => false/=true (inv n *> pmap isOk p)
+
+-- Steps through code
+
+-- | A normal run of `m >>= k` from `heap` (which is `bind (m heap) k`) is a normal run of `m`
+-- followed by one of `k`. Stated over the outcome `o = m heap`, so that Arend can read it off.
+\func bind-inv {A B : \Type} {o : Outcome A} {k : A -> KM B} {r : B} {h' : Heap}
+  (e : bind o k = ok r h') : \Sigma (a : A) (h1 : Heap) (o = ok a h1) (k a h1 = ok r h')
+  => \case \elim o, e \with {
+    | ok a h1, e => (a, h1, idp, e)
+    | thrown _ _, e => absurd (notOk e idp)
+    | unsupported _, e => absurd (notOk e idp)
+    | outOfFuel, e => absurd (notOk e idp)
+  }
+
+\func if-true {A : \Type} {c : Bool} {X Y : KM A} {heap : Heap} {o : Outcome A}
+  (e : if c X Y heap = o) (q : c = true) : X heap = o
+  => transport (\lam c => if c X Y heap = o) q e
+
+\func if-false {A : \Type} {c : Bool} {X Y : KM A} {heap : Heap} {o : Outcome A}
+  (e : if c X Y heap = o) (q : c = false) : Y heap = o
+  => transport (\lam c => if c X Y heap = o) q e
+
+-- | Replaces the heap a computation starts from.
+\func heap-subst {A : \Type} {M : KM A} {h1 h2 : Heap} {o : Outcome A} (q : h1 = h2) (e : M h1 = o) : M h2 = o
+  => transport (\lam h => M h = o) q e
+
+-- | A normal field read found a value that decodes.
+\func bind-field {A B : \Type} {c : Codec A} {m : Maybe Val} {heap : Heap} {k : A -> KM B} {r : B} {h' : Heap}
+  (e : bind (decodeField c m heap) k = ok r h') : \Sigma (v : Val) (a : A) (m = just v) (c.dec v = just a) (k a heap = ok r h')
+  => \case \elim m, e \with {
+    | just v, e => \case c.dec v \as d, idp : c.dec v = d \with {
+      | just a, q => (v, a, idp, q, transport (\lam d => bind (decoded d heap) k = ok r h') q e)
+      | nothing, q => absurd (notOk (transport (\lam d => bind (decoded d heap) k = ok r h') q e) idp)
+    }
+    | nothing, e => absurd (notOk e idp)
+  }
+
+\func dec-int {v : Val} {a : Int32} (dv : decInt v = just a) : intOfVal (just v) = a \elim v
+  | vInt x => pmap (maybe x (\lam y => y)) dv
+  | vChar _ => absurd (nothing/=just dv)
+  | vBool _ => absurd (nothing/=just dv)
+  | vRef _ => absurd (nothing/=just dv)
+  | vNull => absurd (nothing/=just dv)
+  | vUnit => absurd (nothing/=just dv)
+
+\func dec-ref {v : Val} {a : Maybe Ref} (dv : decNull cRef v = just a) : refOfVal (just v) = a \elim v
+  | vNull => pmap (maybe nothing (\lam y => y)) dv
+  | vRef x => pmap (maybe (just x) (\lam y => y)) dv
+  | vInt _ => absurd (nothing/=just dv)
+  | vChar _ => absurd (nothing/=just dv)
+  | vBool _ => absurd (nothing/=just dv)
+  | vUnit => absurd (nothing/=just dv)
+
+-- | A normal read of an `Int` field gives what the specification function `intField` says.
+\func getInt-step {A : \Type} {p : Ref} {i : Nat} {heap : Heap} {k : Int32 -> KM A} {r : A} {h' : Heap}
+  (e : (getField cInt p i >>= k) heap = ok r h') : k (intField heap p i) heap = ok r h'
+  => \case bind-field e \with {
+    | (v, a, mv, dv, rest) => transport (\lam x => k x heap = ok r h') (inv (pmap intOfVal mv *> dec-int dv)) rest
+  }
+
+-- | `getInt-step`, with the field's value known.
+\func getInt-step' {A : \Type} {p : Ref} {i : Nat} {heap : Heap} {k : Int32 -> KM A} {r : A} {h' : Heap}
+  (e : (getField cInt p i >>= k) heap = ok r h') {x : Int32} (val : intField heap p i = x) : k x heap = ok r h'
+  => transport (\lam y => k y heap = ok r h') val (getInt-step e)
+
+-- | A normal read of a nullable reference field gives what `refField` says.
+\func getRef-step {A : \Type} {p : Ref} {i : Nat} {heap : Heap} {k : Maybe Ref -> KM A} {r : A} {h' : Heap}
+  (e : (getField (cNull cRef) p i >>= k) heap = ok r h') : k (refField heap p i) heap = ok r h'
+  => \case bind-field e \with {
+    | (v, a, mv, dv, rest) => transport (\lam x => k x heap = ok r h') (inv (pmap refOfVal mv *> dec-ref dv)) rest
+  }
+
+-- | A normal run of a smart cast `T?` to `T` found a value.
+\func smartCast-step {A B : \Type} {m : Maybe A} {k : A -> KM B} {heap : Heap} {r : B} {h' : Heap}
+  (e : (smartCast m >>= k) heap = ok r h') : \Sigma (a : A) (m = just a) (k a heap = ok r h')
+  => \case \elim m, e \with {
+    | just a, e => (a, idp, e)
+    | nothing, e => absurd (notOk e idp)
+  }
+
+-- | A smart cast of a value already known to be `just a`.
+\func smartCast-known {A B : \Type} {m : Maybe A} {a : A} {k : A -> KM B} {heap : Heap} {o : Outcome B}
+  (q : m = just a) (e : (smartCast m >>= k) heap = o) : k a heap = o
+  => transport (\lam m' => (smartCast m' >>= k) heap = o) q e
+
+-- | A normal run of `!!` found a value.
+\func notNull-step {A B : \Type} {m : Maybe A} {k : A -> KM B} {heap : Heap} {r : B} {h' : Heap}
+  (e : (notNull m >>= k) heap = ok r h') : \Sigma (a : A) (m = just a) (k a heap = ok r h')
+  => \case \elim m, e \with {
+    | just a, e => (a, idp, e)
+    | nothing, e => absurd (notOk e idp)
+  }
+
+\func notNull-known {A B : \Type} {m : Maybe A} {a : A} {k : A -> KM B} {heap : Heap} {o : Outcome B}
+  (q : m = just a) (e : (notNull m >>= k) heap = o) : k a heap = o
+  => transport (\lam m' => (notNull m' >>= k) heap = o) q e
+
+-- | The end of a normal run: what holds of the value and heap it returned holds of the result.
+\func ok-end {A : \Type} (P : A -> Heap -> \Type) {v r : A} {H h' : Heap} (e : ok v H = ok r h') (p : P v H) : P r h'
+  => \case ok-inj e \with {
+    | (p1, p2) => transport (\lam h => P r h) p2 (transport (\lam z => P z H) p1 p)
+  }
+
+-- | The end of a normal run that returned the heap `H`.
+\func ok-heap {A : \Type} {v r : A} {H h' : Heap} (e : ok v H = ok r h') : h' = H => inv (ok-inj e).2
+
+-- Comparisons
+
+\func ltN-trans {x y z : Nat} (p : ltN x y = true) (q : ltN y z = true) : ltN x z = true \elim x, y, z
+  | _, 0, _ => absurd (false/=true p)
+  | _, suc y, 0 => absurd (false/=true q)
+  | 0, suc y, suc z => idp
+  | suc x, suc y, suc z => ltN-trans p q
+
+-- | Transitivity of `iltSign`, by cases on the signs.
+\func iltSign-trans {sa sb sc : Bool} {a b c : Nat} (p : iltSign sa sb (ltN a b) = true) (q : iltSign sb sc (ltN b c) = true)
+  : iltSign sa sc (ltN a c) = true \elim sa, sb, sc
+  | true, true, true => ltN-trans p q
+  | true, true, false => idp
+  | true, false, true => absurd (false/=true q)
+  | true, false, false => idp
+  | false, true, _ => absurd (false/=true p)
+  | false, false, true => absurd (false/=true q)
+  | false, false, false => ltN-trans p q
+
+-- | Transitivity of signed `<`. The implicit arguments are given so that Arend does not try to
+-- evaluate the comparisons.
+\func ilt-trans {a b c : Int32} (p : ilt a b = true) (q : ilt b c = true) : ilt a c = true
+  => iltSign-trans {isNeg a} {isNeg b} {isNeg c} {a} {b} {c} p q
+
+-- Trees
+
+\func allValues-true (t : Tree) : allValues t (\lam _ => true) = true \elim t
+  | tip => idp
+  | bin l v r => true-and (true-and idp (allValues-true l)) (allValues-true r)
+
+-- | If every value satisfies `p` and `q`, and those imply `s`, every value satisfies `s`.
+\func allValues-combine {t : Tree} {p q s : Int32 -> Bool}
+  (f : \Pi (x : Int32) -> p x = true -> q x = true -> s x = true)
+  (a : allValues t p = true) (b : allValues t q = true) : allValues t s = true \elim t
+  | tip => idp
+  | bin l v r => \case and-true a, and-true b \with {
+    | (a1, ar), (b1, br) => \case and-true a1, and-true b1 \with {
+      | (av, al), (bv, bl) => true-and (true-and (f v av bv) (allValues-combine f al bl)) (allValues-combine f ar br)
+    }
+  }
+
+\func allValues-mono {t : Tree} {p q : Int32 -> Bool} (f : \Pi (x : Int32) -> p x = true -> q x = true)
+  (a : allValues t p = true) : allValues t q = true
+  => allValues-combine (\lam x px _ => f x px) a a

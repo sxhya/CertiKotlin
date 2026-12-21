@@ -40,6 +40,12 @@ sealed interface AExpr {
 
     data class Sigma(val types: List<AExpr>) : AExpr
 
+    /**
+     * [e], marked as coming from Kotlin source line [line]. It prints as [e]; proof-goal
+     * generation names goals after the lines of returns, conditions and calls.
+     */
+    data class At(val line: Int, val e: AExpr) : AExpr
+
     companion object {
         fun id(text: String) = Id(text)
         fun app(head: String, vararg args: AExpr) = App(Id(head), args.toList())
@@ -123,6 +129,7 @@ class ArendPrinter {
     private fun render(e: AExpr): List<Line> {
         if (isFlat(e)) return listOf(Line(0, inline(e)))
         return when (e) {
+            is AExpr.At -> render(e.e)
             is AExpr.Bind -> {
                 // The lambda is parenthesised: Arend's ANTLR parser takes exponential time on
                 // unparenthesised `m >>= \lam x => ...` chains (over 60 s at depth 20).
@@ -193,6 +200,7 @@ class ArendPrinter {
             is AExpr.Tuple -> e.items.all(::isFlat)
             is AExpr.Proj -> isFlat(e.tuple)
             is AExpr.Sigma -> e.types.all(::isFlat)
+            is AExpr.At -> isFlat(e.e)
             is AExpr.Lam, is AExpr.Let, is AExpr.Case, is AExpr.Bind -> false
         }
 
@@ -206,6 +214,7 @@ class ArendPrinter {
             is AExpr.Sigma -> if (e.types.isEmpty()) "\\Sigma" else "\\Sigma " + e.types.joinToString(" ") { atom(it) }
             is AExpr.Lam -> "\\lam ${e.params.joinToString(" ")} => ${inline(e.body)}"
             is AExpr.Bind -> "${inline(e.m)} >>= (\\lam ${e.x} => ${inline(e.k)})"
+            is AExpr.At -> inline(e.e)
             is AExpr.Let -> error("not flat")
             is AExpr.Case -> error("not flat")
         }
@@ -215,6 +224,7 @@ class ArendPrinter {
             is AExpr.Sigma -> if (e.types.isEmpty()) "\\Sigma" else "(${inline(e)})"
             is AExpr.App -> if (e.args.isEmpty()) atom(e.head) else "(${inline(e)})"
             is AExpr.Proj -> inline(e)
+            is AExpr.At -> atom(e.e)
             else -> "(${inline(e)})"
         }
     }

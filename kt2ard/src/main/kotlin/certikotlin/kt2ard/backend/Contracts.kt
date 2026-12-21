@@ -17,16 +17,41 @@ import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
  */
 class Contract(val pre: List<String>, val post: List<String>, val line: Int)
 
-/** One parameter of a function, as the obligation binds it. */
-class ObligationParam(val name: String, val type: String, val rep: Rep?)
+/** A translated function's parameter (other than fuel); the receiver `this` is not part of specifications. */
+class SpecParam(val name: String, val type: String, val isReceiver: Boolean)
+
+/**
+ * The specification of one translated function, and the names of the definitions generated for it.
+ * [prefix] qualifies those names from outside their `\module` (`Solution.`), as generated code does.
+ */
+class FunctionSpec(
+    val prefix: String,
+    val name: String,
+    val kotlinName: String,
+    val fileName: String,
+    val params: List<SpecParam>,
+    val resultType: String,
+    val contract: Contract,
+) {
+    val function get() = prefix + name
+    val specParams get() = params.filter { !it.isReceiver }
+    val hasPre get() = contract.pre.isNotEmpty()
+    fun ref(suffix: String) = "$prefix$name-$suffix"
+}
 
 /**
  * Reads specifications out of the IR and renders their proof obligations.
  *
- * The obligation of `fun f(x: T): R` is a `\func f-contract` stating: for all fuel, arguments and
- * entry heap `heap` satisfying Kotlin's typing and the preconditions, if `f` returns normally with
- * `result` and exit heap `heap'`, the postconditions hold. Its body is the goal `{?}`. This is
- * partial correctness: a run that throws or runs out of fuel promises nothing.
+ * `fun f(x: T): R` gets `f-pre x heap` (its preconditions, about the entry heap `heap`) and
+ * `f-post x heap result heap'` (its postconditions, also about the result and the exit heap), and
+ * the statement `f-contract`: for all fuel, arguments and entry heaps satisfying `f-pre`, if `f`
+ * returns normally with `result` and `heap'`, then `f-post` holds. This is partial correctness: a
+ * run that throws, leaves the subset or runs out of fuel promises nothing.
+ *
+ * The contract does not assume Kotlin's typing of the arguments (which object each reference
+ * points to). Callers would have to prove it, which needs a heap invariant, and partial
+ * correctness does not need it: code and specifications read the heap through the same functions,
+ * and a run that finds an object of the wrong kind does not return normally.
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 object Contracts {
@@ -72,44 +97,43 @@ object Contracts {
             ?.let { (it.arguments[0] as? IrConst)?.value as? String }
             ?.trimIndent()
 
-    /**
-     * Facts Kotlin's type system guarantees about a parameter's object, which the heap model only
-     * knows from a heap invariant that is not proved yet (AREND_PLAN §3.8). They are assumed.
-     */
-    private fun typing(param: ObligationParam, classIds: Map<org.jetbrains.kotlin.ir.declarations.IrClass, Int>): String? {
-        fun ofRef(r: String, kind: RefKind): String = when (kind) {
-            is RefKind.Array -> "isArrayOf heap $r ${kind.element.arendKind}"
-            is RefKind.UserClass -> "isInstanceOf heap $r ${classIds.getValue(kind.irClass)}"
-        }
-        return when (val rep = param.rep) {
-            is Rep.RefRep -> ofRef(param.name, rep.kind)
-            is Rep.NullableRep -> (rep.base as? Rep.RefRep)?.let { "maybe true (\\lam r => ${ofRef("r", it.kind)}) ${param.name}" }
-            else -> null
+    private fun condition(conditions: List<String>): String {
+        fun prop(text: String) = text.trim().replace("\n", "\n    ")
+        return when (conditions.size) {
+            0 -> "\\Sigma"
+            1 -> prop(conditions.single())
+            else -> "\\Sigma " + conditions.joinToString(" ") { "(" + prop(it) + ")" }
         }
     }
 
-    fun obligation(
-        name: String,
-        function: String,
-        kotlinName: String,
-        fileName: String,
-        params: List<ObligationParam>,
-        resultType: String,
-        contract: Contract,
-        classIds: Map<org.jetbrains.kotlin.ir.declarations.IrClass, Int>,
-    ): ARaw {
-        fun prop(text: String) = "(" + text.trim().replace("\n", "\n    ") + ")"
+    /** `f-pre` (if there are preconditions), `f-post` and `f-contract`. */
+    fun specification(spec: FunctionSpec): List<ARaw> {
+        val c = spec.contract
+        val specBinders = spec.specParams.joinToString("") { " (${it.name} : ${it.type})" }
+        val specArgs = spec.specParams.joinToString("") { " ${it.name}" }
+        val decls = mutableListOf<ARaw>()
+        if (spec.hasPre) {
+            decls += ARaw(listOf(
+                "-- Preconditions of ${spec.kotlinName} (${spec.fileName}:${c.line}), about the entry heap `heap`.",
+                "\\func ${spec.name}-pre$specBinders (heap : Heap) : \\Type =>",
+            ) + ("  " + condition(c.pre)).lines())
+        }
+        decls += ARaw(listOf(
+            "-- Postconditions of ${spec.kotlinName} (${spec.fileName}:${c.line}), about its `result` and the exit heap `heap'`.",
+            "\\func ${spec.name}-post$specBinders (heap : Heap) (result : ${spec.resultType}) (heap' : Heap) : \\Type =>",
+        ) + ("  " + condition(c.post)).lines())
+
         val lines = mutableListOf<String>()
-        lines += "-- Contract of $kotlinName ($fileName:${contract.line}). Replace {?} with a proof."
-        lines += "\\func $name (fuel : Nat) " + params.joinToString(" ") { "(${it.name} : ${it.type})" } + " (heap : Heap)"
-        for (p in params) typing(p, classIds)?.let { lines += "  (${p.name}-typed : $it)" }
-        contract.pre.forEachIndexed { i, text -> lines += "  (pre${i + 1} : ${prop(text)})" }
-        lines += "  {result : $resultType} {heap' : Heap}"
-        val args = (listOf("fuel") + params.map { it.name } + "heap").joinToString(" ")
-        lines += "  (returns : $function $args = ok result heap')"
-        val post = contract.post.map(::prop)
-        lines += "  : " + if (post.size == 1) post.single() else "\\Sigma " + post.joinToString(" ")
-        lines += "  => {?}"
-        return ARaw(lines.flatMap { it.split("\n") })
+        lines += "-- Contract of ${spec.kotlinName}: a normal return from a state satisfying the preconditions satisfies"
+        lines += "-- the postconditions. Prove it as a term of this type."
+        lines += "\\func ${spec.name}-contract : \\Type =>"
+        lines += "  \\Pi (fuel : Nat) " + spec.params.joinToString(" ") { "(${it.name} : ${it.type})" } + " (heap : Heap)"
+        if (spec.hasPre) lines += "      (pre : ${spec.ref("pre")}$specArgs heap)"
+        lines += "      {result : ${spec.resultType}} {heap' : Heap}"
+        val args = (listOf("fuel") + spec.params.map { it.name } + "heap").joinToString(" ")
+        lines += "      (returns : ${spec.function} $args = ok result heap')"
+        lines += "  -> ${spec.ref("post")}$specArgs heap result heap'"
+        decls += ARaw(lines)
+        return decls
     }
 }

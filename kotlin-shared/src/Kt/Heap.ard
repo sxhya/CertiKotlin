@@ -134,16 +134,23 @@
 -- | A new instance of class `cls`. Its fields are filled by the constructor.
 \func newInst (cls : Nat) : KM Ref => alloc (oInst cls leaf)
 
-\func getField {A : \Type} (c : Codec A) (r : Ref) (i : Nat) : KM A => \lam h => \case getObj h r \with {
-  | just (oInst _ fs) => \case tget fs (suc i) \with {
-    | just v => \case c.dec v \with {
-      | just a => ok a h
-      | nothing => unsupported badTag
-    }
-    | nothing => unsupported badField
-  }
-  | _ => unsupported dangling
-}
+-- | Field `i` of object `r`: `nothing` if `r` is not an instance or has no such field. Both
+-- `getField` and the specification functions of `Kt.Spec` read fields through it.
+\func fieldOf (h : Heap) (r : Ref) (i : Nat) : Maybe Val => fieldOfObj (getObj h r) i
+
+\func fieldOfObj (o : Maybe Obj) (i : Nat) : Maybe Val \elim o
+  | just (oInst _ fs) => tget fs (suc i)
+  | _ => nothing
+
+\func getField {A : \Type} (c : Codec A) (r : Ref) (i : Nat) : KM A => \lam h => decodeField c (fieldOf h r i) h
+
+\func decodeField {A : \Type} (c : Codec A) (m : Maybe Val) (h : Heap) : Outcome A \elim m
+  | just v => decoded (c.dec v) h
+  | nothing => unsupported badField
+
+\func decoded {A : \Type} (m : Maybe A) (h : Heap) : Outcome A \elim m
+  | just a => ok a h
+  | nothing => unsupported badTag
 
 \func setField {A : \Type} (c : Codec A) (r : Ref) (i : Nat) (a : A) : KM (\Sigma) => \lam h => \case getObj h r \with {
   | just (oInst k fs) => okH () (putObj h r (oInst k (tset fs (suc i) (c.enc a))))

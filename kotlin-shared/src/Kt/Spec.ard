@@ -93,21 +93,17 @@
   | _ => false
 }
 
-\func intField (h : Heap) (r : Ref) (i : Nat) : Int32 => \case getObj h r \with {
-  | just (oInst _ fs) => \case tget fs (suc i) \with {
-    | just (vInt x) => x
-    | _ => 0
-  }
-  | _ => 0
-}
+\func intField (h : Heap) (r : Ref) (i : Nat) : Int32 => intOfVal (fieldOf h r i)
 
-\func refField (h : Heap) (r : Ref) (i : Nat) : Maybe Ref => \case getObj h r \with {
-  | just (oInst _ fs) => \case tget fs (suc i) \with {
-    | just (vRef x) => just x
-    | _ => nothing
-  }
+\func intOfVal (m : Maybe Val) : Int32 \elim m
+  | just (vInt x) => x
+  | _ => 0
+
+\func refField (h : Heap) (r : Ref) (i : Nat) : Maybe Ref => refOfVal (fieldOf h r i)
+
+\func refOfVal (m : Maybe Val) : Maybe Ref \elim m
+  | just (vRef x) => just x
   | _ => nothing
-}
 
 -- Binary trees: objects with an `Int` value field and two nullable child fields, given by their
 -- field indices `vf`, `lf`, `rf` (generated code defines them as `C.<name>-field`).
@@ -133,7 +129,8 @@
   | bin l v r => not (contains l v) and not (contains r v)
       and allValues l (\lam x => not (contains r x)) and distinctValues l and distinctValues r
 
--- | The heap holds the tree `t` at `r`: finite, acyclic, without sharing.
+-- | The heap holds the tree `t` at `r`: finite and acyclic. Sharing is not ruled out: two links to
+-- one object give two copies of its subtree in `t`.
 \data TreeAt (h : Heap) (vf lf rf : Nat) (r : Maybe Ref) (t : Tree) \elim r, t
   | nothing, tip => tipAt
   | just p, bin l v rr => binAt (intField h p vf = v)

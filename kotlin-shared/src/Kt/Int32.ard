@@ -23,11 +23,16 @@
 -- | Is the signed value negative?
 \func isNeg (a : Int32) : Bool => leN 2147483648 a
 
--- | Shifts the signed order onto the unsigned one, so comparisons are `Nat` comparisons.
-\func bias (a : Int32) : Nat => (a Nat.+ 2147483648) Nat.mod 4294967296
+-- | Signed `<` on the unsigned representation: a negative value (at least 2^31) is below every
+-- non-negative one, and values of the same sign compare as natural numbers. `iltSign sa sb u` is
+-- that rule for signs `sa`, `sb` and unsigned comparison `u`.
+--
+-- No arithmetic is done on the arguments. An earlier definition shifted both by 2^31 and compared,
+-- and with unknown arguments (in proofs) Arend unfolded the shift one `suc` at a time.
+\func iltSign (sa sb u : Bool) : Bool => if sa (if sb u true) (if sb false u)
 
-\func ilt (a b : Int32) : Bool => ltN (bias a) (bias b)
-\func ile (a b : Int32) : Bool => leN (bias a) (bias b)
+\func ilt (a b : Int32) : Bool => iltSign (isNeg a) (isNeg b) (ltN a b)
+\func ile (a b : Int32) : Bool => not (ilt b a)
 \func igt (a b : Int32) : Bool => ilt b a
 \func ige (a b : Int32) : Bool => ile b a
 \func ieq (a b : Int32) : Bool => eqN a b

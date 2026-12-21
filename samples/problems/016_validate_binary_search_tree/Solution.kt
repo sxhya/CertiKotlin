@@ -9,6 +9,20 @@
 \func validBST (t : Tree) : Bool \elim t
   | tip => true
   | bin l v r => allValues l (\lam x => ilt x v) and allValues r (\lam x => igt x v) and validBST l and validBST r
+
+-- For the helper: the tree is a BST whose values all lie strictly between the bounds `lo` and `hi`
+-- (a missing bound always holds).
+\func above (lo : Maybe Int32) (x : Int32) : Bool \elim lo
+  | nothing => true
+  | just b => ilt b x
+
+\func below (hi : Maybe Int32) (x : Int32) : Bool \elim hi
+  | nothing => true
+  | just c => ilt x c
+
+\func bstIn (lo hi : Maybe Int32) (t : Tree) : Bool \elim t
+  | tip => true
+  | bin l v r => above lo v and (below hi v and (bstIn lo (just v) l and bstIn (just v) hi r))
 """)
 package problems.p016_validate_binary_search_tree
 
@@ -38,6 +52,9 @@ class Solution {
     }
 
     private fun isValidBST(node: TreeNode?, left: Int?, right: Int?): Boolean {
+        postconditions(
+            """\Pi (t : Tree) -> NodeTree heap node t -> result = bstIn left' right' t""",
+        )
         if (node == null) return true
         if (left != null && node.`val` <= left) return false
         if (right != null && node.`val` >= right) return false
