@@ -1,0 +1,549 @@
+-- | Arithmetic for proofs about translated code: the order of `Nat` with kotlin-shared's natively
+-- computed comparisons `ltN`/`leN`, `Nat.mod`, `Int32` values in the range where Kotlin's
+-- arithmetic does not wrap around, and the unbounded integers of specifications (`Kt.Spec`) on
+-- non-negative values.
+--
+-- Comparisons are booleans, as in generated code and specifications: a fact is `ltN a b = true`.
+-- Code computes on `Int32 = Fin 2^32`, and an `Int32` is a `Nat`; the lemmas say what an operation
+-- computes as a `Nat` (`iadd a b = {Nat} a Nat.+ b` when the sum is small), so proofs reason about
+-- plain numbers and never evaluate arithmetic on unknown values.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Lemmas
+
+-- The order of Nat
+
+\func ltN-0-right {a : Nat} : ltN a 0 = false \elim a
+  | 0 => idp
+  | suc _ => idp
+
+\func ltN-irrefl {a : Nat} : ltN a a = false \elim a
+  | 0 => idp
+  | suc a => ltN-irrefl {a}
+
+\func ltN-asym {a b : Nat} (p : ltN a b = true) : ltN b a = false \elim a, b
+  | a, 0 => absurd (false/=true (inv (ltN-0-right {a}) *> p))
+  | 0, suc b => idp
+  | suc a, suc b => ltN-asym {a} {b} p
+
+\func leN-refl {a : Nat} : leN a a = true => pmap not (ltN-irrefl {a})
+
+\func leN-0 {a : Nat} : leN 0 a = true => pmap not (ltN-0-right {a})
+
+\func leN-of-ltN {a b : Nat} (p : ltN a b = true) : leN a b = true => pmap not (ltN-asym p)
+
+-- | `a <= b` is "not `b < a`".
+\func leN-intro {a b : Nat} (p : ltN b a = false) : leN a b = true => pmap not p
+
+\func leN-elim {a b : Nat} (p : leN a b = true) : ltN b a = false => not-true p
+
+\func ltN-of-not-leN {a b : Nat} (p : leN a b = false) : ltN b a = true => not-false p
+
+\func leN-0-eq {a : Nat} (p : leN a 0 = true) : a = 0 \elim a
+  | 0 => idp
+  | suc a => absurd (false/=true p)
+
+\func leN-ltN-trans {a b c : Nat} (p : leN a b = true) (q : ltN b c = true) : ltN a c = true \elim a, b, c
+  | _, b, 0 => absurd (false/=true (inv (ltN-0-right {b}) *> q))
+  | 0, _, suc c => idp
+  | suc a, 0, suc c => absurd (false/=true p)
+  | suc a, suc b, suc c => leN-ltN-trans {a} {b} {c} p q
+
+\func ltN-leN-trans {a b c : Nat} (p : ltN a b = true) (q : leN b c = true) : ltN a c = true \elim a, b, c
+  | a, 0, _ => absurd (false/=true (inv (ltN-0-right {a}) *> p))
+  | _, suc b, 0 => absurd (false/=true q)
+  | 0, suc b, suc c => idp
+  | suc a, suc b, suc c => ltN-leN-trans {a} {b} {c} p q
+
+\func leN-trans {a b c : Nat} (p : leN a b = true) (q : leN b c = true) : leN a c = true \elim a, b, c
+  | 0, _, c => leN-0 {c}
+  | suc a, 0, _ => absurd (false/=true p)
+  | suc a, suc b, 0 => absurd (false/=true q)
+  | suc a, suc b, suc c => leN-trans {a} {b} {c} p q
+
+-- | `a < b` is `a + 1 <= b`.
+\func ltN-to-leN {a b : Nat} (p : ltN a b = true) : leN (suc a) b = true \elim a, b
+  | a, 0 => absurd (false/=true (inv (ltN-0-right {a}) *> p))
+  | 0, suc b => leN-0 {b}
+  | suc a, suc b => ltN-to-leN {a} {b} p
+
+\func leN-to-ltN {a b : Nat} (p : leN (suc a) b = true) : ltN a b = true \elim a, b
+  | _, 0 => absurd (false/=true p)
+  | 0, suc b => idp
+  | suc a, suc b => leN-to-ltN {a} {b} p
+
+\func leN-suc {a : Nat} : leN a (suc a) = true => leN-of-ltN (ltN-suc a)
+
+\func leN-step {a b : Nat} (p : leN a b = true) : leN a (suc b) = true => leN-trans p (leN-suc {b})
+
+-- | Two numbers neither below the other are equal.
+\func leN-antisym {a b : Nat} (p : leN a b = true) (q : leN b a = true) : a = b \elim a, b
+  | 0, 0 => idp
+  | 0, suc b => absurd (false/=true q)
+  | suc a, 0 => absurd (false/=true p)
+  | suc a, suc b => pmap suc (leN-antisym {a} {b} p q)
+
+-- | `a < b` or `b <= a`, as a case split.
+\func ltN-cases {A : \Type} (a b : Nat) (lt : ltN a b = true -> A) (ge : leN b a = true -> A) : A
+  => \case ltN a b \as c, idp : ltN a b = c \with {
+    | true, q => lt q
+    | false, q => ge (leN-intro q)
+  }
+
+-- | Equal numbers are related by `eqN`, and `eqN` holds only of equal numbers.
+\func eqN-refl {a : Nat} : eqN a a = true \elim a
+  | 0 => idp
+  | suc a => eqN-refl {a}
+
+\func eqN-eq {a b : Nat} (p : eqN a b = true) : a = b \elim a, b
+  | 0, 0 => idp
+  | 0, suc b => absurd (false/=true p)
+  | suc a, 0 => absurd (false/=true p)
+  | suc a, suc b => pmap suc (eqN-eq {a} {b} p)
+
+\func eqN-ltN {a b : Nat} (p : ltN a b = true) : eqN a b = false \elim a, b
+  | a, 0 => absurd (false/=true (inv (ltN-0-right {a}) *> p))
+  | 0, suc b => idp
+  | suc a, suc b => eqN-ltN {a} {b} p
+
+\func eqN-sym {a b : Nat} : eqN a b = eqN b a \elim a, b
+  | 0, 0 => idp
+  | 0, suc b => idp
+  | suc a, 0 => idp
+  | suc a, suc b => eqN-sym {a} {b}
+
+-- Addition and multiplication
+
+\func plus-comm (a b : Nat) : a Nat.+ b = b Nat.+ a \elim b
+  | 0 => idp
+  | suc b => pmap suc (plus-comm a b)
+
+\func plus-assoc (a b c : Nat) : a Nat.+ b Nat.+ c = a Nat.+ (b Nat.+ c) \elim c
+  | 0 => idp
+  | suc c => pmap suc (plus-assoc a b c)
+
+\func natPred (n : Nat) : Nat
+  | 0 => 0
+  | suc n => n
+
+\func plus-cancel-r {a b : Nat} (c : Nat) (p : a Nat.+ c = b Nat.+ c) : a = b \elim c
+  | 0 => p
+  | suc c => plus-cancel-r c (pmap natPred p)
+
+\func leN-plus-r {a b : Nat} : leN a (a Nat.+ b) = true \elim b
+  | 0 => leN-refl {a}
+  | suc b => leN-step (leN-plus-r {a} {b})
+
+\func leN-plus-l {a b : Nat} : leN b (a Nat.+ b) = true \elim b
+  | 0 => leN-0 {a}
+  | suc b => leN-plus-l {a} {b}
+
+\func leN-plus {a b c d : Nat} (p : leN a b = true) (q : leN c d = true) : leN (a Nat.+ c) (b Nat.+ d) = true \elim c, d
+  | 0, d => leN-trans p (leN-plus-r {b} {d})
+  | suc c, 0 => absurd (false/=true q)
+  | suc c, suc d => leN-plus {a} {b} {c} {d} p q
+
+\func ltN-plus {a b c d : Nat} (p : ltN a b = true) (q : leN c d = true) : ltN (a Nat.+ c) (b Nat.+ d) = true \elim c, d
+  | 0, d => ltN-leN-trans p (leN-plus-r {b} {d})
+  | suc c, 0 => absurd (false/=true q)
+  | suc c, suc d => ltN-plus {a} {b} {c} {d} p q
+
+\func leN-mul-r {a b c : Nat} (p : leN b c = true) : leN (a Nat.* b) (a Nat.* c) = true \elim b, c
+  | 0, c => leN-0 {a Nat.* c}
+  | suc b, 0 => absurd (false/=true p)
+  | suc b, suc c => leN-plus (leN-mul-r {a} {b} {c} p) (leN-refl {a})
+
+\func leN-mul-l {a b c : Nat} (p : leN a b = true) : leN (a Nat.* c) (b Nat.* c) = true \elim c
+  | 0 => leN-refl {0}
+  | suc c => leN-plus (leN-mul-l {a} {b} {c} p) p
+
+\func leN-mul {a b c d : Nat} (p : leN a b = true) (q : leN c d = true) : leN (a Nat.* c) (b Nat.* d) = true
+  => leN-trans (leN-mul-l p) (leN-mul-r q)
+
+-- Truncated subtraction
+
+\func natSub-0 {a : Nat} : natSub a 0 = a \elim a
+  | 0 => idp
+  | suc _ => idp
+
+\func natSub-0-left {b : Nat} : natSub 0 b = 0 \elim b
+  | 0 => idp
+  | suc _ => idp
+
+\func natSub-plus {a b : Nat} (p : leN b a = true) : natSub a b Nat.+ b = a \elim a, b
+  | a, 0 => natSub-0
+  | 0, suc b => absurd (false/=true p)
+  | suc a, suc b => pmap suc (natSub-plus {a} {b} p)
+
+\func natSub-plus-r (a b : Nat) : natSub (a Nat.+ b) b = a \elim b
+  | 0 => natSub-0
+  | suc b => natSub-plus-r a b
+
+\func natSub-zero {a b : Nat} (p : leN a b = true) : natSub a b = 0 \elim a, b
+  | 0, b => natSub-0-left {b}
+  | suc a, 0 => absurd (false/=true p)
+  | suc a, suc b => natSub-zero {a} {b} p
+
+\func natSub-le {a b : Nat} : leN (natSub a b) a = true \elim a, b
+  | a, 0 => transport (\lam x => leN x a = true) (inv (natSub-0 {a})) (leN-refl {a})
+  | 0, suc b => transport (\lam x => leN x 0 = true) (inv (natSub-0-left {suc b})) (leN-refl {0})
+  | suc a, suc b => leN-step (natSub-le {a} {b})
+
+-- | `natSub a b < natSub a c` when `c < b <= a`... in the form loops need: one step closer.
+\func natSub-suc-ltN {a b : Nat} (p : ltN b a = true) : ltN (natSub a (suc b)) (natSub a b) = true \elim a, b
+  | 0, b => absurd (false/=true (inv (ltN-0-right {b}) *> p))
+  | suc a, 0 => transport (\lam x => ltN x (suc a) = true) (inv (natSub-0 {a})) (ltN-suc a)
+  | suc a, suc b => natSub-suc-ltN {a} {b} p
+
+\func natSub-pred-ltN {a b : Nat} (p : ltN b a = true) : ltN (natSub (natPred a) b) (natSub a b) = true \elim a, b
+  | 0, b => absurd (false/=true (inv (ltN-0-right {b}) *> p))
+  | suc a, 0 => transport (\lam x => ltN x (suc a) = true) (inv (natSub-0 {a})) (ltN-suc a)
+  | suc a, suc b => natSub-suc-ltN {a} {b} p
+
+\func natSub-mono-r {a b c : Nat} (p : leN b c = true) : leN (natSub a c) (natSub a b) = true \elim a, b, c
+  | a, b, 0 => transport (\lam x => leN x (natSub a b) = true) (inv (natSub-0 {a}))
+      (transport (\lam y => leN a y = true) (inv (natSub-0 {a}) *> pmap (natSub a) (inv (leN-0-eq p))) (leN-refl {a}))
+  | 0, b, suc c => transport (\lam x => leN x (natSub 0 b) = true) (inv (natSub-0-left {suc c})) (leN-0 {natSub 0 b})
+  | suc a, 0, suc c => transport (\lam y => leN (natSub a c) y = true) (inv (natSub-0 {suc a})) (leN-step (natSub-le {a} {c}))
+  | suc a, suc b, suc c => natSub-mono-r {a} {b} {c} p
+
+-- | `a - b` (an `Int`) is `natSub a b` when `b <= a`.
+\func minus-pos {a b : Nat} (p : leN b a = true) : a Nat.- b = pos (natSub a b) \elim a, b
+  | 0, 0 => idp
+  | suc a, 0 => idp
+  | 0, suc b => absurd (false/=true p)
+  | suc a, suc b => minus-pos {a} {b} p
+
+-- Maximum and minimum, as `imax` and `imin` compute them on non-negative values
+
+\func natMax (a b : Nat) : Nat => if (ltN a b) b a
+
+\func natMin (a b : Nat) : Nat => if (ltN b a) b a
+
+\func if-cases {A : \Type} {B : A -> \Type} (c : Bool) {x y : A} (t : c = true -> B x) (f : c = false -> B y) : B (if c x y)
+  => \case c \as d, idp : c = d \return B (if d x y) \with {
+    | true, q => t q
+    | false, q => f q
+  }
+
+\func natMax-ge-l {a b : Nat} : leN a (natMax a b) = true
+  => if-cases {_} {\lam z => leN a z = true} (ltN a b) (\lam q => leN-of-ltN q) (\lam _ => leN-refl {a})
+
+\func natMax-ge-r {a b : Nat} : leN b (natMax a b) = true
+  => if-cases {_} {\lam z => leN b z = true} (ltN a b) (\lam _ => leN-refl {b}) (\lam q => leN-intro q)
+
+\func natMax-le {a b c : Nat} (p : leN a c = true) (q : leN b c = true) : leN (natMax a b) c = true
+  => if-cases {_} {\lam z => leN z c = true} (ltN a b) (\lam _ => q) (\lam _ => p)
+
+\func natMax-eq-l {a b : Nat} (p : leN b a = true) : natMax a b = a
+  => if-cases {_} {\lam z => z = a} (ltN a b) (\lam q => absurd (false/=true (inv (leN-elim p) *> q))) (\lam _ => idp)
+
+\func natMax-eq-r {a b : Nat} (p : leN a b = true) : natMax a b = b
+  => if-cases {_} {\lam z => z = b} (ltN a b) (\lam _ => idp) (\lam q => leN-antisym {a} {b} p (leN-intro {b} {a} q))
+
+\func natMin-le-l {a b : Nat} : leN (natMin a b) a = true
+  => if-cases {_} {\lam z => leN z a = true} (ltN b a) (\lam q => leN-of-ltN q) (\lam _ => leN-refl {a})
+
+\func natMin-le-r {a b : Nat} : leN (natMin a b) b = true
+  => if-cases {_} {\lam z => leN z b = true} (ltN b a) (\lam _ => leN-refl {b}) (\lam q => leN-intro q)
+
+\func natMin-ge {a b c : Nat} (p : leN c a = true) (q : leN c b = true) : leN c (natMin a b) = true
+  => if-cases {_} {\lam z => leN c z = true} (ltN b a) (\lam _ => q) (\lam _ => p)
+
+\func natMin-eq-l {a b : Nat} (p : leN a b = true) : natMin a b = a
+  => if-cases {_} {\lam z => z = a} (ltN b a) (\lam q => absurd (false/=true (inv (leN-elim p) *> q))) (\lam _ => idp)
+
+\func natMin-eq-r {a b : Nat} (p : leN b a = true) : natMin a b = b
+  => if-cases {_} {\lam z => z = b} (ltN b a) (\lam _ => idp) (\lam q => leN-antisym {a} {b} (leN-intro {a} {b} q) p)
+
+\func natMin-comm {a b : Nat} : natMin a b = natMin b a
+  => ltN-cases a b (\lam q => natMin-eq-l (leN-of-ltN q) *> inv (natMin-eq-r (leN-of-ltN q)))
+                   (\lam q => natMin-eq-r q *> inv (natMin-eq-l q))
+
+-- Nat.mod
+
+\func fin-lt {n : Nat} (x : Fin n) : ltN x n = true \elim n, x
+  | suc n, 0 => idp
+  | suc n, suc x => fin-lt x
+
+-- | `n mod m` is `n` below `m`.
+\func mod-small {n m : Nat} (p : ltN n m = true) : n Nat.mod m = n
+  => \case n Nat.div m \as q, idp : n Nat.div m = q \with {
+    | 0, e => transport (\lam q => m Nat.* q Nat.+ n Nat.mod m = n) e (Nat.divModProp n m)
+    | suc q, e =>
+      \let | big : leN m (m Nat.* suc q Nat.+ n Nat.mod m) = true => leN-trans (leN-plus-l {m Nat.* q} {m}) leN-plus-r
+           | eq : m Nat.* suc q Nat.+ n Nat.mod m = n => transport (\lam q => m Nat.* q Nat.+ n Nat.mod m = n) e (Nat.divModProp n m)
+      \in absurd (false/=true (inv (leN-elim (transport (\lam z => leN m z = true) eq big)) *> p))
+  }
+
+-- | `(x + m) mod m = x` below `m`. [rb] is the bound on `mod`, which its type gives at a concrete `m`.
+\func mod-plus {x m : Nat} (p : ltN x m = true) (rb : ltN ((x Nat.+ m) Nat.mod m) m = true) : (x Nat.+ m) Nat.mod m = x
+  => \let | r => (x Nat.+ m) Nat.mod m
+          | dm : m Nat.* (x Nat.+ m) Nat.div m Nat.+ r = x Nat.+ m => Nat.divModProp (x Nat.+ m) m
+     \in \case (x Nat.+ m) Nat.div m \as q, idp : (x Nat.+ m) Nat.div m = q \with {
+    | 0, e =>
+      \let eq : r = x Nat.+ m => transport (\lam q => m Nat.* q Nat.+ r = x Nat.+ m) e dm
+      \in absurd (false/=true (inv (leN-elim (transport (\lam z => leN m z = true) (inv eq) (leN-plus-l {x} {m}))) *> rb))
+    | 1, e =>
+      \let eq : m Nat.+ r = x Nat.+ m => transport (\lam q => m Nat.* q Nat.+ r = x Nat.+ m) e dm
+      \in plus-cancel-r m (plus-comm r m *> eq)
+    | suc (suc q), e =>
+      \let | eq : m Nat.* q Nat.+ m Nat.+ m Nat.+ r = x Nat.+ m => transport (\lam q => m Nat.* q Nat.+ r = x Nat.+ m) e dm
+           | eq' : m Nat.* q Nat.+ m Nat.+ r Nat.+ m = x Nat.+ m
+                => plus-assoc (m Nat.* q Nat.+ m) r m *> pmap (m Nat.* q Nat.+ m Nat.+) (plus-comm r m)
+                   *> inv (plus-assoc (m Nat.* q Nat.+ m) m r) *> eq
+           | eq'' : m Nat.* q Nat.+ m Nat.+ r = x => plus-cancel-r m eq'
+           | big : leN m (m Nat.* q Nat.+ m Nat.+ r) = true => leN-trans (leN-plus-l {m Nat.* q} {m}) leN-plus-r
+      \in absurd (false/=true (inv (leN-elim (transport (\lam z => leN m z = true) eq'' big)) *> p))
+  }
+
+-- Int32 values in the range without wraparound
+
+-- | A non-negative `Int32`: below 2^31.
+\func small-of {x : Int32} (p : ltN x 2147483648 = true) : isNeg x = false => pmap not p
+
+\func small-lt {x : Int32} (p : isNeg x = false) : ltN x 2147483648 = true => not-false p
+
+\func small-of-le {x : Int32} {b : Nat} (p : leN x b = true) (q : ltN b 2147483648 = true) : isNeg x = false
+  => small-of (leN-ltN-trans p q)
+
+\func toZ-small {x : Int32} (p : isNeg x = false) : toZ x = pos x
+  => transport (\lam c => if c (neg (natSub 4294967296 x)) (pos x) = pos x) (inv p) idp
+
+\func iadd-small {a b : Int32} (p : ltN (a Nat.+ b) 4294967296 = true) : iadd a b = {Nat} a Nat.+ b => mod-small p
+
+\func imul-small {a b : Int32} (p : ltN (a Nat.* b) 4294967296 = true) : imul a b = {Nat} a Nat.* b => mod-small p
+
+\func isub-small {a b : Int32} (p : leN b a = true) : isub a b = {Nat} natSub a b
+  => transport (\lam c => if c (natSub a b Nat.mod 4294967296) (natSub 4294967296 (natSub b a) Nat.mod 4294967296) = {Nat} natSub a b)
+       (inv p) (mod-small (leN-ltN-trans (natSub-le {a} {b}) (fin-lt a)))
+
+\func natSub-pos {a b : Nat} (p : ltN a b = true) : ltN 0 (natSub b a) = true \elim a, b
+  | a, 0 => absurd (false/=true (inv (ltN-0-right {a}) *> p))
+  | 0, suc b => idp
+  | suc a, suc b => natSub-pos {a} {b} p
+
+\func natSub-lt-self {m d : Nat} (pd : ltN 0 d = true) (dm : leN d m = true) : ltN (natSub m d) m = true
+  => ltN-cases (natSub m d) m (\lam q => q)
+       (\lam q => absurd (false/=true (inv (leN-elim (transport (\lam z => leN (m Nat.+ d) z = true) (natSub-plus dm) (leN-plus q (leN-refl {d}))))
+                                       *> transport (\lam z => ltN m z = true) idp (ltN-plus-pos pd))))
+  \where
+    \func ltN-plus-pos {m d : Nat} (pd : ltN 0 d = true) : ltN m (m Nat.+ d) = true \elim d
+      | 0 => absurd (false/=true pd)
+      | suc d => leN-ltN-trans (leN-plus-r {m} {d}) (ltN-suc (m Nat.+ d))
+
+-- | `a - b` is negative when `a < b <= 2^31`.
+\func isub-neg {a b : Int32} (p : ltN a b = true) (q : leN b 2147483648 = true) : isNeg (isub a b) = true
+  => \let | d => natSub b a
+          | d<=B : leN d 2147483648 = true => leN-trans (natSub-le {b} {a}) q
+          | below : ltN (natSub 4294967296 d) 4294967296 = true => natSub-lt-self (natSub-pos p) (leN-trans d<=B idp)
+          | high : leN 2147483648 (natSub 4294967296 d) = true => natSub-mono-r {4294967296} d<=B
+          | value : isub a b = {Nat} natSub 4294967296 d
+              => transport (\lam c => if c (natSub a b Nat.mod 4294967296) (natSub 4294967296 d Nat.mod 4294967296) = {Nat} natSub 4294967296 d)
+                   (inv (pmap not p)) (mod-small below)
+     \in transport (\lam z => leN 2147483648 z = true) (inv value) high
+
+\func iltSign-ff {u : Bool} : iltSign false false u = u => idp
+
+\func ilt-small {a b : Int32} (pa : isNeg a = false) (pb : isNeg b = false) : ilt a b = ltN a b
+  => transport (\lam x => iltSign x (isNeg b) (ltN a b) = ltN a b) (inv pa)
+       (transport (\lam y => iltSign false y (ltN a b) = ltN a b) (inv pb) idp)
+
+\func if-not-swap {a b : Int32} (c : Bool) : if (not c) a b = {Nat} if {Nat} c b a \elim c
+  | true => idp
+  | false => idp
+
+\func imax-small {a b : Int32} (pa : isNeg a = false) (pb : isNeg b = false) : imax a b = {Nat} natMax a b
+  => transport (\lam c => if (not c) a b = {Nat} natMax a b) (inv (ilt-small pa pb)) (if-not-swap (ltN a b))
+
+\func imin-small {a b : Int32} (pa : isNeg a = false) (pb : isNeg b = false) : imin a b = {Nat} natMin a b
+  => transport (\lam c => if (not c) a b = {Nat} natMin a b) (inv (ilt-small pb pa)) (if-not-swap (ltN b a))
+
+-- | The maximum of a negative and a non-negative value is the non-negative one.
+\func imax-neg-left {a b : Int32} (pa : isNeg a = true) (pb : isNeg b = false) : imax a b = b
+  => transport (\lam x => if (not (iltSign x (isNeg b) (ltN a b))) a b = b) (inv pa)
+       (transport (\lam y => if (not (iltSign true y (ltN a b))) a b = b) (inv pb) idp)
+
+\func aSize-small {A : \Type} {xs : Arr A} (p : ltN (alen xs) 4294967296 = true) : aSize xs = {Nat} alen xs => mod-small p
+
+-- Non-negative unbounded integers (Kt.Spec)
+
+\func isNegZ-minus {a b : Nat} : isNegZ (a Nat.- b) = ltN a b \elim a, b
+  | 0, 0 => idp
+  | 0, suc b => idp
+  | suc a, 0 => idp
+  | suc a, suc b => isNegZ-minus {a} {b}
+
+\func pos-le {a b : Nat} : (pos a <=Z pos b) = leN a b \elim a
+  | 0 => inv (leN-0 {b})
+  | suc a => pmap not (isNegZ-minus {b} {suc a})
+
+\func pos-le-intro {a b : Nat} (p : leN a b = true) : (pos a <=Z pos b) = true => pos-le *> p
+
+\func pos-le-elim {a b : Nat} (p : (pos a <=Z pos b) = true) : leN a b = true => inv pos-le *> p
+
+\func pos-sub {a b : Nat} (p : leN b a = true) : pos a -Z pos b = pos (natSub a b) \elim b
+  | 0 => pmap pos (inv (natSub-0 {a}))
+  | suc b => minus-pos p
+
+\func isNegZ-pos-sub {a b : Nat} (p : ltN a b = true) : isNegZ (pos a -Z pos b) = true \elim b
+  | 0 => absurd (false/=true (inv (ltN-0-right {a}) *> p))
+  | suc b => isNegZ-minus *> p
+
+\func maxZ0-neg {x : Int} (p : isNegZ x = true) : maxZ (pos 0) x = pos 0 \elim x
+  | pos n => absurd (false/=true p)
+  | neg (suc k) => idp
+
+-- | `max(0, a - b)` is the truncated difference.
+\func maxZ0-sub {a b : Nat} : maxZ (pos 0) (pos a -Z pos b) = pos (natSub a b)
+  => ltN-cases a b
+       (\lam q => maxZ0-neg (isNegZ-pos-sub q) *> pmap pos (inv (natSub-zero (leN-of-ltN q))))
+       (\lam q => transport (\lam z => maxZ (pos 0) z = pos (natSub a b)) (inv (pos-sub q))
+          (transport (\lam c => if c (pos (natSub a b)) (pos 0) = pos (natSub a b)) (inv (pos-le-intro {0} {natSub a b} (leN-0 {natSub a b}))) idp))
+
+\func minZ-pos {a b : Nat} : minZ (pos a) (pos b) = pos (natMin a b)
+  => transport (\lam c => if c (pos a) (pos b) = pos (natMin a b)) (inv pos-le)
+       (if-cases {_} {\lam z => if (not (ltN b a)) (pos a) (pos b) = pos z} (ltN b a)
+          (\lam q => transport (\lam c => if (not c) (pos a) (pos b) = pos b) (inv q) idp)
+          (\lam q => transport (\lam c => if (not c) (pos a) (pos b) = pos a) (inv q) idp))
+
+\func maxZ-pos {a b : Nat} : maxZ (pos a) (pos b) = pos (natMax a b)
+  => transport (\lam c => if c (pos b) (pos a) = pos (natMax a b)) (inv pos-le)
+       (ltN-cases a b
+         (\lam q => transport (\lam c => if (not c) (pos b) (pos a) = pos (natMax a b)) (inv (ltN-asym q))
+            (pmap pos (inv (natMax-eq-r (leN-of-ltN q)))))
+         (\lam q => \case ltN b a \as c, idp : ltN b a = c \with {
+            | true, r => transport (\lam c => if (not c) (pos b) (pos a) = pos (natMax a b)) (inv r) (pmap pos (inv (natMax-eq-l q)))
+            | false, r => transport (\lam c => if (not c) (pos b) (pos a) = pos (natMax a b)) (inv r)
+                (pmap pos (leN-antisym {b} {a} q (leN-intro {a} {b} r) *> inv (natMax-eq-l q)))
+          }))
+
+-- Sums
+
+\func natSum (n : Nat) (f : Nat -> Nat) : Nat \elim n
+  | 0 => 0
+  | suc n => natSum n f Nat.+ f n
+
+-- | A sum of non-negative integers is a non-negative sum.
+\func sumBelow-nat {n : Nat} {f : Nat -> Int} {g : Nat -> Nat} (h : \Pi (i : Nat) -> ltN i n = true -> f i = pos (g i))
+  : sumBelow n f = pos (natSum n g) \elim n
+  | 0 => idp
+  | suc n => pmap2 (+Z) (sumBelow-nat (\lam i q => h i (ltN-step q))) (h n (ltN-suc n))
+  \where
+    \func pmap2 {A B C : \Type} (f : A -> B -> C) {a a' : A} {b b' : B} (p : a = a') (q : b = b') : f a b = f a' b'
+      => transport (\lam x => f a b = f x b') p (pmap (f a) q)
+
+\func natSum-ext {n : Nat} {f g : Nat -> Nat} (h : \Pi (i : Nat) -> ltN i n = true -> f i = g i) : natSum n f = natSum n g \elim n
+  | 0 => idp
+  | suc n => sumBelow-nat.pmap2 (Nat.+) (natSum-ext (\lam i q => h i (ltN-step q))) (h n (ltN-suc n))
+
+\func natSum-le {n : Nat} {f g : Nat -> Nat} (h : \Pi (i : Nat) -> ltN i n = true -> leN (f i) (g i) = true)
+  : leN (natSum n f) (natSum n g) = true \elim n
+  | 0 => leN-refl {0}
+  | suc n => leN-plus (natSum-le (\lam i q => h i (ltN-step q))) (h n (ltN-suc n))
+
+-- | A sum of `n` terms each at most `c` is at most `c * n`.
+\func natSum-bound {n c : Nat} {f : Nat -> Nat} (h : \Pi (i : Nat) -> ltN i n = true -> leN (f i) c = true)
+  : leN (natSum n f) (c Nat.* n) = true \elim n
+  | 0 => leN-refl {0}
+  | suc n => leN-plus (natSum-bound (\lam i q => h i (ltN-step q))) (h n (ltN-suc n))
+
+-- The bounds of specifications
+
+-- | `between 0 h x`: `x` is non-negative and at most `h`.
+\func between-nat {h : Nat} {x : Int32} (p : between (pos 0) (pos h) x = true) : \Sigma (isNeg x = false) (leN x h = true)
+  => \case isNeg x \as s, idp : isNeg x = s \with {
+    | false, q => (q, pos-le-elim (transport (\lam z => (z <=Z pos h) = true) (toZ-small q) (and-true p).2))
+    | true, q => \case natSub 4294967296 x \as d, idp : natSub 4294967296 x = d \with {
+      | 0, d=0 => absurd (false/=true (inv (natSub-zero-lt d=0) *> fin-lt x))
+      | suc k, d=k =>
+        \let toz : toZ x = neg (suc k) => transport (\lam c => if c (neg (natSub 4294967296 x)) (pos x) = neg (suc k)) (inv q) (pmap neg d=k)
+        \in absurd (false/=true (inv (transport (\lam z => (pos 0 <=Z z) = false) (inv toz) idp) *> (and-true p).1))
+    }
+  }
+  \where
+    \func natSub-zero-lt {a b : Nat} (p : natSub a b = 0) : ltN b a = false \elim a, b
+      | 0, b => ltN-0-right {b}
+      | suc a, 0 => absurd (false/=true (pmap (\lam n => eqN n 0) p))
+      | suc a, suc b => natSub-zero-lt {a} {b} p
+
+-- Booleans and paths
+
+\func not-and-false-l {x y : Bool} (p : x = false) : not (x and y) = true
+  => transport (\lam z => not (z and y) = true) (inv p) idp
+
+\func not-and-false-r {x y : Bool} (p : y = false) : not (x and y) = true \elim x
+  | true => transport (\lam z => not z = true) (inv p) idp
+  | false => idp
+
+\func not-and-elim-r {x y : Bool} (p : not (x and y) = true) (q : y = true) : x = false \elim x
+  | true => absurd (false/=true (transport (\lam z => not z = true) q p))
+  | false => idp
+
+\func or-false {x : Bool} : x or false = x \elim x
+  | true => idp
+  | false => idp
+
+\func or-true {x : Bool} : x or true = true \elim x
+  | true => idp
+  | false => idp
+
+\func or-false-both {x y : Bool} (p : x = false) (q : y = false) : x or y = false
+  => transport (\lam z => z or y = false) (inv p) q
+
+\func pmap2 {A B C : \Type} (f : A -> B -> C) {a a' : A} {b b' : B} (p : a = a') (q : b = b') : f a b = f a' b'
+  => transport (\lam x => f a b = f x b') p (pmap (f a) q)
+
+-- More facts about Nat
+
+\func leN-neq-lt {a b : Nat} (p : leN a b = true) (q : eqN a b = false) : ltN a b = true
+  => ltN-cases a b (\lam r => r) (\lam r => absurd (false/=true (inv q *> transport (\lam z => eqN a z = true) (leN-antisym p r) (eqN-refl {a}))))
+
+\func natSub-self {a : Nat} : natSub a a = 0 => natSub-zero (leN-refl {a})
+
+\func natSub-suc-l {a b : Nat} (p : leN b a = true) : natSub (suc a) b = suc (natSub a b) \elim a, b
+  | a, 0 => pmap suc (inv (natSub-0 {a}))
+  | 0, suc b => absurd (false/=true p)
+  | suc a, suc b => natSub-suc-l {a} {b} p
+
+\func plus-natSub {a b : Nat} (p : leN b a = true) : b Nat.+ natSub a b = a => plus-comm b _ *> natSub-plus p
+
+\func plus-1-l (j : Nat) : 1 Nat.+ j = suc j \elim j
+  | 0 => idp
+  | suc j => pmap suc (plus-1-l j)
+
+\func ltN-plus-left {s j k : Nat} (q : ltN j k = true) : ltN (s Nat.+ j) (s Nat.+ k) = true
+  => transport (\lam z => ltN (s Nat.+ j) z = true) (plus-comm k s)
+       (transport (\lam z => ltN z (k Nat.+ s) = true) (plus-comm j s) (ltN-plus q (leN-refl {s})))
+
+\func natSum-shift {k : Nat} {f : Nat -> Nat} : natSum (suc k) f = f 0 Nat.+ natSum k (\lam j => f (suc j)) \elim k
+  | 0 => idp
+  | suc k => pmap (Nat.+ f (suc k)) (natSum-shift {k} {f}) *> plus-assoc (f 0) _ (f (suc k))
+
+\func ltN-natMax {a b x : Nat} (p : ltN a x = true) (q : ltN b x = true) : ltN (natMax a b) x = true
+  => if-cases {_} {\lam z => ltN z x = true} (ltN a b) (\lam _ => q) (\lam _ => p)
+
+\func iinc-small {i : Int32} {N : Nat} (p : leN i N = true) (q : ltN N 2147483648 = true) : iadd i 1 = {Nat} suc i
+  => iadd-small {i} {1} (leN-ltN-trans {suc i} {2147483648} {4294967296} (ltN-to-leN (leN-ltN-trans p q)) idp)
+
+\func ile-small {a b : Int32} (pa : isNeg a = false) (pb : isNeg b = false) : ile a b = leN a b
+  => pmap not (ilt-small pb pa)
+
+\func natSub-mono-l {a b c : Nat} (p : leN a b = true) : leN (natSub a c) (natSub b c) = true \elim a, b, c
+  | a, b, 0 => transport (\lam x => leN x (natSub b 0) = true) (inv (natSub-0 {a})) (transport (\lam y => leN a y = true) (inv (natSub-0 {b})) p)
+  | 0, b, suc c => transport (\lam x => leN x (natSub b (suc c)) = true) (inv (natSub-0-left {suc c})) (leN-0 {natSub b (suc c)})
+  | suc a, 0, suc c => absurd (false/=true p)
+  | suc a, suc b, suc c => natSub-mono-l {a} {b} {c} p
+
+\func natSub-1 {a : Nat} : natSub a 1 = natPred a \elim a
+  | 0 => idp
+  | suc a => natSub-0 {a}
+
+-- | `idec` on a positive small value.
+\func idec-small {i : Int32} (p : ltN 0 i = true) : idec i = {Nat} natPred i
+  => isub-small {i} {1} (ltN-to-leN p) *> natSub-1 {i}
+
+\func ilt-small' {a b : Int32} {N : Nat} (pa : leN a N = true) (pb : leN b N = true) (q : ltN N 2147483648 = true) : ilt a b = ltN a b
+  => ilt-small (small-of-le pa q) (small-of-le pb q)

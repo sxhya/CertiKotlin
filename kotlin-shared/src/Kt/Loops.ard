@@ -1,0 +1,93 @@
+-- | Total correctness of code without a heap: lemmas for proving that a computation returns a value
+-- with a property, `Returns P m`, by stepping through it.
+--
+-- kt2ard's generated goals prove partial correctness (a run that returns satisfies the contract)
+-- and termination separately, for code without loops. A statement of a specification says both at
+-- once: the solution returns an answer. These lemmas prove such statements directly, by walking
+-- forward through the code: `returns-if` splits on a condition, `returns-bind` steps over an
+-- effect that is known to succeed (an array read in bounds, `returns-aGet`), and a loop goes by
+-- induction with an invariant and a measure that every iteration makes smaller (`loopR-returns`,
+-- `forR-returns`). Each lemma leaves the code implicit, so a proof never restates generated code:
+-- Arend reads it off the goal.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+
+-- | `m` returns a value that satisfies `P`.
+\func Returns {A : \Type} (P : A -> \Type) (m : Result A) : \Type => \Sigma (r : A) (m = rOk r) (P r)
+
+\func returns-pure {A : \Type} {P : A -> \Type} {v : A} (p : P v) : Returns P (pureR v) => (v, idp, p)
+
+-- | A computation that returns what `m` returns satisfies what `m`'s result does.
+\func returns-eq {A : \Type} {P : A -> \Type} {m m' : Result A} (e : m = m') (h : Returns P m) : Returns P m'
+  => transport (Returns P) e h
+
+-- | `m >>=R k` where `m` returns `a`: it returns what `k a` returns.
+\func returns-bind {A B : \Type} {P : B -> \Type} {m : Result A} {k : A -> Result B} {a : A}
+  (e : m = rOk a) (h : Returns P (k a)) : Returns P (m >>=R k)
+  => transport (\lam m' => Returns P (m' >>=R k)) (inv e) h
+
+\func returns-if-true {A : \Type} {P : A -> \Type} {c : Bool} {X Y : Result A} (q : c = true) (h : Returns P X)
+  : Returns P (if c X Y)
+  => transport (\lam c' => Returns P (if c' X Y)) (inv q) h
+
+\func returns-if-false {A : \Type} {P : A -> \Type} {c : Bool} {X Y : Result A} (q : c = false) (h : Returns P Y)
+  : Returns P (if c X Y)
+  => transport (\lam c' => Returns P (if c' X Y)) (inv q) h
+
+-- | `if c X Y`, by cases on `c`.
+\func returns-if {A : \Type} {P : A -> \Type} {c : Bool} {X Y : Result A}
+  (t : c = true -> Returns P X) (f : c = false -> Returns P Y) : Returns P (if c X Y)
+  => \case c \as b, idp : c = b \with {
+    | true, q => returns-if-true q (t q)
+    | false, q => returns-if-false q (f q)
+  }
+
+-- | An array read in bounds returns the element.
+\func aGet-ok {A : \Type} {xs : Arr A} {i : Int32} (q : ltN i (alen xs) = true) : aGet xs i = rOk (nth xs i)
+  => transport (\lam b => aGetIf xs i b = rOk (nth xs i)) (inv q) idp
+
+-- | `aGet xs i >>=R k` with `i` in bounds goes on with the element.
+\func returns-aGet {A B : \Type} {P : B -> \Type} {xs : Arr A} {i : Int32} {k : A -> Result B}
+  (q : ltN i (alen xs) = true) (h : Returns P (k (nth xs i))) : Returns P (aGet xs i >>=R k)
+  => returns-bind (aGet-ok q) h
+
+-- Loops
+
+-- | A `while` loop returns a value satisfying `P` if, from every state satisfying the invariant `I`,
+-- an iteration returns such a value given that every state it continues with (by calling `again`)
+-- satisfies `I` and has a smaller measure `m`, and if there is more fuel than the measure of the
+-- initial state.
+\func loopR-returns {S R : \Type} (I : S -> \Type) (P : R -> \Type) (m : S -> Nat)
+  {body : S -> (S -> Result R) -> Result R}
+  (step : \Pi (s : S) (again : S -> Result R) -> I s
+    -> (\Pi (s' : S) -> I s' -> ltN (m s') (m s) = true -> Returns P (again s'))
+    -> Returns P (body s again))
+  (fuel : Nat) (s : S) (start : I s) (enough : ltN (m s) fuel = true)
+  : Returns P (loopR fuel s body) \elim fuel
+  | 0 => absurd (false/=true (inv (ltN-0-right {m s}) *> enough))
+  | suc f => step s (\lam s' => loopR f s' body) start
+      (\lam s' next dec => loopR-returns I P m step f s' next (ltN-below dec enough))
+
+-- | A `for` loop over an `Int` progression: `I i more s` holds of the next value `i`, whether
+-- there is one (`more`), and the state `s`. An iteration from `I i true s` must return a value
+-- satisfying `P` given that every state it continues with satisfies the invariant at the next
+-- value; the measure must go down from one value to the next; and the code after the loop must
+-- return such a value from `I i false s`.
+\func forR-returns {S R : \Type} (I : Int32 -> Bool -> S -> \Type) (P : R -> \Type) (m : Int32 -> Bool -> Nat)
+  {last step : Int32} {body : Int32 -> S -> (S -> Result R) -> Result R} {exit : S -> Result R}
+  (iteration : \Pi (i : Int32) (s : S) (again : S -> Result R) -> I i true s
+    -> (\Pi (s' : S) -> I (iadd i step) (not (ieq i last)) s' -> Returns P (again s'))
+    -> Returns P (body i s again))
+  (dec : \Pi (i : Int32) (s : S) -> I i true s -> ltN (m (iadd i step) (not (ieq i last))) (m i true) = true)
+  (done : \Pi (i : Int32) (s : S) -> I i false s -> Returns P (exit s))
+  (fuel : Nat) (i : Int32) (more : Bool) (s : S) (start : I i more s) (enough : ltN (m i more) fuel = true)
+  : Returns P (forProgressionR fuel i more last step s body exit) \elim fuel, more
+  | 0, more => absurd (false/=true (inv (ltN-0-right {m i more}) *> enough))
+  | suc f, false => done i s start
+  | suc f, true => iteration i s _ start
+      (\lam s' next => forR-returns I P m iteration dec done f (iadd i step) (not (ieq i last)) s' next
+        (ltN-below (dec i s start) enough))

@@ -1,0 +1,392 @@
+-- | Proof of 009's statement: `rob` returns the most money a choice of houses allowed on the circle
+-- yields (Spec.ard).
+--
+-- `robRange nums start end` is the dynamic programme for houses in a row: after `j` houses it holds
+-- `dp v start j`, the pair (best loot of the first `j` houses, best loot of the first `j - 1`).
+-- `dp-upper` shows that no choice without adjacent houses does better, and `wp` builds one that
+-- does as well. On the circle the first and the last house are adjacent, so a choice leaves out
+-- one of them: it is a choice in the row without the last house, or in the row without the first,
+-- and `rob` takes the better of the two programmes.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Control
+\import Kt.Spec
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Loops
+\import problems.p009_house_robber_ii.Solution
+\import problems.p009_house_robber_ii.Spec
+
+-- Choices of houses in a row
+
+-- | The money taken from house `s + j` by the choice `c`.
+\func seg (v : Nat -> Nat) (c : Nat -> Bool) (s j : Nat) : Nat => if (c (s Nat.+ j)) (v (s Nat.+ j)) 0
+
+-- | The money taken by `c` from the houses `s`, ..., `s + k - 1`.
+\func segLoot (v : Nat -> Nat) (c : Nat -> Bool) (s k : Nat) : Nat => natSum k (seg v c s)
+
+\func seg-le (v : Nat -> Nat) (c : Nat -> Bool) (s j : Nat) : leN (seg v c s j) (v (s Nat.+ j)) = true
+  => if-cases {_} {\lam z => leN z (v (s Nat.+ j)) = true} (c (s Nat.+ j)) {v (s Nat.+ j)} {0} (\lam _ => leN-refl {v (s Nat.+ j)}) (\lam _ => leN-0 {v (s Nat.+ j)})
+
+\func seg-false (v : Nat -> Nat) (c : Nat -> Bool) (s j : Nat) (p : c (s Nat.+ j) = false) : seg v c s j = 0
+  => transport (\lam b => if b (v (s Nat.+ j)) 0 = 0) (inv p) idp
+
+\func seg-true (v : Nat -> Nat) (c : Nat -> Bool) (s j : Nat) (p : c (s Nat.+ j) = true) : seg v c s j = v (s Nat.+ j)
+  => transport (\lam b => if b (v (s Nat.+ j)) 0 = v (s Nat.+ j)) (inv p) idp
+
+\func segLoot-ext (v : Nat -> Nat) (c c' : Nat -> Bool) (s k : Nat)
+  (h : \Pi (j : Nat) -> ltN j k = true -> c (s Nat.+ j) = c' (s Nat.+ j)) : segLoot v c s k = segLoot v c' s k
+  => natSum-ext (\lam j q => pmap (\lam b => if b (v (s Nat.+ j)) 0) (h j q))
+
+-- | No two adjacent houses among `s`, ..., `s + k - 1`.
+\func LinOK (c : Nat -> Bool) (s k : Nat) : \Type
+  => \Pi (j : Nat) -> ltN (suc j) k = true -> not (c (s Nat.+ j) and c (s Nat.+ suc j)) = true
+
+\func LinOK-down (c : Nat -> Bool) (s k : Nat) (h : LinOK c s (suc k)) : LinOK c s k => \lam j q => h j (ltN-step q)
+
+-- The dynamic programme
+
+-- | After the houses `s`, ..., `s + k - 1`: (the best loot, the best loot without the last house).
+\func dp (v : Nat -> Nat) (s k : Nat) : \Sigma Nat Nat \elim k
+  | 0 => (0, 0)
+  | suc k => (natMax (dp v s k).1 ((dp v s k).2 Nat.+ v (s Nat.+ k)), (dp v s k).1)
+
+-- | No allowed choice does better than the programme.
+\func dp-upper (v : Nat -> Nat) (c : Nat -> Bool) (s k : Nat) (ok : LinOK c s k) : leN (segLoot v c s k) (dp v s k).1 = true \elim k
+  | 0 => leN-refl {0}
+  | 1 => leN-trans (seg-le v c s 0) (natMax-ge-r {0} {v s})
+  | suc (suc k) => \case c (s Nat.+ suc k) \as b, idp : c (s Nat.+ suc k) = b \with {
+    | false, q => transport (\lam z => leN (segLoot v c s (suc k) Nat.+ z) (dp v s (suc (suc k))).1 = true) (inv (seg-false v c s (suc k) q))
+        (leN-trans (dp-upper v c s (suc k) (LinOK-down c s (suc k) ok)) natMax-ge-l)
+    | true, q =>
+      \let | e1 : seg v c s k = 0 => seg-false v c s k (not-and-elim-r (ok k (ltN-suc (suc k))) q)
+           | e2 : seg v c s (suc k) = v (s Nat.+ suc k) => seg-true v c s (suc k) q
+      \in transport (\lam z => leN (natSum k (seg v c s) Nat.+ z Nat.+ seg v c s (suc k)) (dp v s (suc (suc k))).1 = true) (inv e1)
+           (transport (\lam z => leN (natSum k (seg v c s) Nat.+ 0 Nat.+ z) (dp v s (suc (suc k))).1 = true) (inv e2)
+             (leN-trans (leN-plus (dp-upper v c s k (LinOK-down c s k (LinOK-down c s (suc k) ok))) (leN-refl {v (s Nat.+ suc k)})) natMax-ge-r))
+  }
+
+-- | The values of the programme are at most `c * k` if each house holds at most `c`.
+\func dp-bound {v : Nat -> Nat} {s c : Nat} (k : Nat) (h : \Pi (j : Nat) -> ltN j k = true -> leN (v (s Nat.+ j)) c = true)
+  : \Sigma (leN (dp v s k).1 (c Nat.* k) = true) (leN (dp v s k).2 (c Nat.* k) = true) \elim k
+  | 0 => (leN-refl {0}, leN-refl {0})
+  | suc k =>
+    \let ih => dp-bound k (\lam j q => h j (ltN-step q))
+    \in (natMax-le (leN-trans ih.1 leN-plus-r) (leN-plus ih.2 (h k (ltN-suc k))), leN-trans ih.1 leN-plus-r)
+
+-- | Choices that achieve the programme: (one for the best loot, one for the best without the last house).
+\func wp (v : Nat -> Nat) (s k : Nat) : \Sigma (Nat -> Bool) (Nat -> Bool) \elim k
+  | 0 => (\lam _ => false, \lam _ => false)
+  | suc k => (if (ltN (dp v s k).1 ((dp v s k).2 Nat.+ v (s Nat.+ k))) (\lam i => (wp v s k).2 i or eqN i (s Nat.+ k)) (wp v s k).1,
+              (wp v s k).1)
+
+-- | What the choices of `wp` satisfy: they rob no house outside the row, no two adjacent houses,
+-- and take what the programme says.
+\func WP (v : Nat -> Nat) (s k : Nat) (c1 c2 : Nat -> Bool) : \Type =>
+  \Sigma (\Pi (i : Nat) -> leN (s Nat.+ k) i = true -> c1 i = false)
+         (\Pi (i : Nat) -> leN (s Nat.+ k) (suc i) = true -> c2 i = false)
+         (\Pi (i : Nat) -> ltN i s = true -> c1 i = false)
+         (\Pi (i : Nat) -> ltN i s = true -> c2 i = false)
+         (LinOK c1 s k)
+         (LinOK c2 s k)
+         (segLoot v c1 s k = (dp v s k).1)
+         (segLoot v c2 s k = (dp v s k).2)
+
+-- | A choice without house `s + k` is allowed among the houses up to `s + k`.
+\func LinOK-extend (c : Nat -> Bool) (s k : Nat) (ok : LinOK c s k) (out : c (s Nat.+ k) = false) : LinOK c s (suc k)
+  => \lam j q => ltN-cases (suc j) k (\lam lt => ok j lt)
+       (\lam ge => not-and-false-r (transport (\lam z => c z = false) (inv (pmap (s Nat.+) (leN-antisym (leN-to-ltN-suc q) ge))) out))
+  \where
+    \func leN-to-ltN-suc {j k : Nat} (q : ltN (suc j) (suc k) = true) : leN (suc j) k = true => ltN-to-leN q
+
+\func wp-ok (v : Nat -> Nat) (s k : Nat) : WP v s k (wp v s k).1 (wp v s k).2 \elim k
+  | 0 => (\lam _ _ => idp, \lam _ _ => idp, \lam _ _ => idp, \lam _ _ => idp,
+          \lam j q => absurd (false/=true (inv (ltN-0-right {suc j}) *> q)),
+          \lam j q => absurd (false/=true (inv (ltN-0-right {suc j}) *> q)), idp, idp)
+  | suc k =>
+    \let | w => wp-ok v s k
+         | c1 => (wp v s k).1
+         | c2 => (wp v s k).2
+         | a => (dp v s k).1
+         | b => (dp v s k).2 Nat.+ v (s Nat.+ k)
+         | out-k : c1 (s Nat.+ k) = false => w.1 (s Nat.+ k) (leN-refl {s Nat.+ k})
+         | ok1' : LinOK c1 s (suc k) => LinOK-extend c1 s k w.5 out-k
+         | sum1' : segLoot v c1 s (suc k) = a => pmap (segLoot v c1 s k Nat.+) (seg-false v c1 s k out-k) *> w.7
+         | out1-step : \Pi (i : Nat) -> leN (s Nat.+ suc k) i = true -> leN (s Nat.+ k) i = true => \lam i q => leN-trans (leN-suc {s Nat.+ k}) q
+    \in (if-cases {_} {\lam (c : Nat -> Bool) => \Pi (i : Nat) -> leN (s Nat.+ suc k) i = true -> c i = false} (ltN a b)
+           (\lam _ i q => or-false-both (w.2 i (leN-step (leN-trans (leN-suc {s Nat.+ k}) q)))
+                                        (eqN-sym *> eqN-ltN (leN-to-ltN q)))
+           (\lam _ i q => w.1 i (out1-step i q)),
+         \lam i q => w.1 i q,
+         if-cases {_} {\lam (c : Nat -> Bool) => \Pi (i : Nat) -> ltN i s = true -> c i = false} (ltN a b)
+           (\lam _ i q => or-false-both (w.4 i q) (eqN-ltN (ltN-leN-trans q leN-plus-r)))
+           (\lam _ i q => w.3 i q),
+         w.3,
+         if-cases {_} {\lam (c : Nat -> Bool) => LinOK c s (suc k)} (ltN a b)
+           (\lam _ => wp-ok.new-ok v s k w)
+           (\lam _ => ok1'),
+         ok1',
+         if-cases {_} {\lam (c : Nat -> Bool) => segLoot v c s (suc k) = (dp v s (suc k)).1} (ltN a b)
+           (\lam lt => wp-ok.new-sum v s k w *> inv (natMax-eq-r (leN-of-ltN lt)))
+           (\lam ge => sum1' *> inv (natMax-eq-l (leN-intro ge))),
+         sum1')
+  \where {
+    -- | The choice that adds house `s + k` to the best choice without house `s + k - 1`.
+    \func added (v : Nat -> Nat) (s k : Nat) : Nat -> Bool => \lam i => (wp v s k).2 i or eqN i (s Nat.+ k)
+
+    \func added-inside (v : Nat -> Nat) (s k : Nat) (j : Nat) (q : ltN j k = true) : added v s k (s Nat.+ j) = (wp v s k).2 (s Nat.+ j)
+      => pmap ((wp v s k).2 (s Nat.+ j) or) (eqN-ltN (ltN-plus-left q)) *> or-false
+
+    \func new-ok (v : Nat -> Nat) (s k : Nat) (w : WP v s k (wp v s k).1 (wp v s k).2) : LinOK (added v s k) s (suc k)
+      => \lam j q => ltN-cases (suc j) k
+           (\lam lt => transport2 (inv (added-inside v s k j (ltN-trans (ltN-suc j) lt))) (inv (added-inside v s k (suc j) lt)) (w.6 j lt))
+           (\lam ge => not-and-false-l (or-false-both (w.2 (s Nat.+ j) (leN-plus (leN-refl {s}) ge))
+                                                     (eqN-ltN (ltN-plus-left (leN-to-ltN (LinOK-extend.leN-to-ltN-suc q))))))
+      \where
+        \func transport2 {x x' y y' : Bool} (p : x = x') (r : y = y') (h : not (x and y) = true) : not (x' and y') = true
+          => transport (\lam z => not (x' and z) = true) r (transport (\lam z => not (z and y) = true) p h)
+
+    \func new-sum (v : Nat -> Nat) (s k : Nat) (w : WP v s k (wp v s k).1 (wp v s k).2)
+      : segLoot v (added v s k) s (suc k) = (dp v s k).2 Nat.+ v (s Nat.+ k)
+      => pmap2 (Nat.+) (segLoot-ext v (added v s k) (wp v s k).2 s k (\lam j q => added-inside v s k j q) *> w.8)
+                       (seg-true v (added v s k) s k (pmap ((wp v s k).2 (s Nat.+ k) or) (eqN-refl {s Nat.+ k}) *> or-true))
+  }
+
+
+-- The loop of robRange
+
+\func State => \Sigma Int32 Int32 Int32
+
+\func V (nums : Arr Int32) : Nat -> Nat => \lam i => nth nums i
+
+\func robRange-loop (f : Nat) (nums : Arr Int32) (start end : Int32)
+  : \Sigma (body : Int32 -> State -> (State -> Result Int32) -> Result Int32) (exit : State -> Result Int32)
+           (Solution.robRange (suc f) mkSolution nums start end = forProgressionR {State} {Int32} f start (ile start end) end 1 (0, 0, 0) body exit)
+  => (_, _, idp)
+
+-- | At the value `i`, the loop has run over the houses `start`, ..., `i - 1`; `curr` and `pre1`
+-- hold the best loot so far, `pre2` the best without the last house.
+\func Inv (v : Nat -> Nat) (start end : Nat) (i : Int32) (more : Bool) (s : State) : \Type =>
+  \Sigma (leN start i = true)
+         (if more (leN i end) (eqN i (suc end)) = true)
+         (s.1 = {Nat} (dp v start (natSub i start)).1)
+         (s.2 = {Nat} (dp v start (natSub i start)).2)
+         (s.3 = {Nat} (dp v start (natSub i start)).1)
+
+-- | The iterations left.
+\func measure (end : Nat) (i : Int32) (more : Bool) : Nat => if more (suc (natSub end i)) 0
+
+\func Result-is (v : Nat -> Nat) (start end : Nat) (r : Int32) : \Type => r = {Nat} (dp v start (natSub (suc end) start)).1
+
+-- | Each house holds at most `c`, there are at most `N` houses, and `c * N` is below 2^31: the
+-- bounds are parameters, so that no product with a literal is ever unfolded.
+\func Bounds (nums : Arr Int32) (c N : Nat) : \Type =>
+  \Sigma (\Pi (i : Nat) -> ltN i (alen nums) = true -> leN (nth nums i) c = true)
+         (ltN (c Nat.* N) 2147483648 = true)
+         (leN (alen nums) N = true)
+         (ltN N 2147483648 = true)
+
+\func robRange-step (f : Nat) (nums : Arr Int32) (start end : Int32) (c N : Nat) (B : Bounds nums c N)
+  (en : ltN end (alen nums) = true)
+  (i : Int32) (s : State) (again : State -> Result Int32) (I : Inv (V nums) start end i true s)
+  (ih : \Pi (s' : State) -> Inv (V nums) start end (iadd i 1) (not (ieq i end)) s' -> Returns (Result-is (V nums) start end) (again s'))
+  : Returns (Result-is (V nums) start end) ((robRange-loop f nums start end).1 i s again)
+  => \let | j => natSub i start
+          | in : ltN i (alen nums) = true => leN-ltN-trans I.2 en
+          | i100 : leN i N = true => leN-of-ltN (ltN-leN-trans in B.3)
+          | t => nth nums i
+          | j<100 : ltN j N = true => leN-ltN-trans (natSub-le {i} {start}) (ltN-leN-trans in B.3)
+          | jfull : start Nat.+ j = i => plus-natSub I.1
+          | bnd => dp-bound {V nums} {start} {c} j (\lam j' q => B.1 (start Nat.+ j')
+                     (transport (\lam z => ltN (start Nat.+ j') z = true) jfull (ltN-plus-left q) `ltN-trans` in))
+          | cap : leN (c Nat.* suc j) (c Nat.* N) = true => leN-mul-r (ltN-to-leN j<100)
+          | sum-le : leN (s.2 Nat.+ t) (c Nat.* suc j) = true
+              => leN-plus (transport (\lam z => leN z (c Nat.* j) = true) (inv I.4) bnd.2) (B.1 i in)
+          | sum<B : ltN (s.2 Nat.+ t) 2147483648 = true => leN-ltN-trans (leN-trans sum-le cap) B.2
+          | sum-val : iadd s.2 t = {Nat} s.2 Nat.+ t => iadd-small (ltN-trans sum<B idp)
+          | sum-small : isNeg (iadd s.2 t) = false => small-of (transport (\lam z => ltN z 2147483648 = true) (inv sum-val) sum<B)
+          | s3-small : isNeg s.3 = false => small-of-le (transport (\lam z => leN z (c Nat.* j) = true) (inv I.5) bnd.1)
+                          (leN-ltN-trans (leN-mul-r (leN-of-ltN j<100)) B.2)
+          | tv : t = {Nat} V nums (start Nat.+ j) => pmap {Nat} {Nat} (\lam z => nth nums z) (inv jfull)
+          | curr-eq : imax s.3 (iadd s.2 t) = {Nat} (dp (V nums) start (suc j)).1
+              => imax-small s3-small sum-small *> pmap2 natMax I.5 (sum-val *> pmap2 (Nat.+) I.4 tv)
+          | j'eq : natSub (iadd i 1) start = suc j => pmap (\lam z => natSub z start) (iinc-small i100 B.4) *> natSub-suc-l I.1
+          | next : Inv (V nums) start end (iadd i 1) (not (ieq i end)) (imax s.3 (iadd s.2 t), s.3, imax s.3 (iadd s.2 t))
+              => (transport (\lam z => leN start z = true) (inv (iinc-small i100 B.4)) (leN-step I.1),
+                  \case eqN i end \as b, idp : eqN i end = b \with {
+                    | true, q => transport (\lam b => if (not b) (leN (iadd i 1) end) (eqN (iadd i 1) (suc end)) = true) (inv q)
+                        (transport (\lam z => eqN z (suc end) = true) (inv (iinc-small i100 B.4)) q)
+                    | false, q => transport (\lam b => if (not b) (leN (iadd i 1) end) (eqN (iadd i 1) (suc end)) = true) (inv q)
+                        (transport (\lam z => leN z end = true) (inv (iinc-small i100 B.4)) (ltN-to-leN (leN-neq-lt I.2 q)))
+                  },
+                  curr-eq *> pmap (\lam z => (dp (V nums) start z).1) (inv j'eq),
+                  I.5 *> pmap (\lam z => (dp (V nums) start z).2) (inv j'eq),
+                  curr-eq *> pmap (\lam z => (dp (V nums) start z).1) (inv j'eq))
+     \in returns-aGet in (ih (imax s.3 (iadd s.2 t), s.3, imax s.3 (iadd s.2 t)) next)
+
+\func robRange-dec (nums : Arr Int32) (start end : Int32) (c N : Nat) (B : Bounds nums c N) (en : ltN end (alen nums) = true)
+  (i : Int32) (s : State) (I : Inv (V nums) start end i true s)
+  : ltN (measure end (iadd i 1) (not (ieq i end))) (measure end i true) = true
+  => \let i100 : leN i N = true => leN-of-ltN (ltN-leN-trans (leN-ltN-trans I.2 en) B.3)
+     \in \case eqN i end \as b, idp : eqN i end = b \with {
+       | true, q => transport (\lam b => ltN (measure end (iadd i 1) (not b)) (suc (natSub end i)) = true) (inv q) idp
+       | false, q => transport (\lam b => ltN (measure end (iadd i 1) (not b)) (suc (natSub end i)) = true) (inv q)
+           (transport (\lam z => ltN (suc (natSub end z)) (suc (natSub end i)) = true) (inv (iinc-small i100 B.4))
+             (natSub-suc-ltN (leN-neq-lt I.2 q)))
+     }
+
+\func robRange-ok (f : Nat) (nums : Arr Int32) (start end : Int32) (c N : Nat) (B : Bounds nums c N)
+  (se : leN start end = true) (en : ltN end (alen nums) = true) (enough : ltN (suc (natSub end start)) f = true)
+  : Returns (Result-is (V nums) start end) (Solution.robRange (suc f) mkSolution nums start end)
+  => \let | end100 : leN end N = true => leN-of-ltN (ltN-leN-trans en B.3)
+          | ile-true : ile start end = true => ile-small (small-of-le (leN-trans se end100) B.4) (small-of-le end100 B.4) *> se
+          | start-inv : Inv (V nums) start end start (ile start end) (0, 0, 0)
+              => (leN-refl {start},
+                  transport (\lam b => if b (leN start end) (eqN start (suc end)) = true) (inv ile-true) se,
+                  inv (pmap (\lam z => (dp (V nums) start z).1) (natSub-self {start})),
+                  inv (pmap (\lam z => (dp (V nums) start z).2) (natSub-self {start})),
+                  inv (pmap (\lam z => (dp (V nums) start z).1) (natSub-self {start})))
+     \in returns-eq (inv (robRange-loop f nums start end).3)
+       (forR-returns {State} {Int32} (Inv (V nums) start end) (Result-is (V nums) start end) (measure end)
+          {end} {1} {(robRange-loop f nums start end).1} {(robRange-loop f nums start end).2}
+          (\lam i s again I ih => robRange-step f nums start end c N B en i s again I ih)
+          (\lam i s I => robRange-dec nums start end c N B en i s I)
+          (\lam i s I => returns-pure (I.3 *> pmap (\lam z => (dp (V nums) start (natSub z start)).1) (eqN-eq I.2)))
+          f start (ile start end) (0, 0, 0) start-inv
+          (transport (\lam b => ltN (measure end start b) f = true) (inv ile-true) enough))
+
+-- The answer
+
+-- | The programme over at most `N` houses stays below 2^31.
+\func dp-small (nums : Arr Int32) (c N : Nat) (B : Bounds nums c N) (s k : Nat) (kN : leN k N = true)
+  (inside : \Pi (j : Nat) -> ltN j k = true -> ltN (s Nat.+ j) (alen nums) = true)
+  : ltN (dp (V nums) s k).1 2147483648 = true
+  => leN-ltN-trans (leN-trans (dp-bound {V nums} {s} {c} k (\lam j q => B.1 (s Nat.+ j) (inside j q))).1 (leN-mul-r kN)) B.2
+
+-- | The loot of a choice, as a natural number.
+\func loot-nat (nums : Arr Int32) (inp : Input nums) (c : Nat -> Bool) : loot nums c = pos (segLoot (V nums) c 0 (alen nums))
+  => sumBelow-nat (\lam i q => if-cases {_} {\lam z => z = pos (seg (V nums) c 0 i)} (c i) {toZ (nth nums i)} {pos 0}
+       (\lam t => toZ-small (between-nat {1000} {nth nums i} (inp.3 i q)).1 *> inv (pmap pos (seg-true (V nums) c 0 i t)))
+       (\lam f => inv (pmap pos (seg-false (V nums) c 0 i f))))
+
+\func le-answer {x : Int} {a : Nat} {r : Int32} (lx : x = pos a) (rs : isNeg r = false) (le : leN a r = true) : (x <=Z toZ r) = true
+  => transport (\lam z => (z <=Z toZ r) = true) (inv lx) (transport (\lam z => (pos a <=Z z) = true) (inv (toZ-small rs)) (pos-le-intro le))
+
+-- | One house: rob it.
+\func answer-one (nums : Arr Int32) (inp : Input nums) (e : alen nums = 1) : Answer nums (nth nums 0)
+  => \let | in0 : ltN 0 (alen nums) = true => transport (\lam z => ltN 0 z = true) (inv e) idp
+          | rs : isNeg (nth nums 0) = false => (between-nat {1000} {nth nums 0} (inp.3 0 in0)).1
+          | one (c : Nat -> Bool) : segLoot (V nums) c 0 (alen nums) = seg (V nums) c 0 0 => pmap (segLoot (V nums) c 0) e
+     \in (\lam c _ => le-answer (loot-nat nums inp c *> pmap pos (one c)) rs (seg-le (V nums) c 0 0),
+          (\lam _ => true,
+           (\lam i q => absurd (false/=true (inv (ltN-0-right {i}) *> transport (\lam z => ltN (suc i) z = true) e q)),
+            \lam q => absurd (false/=true (transport (\lam z => leN 2 z = true) e q))),
+           loot-nat nums inp (\lam _ => true) *> pmap pos (one (\lam _ => true)) *> inv (toZ-small rs)))
+
+-- | Two or more houses: the better of the rows without the last and without the first house.
+\func answer-two (nums : Arr Int32) (inp : Input nums) (m : Nat) (e : alen nums = suc (suc m)) (r : Int32)
+  (rv : r = {Nat} natMax (dp (V nums) 0 (suc m)).1 (dp (V nums) 1 (suc m)).1) (rs : isNeg r = false) : Answer nums r
+  => \let | v => V nums
+          | A => (dp v 0 (suc m)).1
+          | Bv => (dp v 1 (suc m)).1
+          | lootE (c : Nat -> Bool) : loot nums c = pos (segLoot v c 0 (suc (suc m)))
+              => loot-nat nums inp c *> pmap (\lam n => pos (segLoot v c 0 n)) e
+          | shiftE (c : Nat -> Bool) : segLoot v c 0 (suc (suc m)) = seg v c 0 0 Nat.+ segLoot v c 1 (suc m) => natSum-shift {suc m} {seg v c 0}
+          | upper (c : Nat -> Bool) (al : Allowed (suc (suc m)) c) : leN (segLoot v c 0 (suc (suc m))) (natMax A Bv) = true
+              => \case c (suc m) \as b, idp : c (suc m) = b \with {
+                | false, q => transport (\lam z => leN (segLoot v c 0 (suc m) Nat.+ z) (natMax A Bv) = true) (inv (seg-false v c 0 (suc m) q))
+                    (leN-trans (dp-upper v c 0 (suc m) (\lam j qj => al.1 j (ltN-step qj))) natMax-ge-l)
+                | true, q =>
+                  \let c0 : c 0 = false => not-and-elim-r (al.2 (leN-0 {m})) q
+                  \in transport (\lam z => leN z (natMax A Bv) = true) (inv (shiftE c))
+                       (transport (\lam z => leN (z Nat.+ segLoot v c 1 (suc m)) (natMax A Bv) = true) (inv (seg-false v c 0 0 c0))
+                         (leN-trans (dp-upper v c 1 (suc m) (\lam j qj => al.1 (suc j) qj)) natMax-ge-r))
+              }
+     \in (\lam c al => le-answer (lootE c) rs (transport (\lam z => leN (segLoot v c 0 (suc (suc m))) z = true) (inv rv)
+                         (upper c (transport (\lam n => Allowed n c) e al))),
+          ltN-cases {\Sigma (robbed : Nat -> Bool) (Allowed (alen nums) robbed) (loot nums robbed = toZ r)} A Bv
+            (\lam lt =>
+              \let | w => wp-ok v 1 (suc m)
+                   | c => (wp v 1 (suc m)).1
+                   | c0 : c 0 = false => w.3 0 idp
+              \in (c,
+                   transport (\lam n => Allowed n c) (inv e)
+                     (\lam i q => \case \elim i, q \with {
+                        | 0, q => not-and-false-l c0
+                        | suc i, q => w.5 i q
+                      },
+                      \lam _ => not-and-false-l c0),
+                   lootE c *> pmap pos (shiftE c *> pmap (Nat.+ segLoot v c 1 (suc m)) (seg-false v c 0 0 c0) *> w.7)
+                     *> inv (toZ-small rs *> pmap pos (rv *> natMax-eq-r (leN-of-ltN lt)))))
+            (\lam ge =>
+              \let | w => wp-ok v 0 (suc m)
+                   | c => (wp v 0 (suc m)).1
+                   | out : c (suc m) = false => w.1 (suc m) (leN-refl {suc m})
+              \in (c,
+                   transport (\lam n => Allowed n c) (inv e)
+                     (\lam i q => ltN-cases (suc i) (suc m) (\lam lt => w.5 i lt) (\lam ge' => not-and-false-r (w.1 (suc i) ge')),
+                      \lam _ => not-and-false-r out),
+                   lootE c *> pmap pos (pmap (segLoot v c 0 (suc m) Nat.+) (seg-false v c 0 (suc m) out) *> w.7)
+                     *> inv (toZ-small rs *> pmap pos (rv *> natMax-eq-l ge)))))
+
+-- | `rob` by its shape: the empty check, the check for one house, and the two programmes.
+\func rob-unfold (f : Nat) (nums : Arr Int32)
+  : \Sigma (one : Result Int32) (two : Result Int32)
+           (Solution.rob (suc f) mkSolution nums = if (aIsEmpty nums) (pureR {Int32} 0) (if (ieq (aSize nums) 1) one two))
+  => (_, _, idp)
+
+\func rob-one (nums : Arr Int32) (inp : Input nums) (size : aSize nums = {Nat} alen nums) (e : alen nums = 1)
+  : Returns (Answer nums) (Solution.rob (suc (suc (suc (alen nums)))) mkSolution nums)
+  => returns-eq (inv (rob-unfold (suc (suc (alen nums))) nums).3)
+       (returns-if-false {Int32} {Answer nums} {aIsEmpty nums} {pureR 0} (pmap (\lam z => eqN z 0) (size *> e))
+         (returns-if-true {Int32} {Answer nums} {ieq (aSize nums) 1} (pmap (\lam z => eqN z 1) (size *> e))
+           (returns-aGet {Int32} {Int32} {Answer nums} {nums} {0} {\lam t => pureR t} (transport (\lam z => ltN 0 z = true) (inv e) idp)
+             (returns-pure (answer-one nums inp e)))))
+
+\func rob-two (nums : Arr Int32) (inp : Input nums) (B : Bounds nums 1000 100) (size : aSize nums = {Nat} alen nums)
+  (m : Nat) (e : alen nums = suc (suc m))
+  : Returns (Answer nums) (Solution.rob (suc (suc (suc (alen nums)))) mkSolution nums)
+  => \let | sz : aSize nums = {Nat} suc (suc m) => size *> e
+          | end1 => isub (aSize nums) 2
+          | end2 => isub (aSize nums) 1
+          | ev1 : end1 = {Nat} m => isub-small {aSize nums} {2} (transport (\lam z => leN 2 z = true) (inv sz) (leN-0 {m}))
+                                     *> pmap (\lam z => natSub z 2) sz *> natSub-0 {m}
+          | ev2 : end2 = {Nat} suc m => isub-small {aSize nums} {1} (transport (\lam z => leN 1 z = true) (inv sz) (leN-0 {suc m}))
+                                         *> pmap (\lam z => natSub z 1) sz
+          | ltn (x : Nat) (p : ltN x (suc (suc m)) = true) : ltN x (alen nums) = true => transport (\lam z => ltN x z = true) (inv e) p
+          | en1 : ltN end1 (alen nums) = true => transport (\lam z => ltN z (alen nums) = true) (inv ev1) (ltn m (ltN-trans (ltN-suc m) (ltN-suc (suc m))))
+          | en2 : ltN end2 (alen nums) = true => transport (\lam z => ltN z (alen nums) = true) (inv ev2) (ltn (suc m) (ltN-suc (suc m)))
+          | R1 => robRange-ok (suc (alen nums)) nums 0 end1 1000 100 B (leN-0 {end1}) en1
+                    (transport (\lam z => ltN z (alen nums) = true) (inv (natSub-0 {end1})) en1)
+          | R2 => robRange-ok (suc (alen nums)) nums 1 end2 1000 100 B
+                    (transport (\lam z => leN 1 z = true) (inv ev2) (leN-0 {m})) en2 (leN-ltN-trans (natSub-le {end2} {1}) en2)
+          | kN : leN (suc m) 100 = true => leN-trans {suc m} {suc (suc m)} {100} (leN-suc {suc m}) (transport (\lam z => leN z 100 = true) e inp.2)
+          | A<B : ltN (dp (V nums) 0 (suc m)).1 2147483648 = true
+              => dp-small nums 1000 100 B 0 (suc m) kN (\lam j q => ltn j (ltN-step q))
+          | B<B : ltN (dp (V nums) 1 (suc m)).1 2147483648 = true
+              => dp-small nums 1000 100 B 1 (suc m) kN (\lam j q => ltn (suc j) q)
+          | r1v : R1.1 = {Nat} (dp (V nums) 0 (suc m)).1 => R1.3 *> pmap (\lam z => (dp (V nums) 0 (suc z)).1) ev1
+          | r2v : R2.1 = {Nat} (dp (V nums) 1 (suc m)).1 => R2.3 *> pmap (\lam z => (dp (V nums) 1 z).1) (natSub-0 {end2} *> ev2)
+          | s1 : isNeg R1.1 = false => small-of (transport (\lam z => ltN z 2147483648 = true) (inv r1v) A<B)
+          | s2 : isNeg R2.1 = false => small-of (transport (\lam z => ltN z 2147483648 = true) (inv r2v) B<B)
+          | rv : imax R1.1 R2.1 = {Nat} natMax (dp (V nums) 0 (suc m)).1 (dp (V nums) 1 (suc m)).1
+              => imax-small s1 s2 *> pmap2 natMax r1v r2v
+          | rs : isNeg (imax R1.1 R2.1) = false
+              => small-of (transport (\lam z => ltN z 2147483648 = true) (inv rv) (ltN-natMax A<B B<B))
+     \in returns-if-false (pmap (\lam z => eqN z 0) sz)
+          (returns-if-false (pmap (\lam z => eqN z 1) sz)
+            (returns-bind R1.2 (returns-bind R2.2 (returns-pure (answer-two nums inp m e (imax R1.1 R2.1) rv rs)))))
+
+\func rob-ok (nums : Arr Int32) (inp : Input nums) : Returns (Answer nums) (Solution.rob (suc (suc (suc (alen nums)))) mkSolution nums)
+  => \let | B : Bounds nums 1000 100 => (\lam i q => (between-nat {1000} {nth nums i} (inp.3 i q)).2, idp, inp.2, idp)
+          | size : aSize nums = {Nat} alen nums => aSize-small (leN-ltN-trans inp.2 idp)
+     \in \case alen nums \as n, idp : alen nums = n \with {
+       | 0, e => absurd (false/=true (transport (\lam z => leN 1 z = true) e inp.1))
+       | 1, e => rob-one nums inp size e
+       | suc (suc m), e => rob-two nums inp B size m e
+     }
+
+\func statement-proof : statement
+  => \lam nums inp => \let R => rob-ok nums inp \in (R.1, (suc (suc (suc (alen nums))), R.2), R.3)
+

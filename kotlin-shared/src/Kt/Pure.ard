@@ -66,10 +66,12 @@
   | arr d _ es => maybe d (\lam x => x) (tget es (suc i))
 
 -- | `xs[i]`. The unsigned representation of a negative index is at least 2^31, above every length.
-\func aGet {A : \Type} (xs : Arr A) (i : Int32) : Result A => \case ltN i (alen xs) \with {
+-- The bounds check goes through the named `aGetIf`, so that proofs can rewrite its outcome.
+\func aGet {A : \Type} (xs : Arr A) (i : Int32) : Result A => aGetIf xs i (ltN i (alen xs))
+
+\func aGetIf {A : \Type} (xs : Arr A) (i : Int32) (inBounds : Bool) : Result A \elim inBounds
   | true => rOk (nth xs i)
   | false => rThrown ArrayIndexOutOfBoundsException
-}
 
 \func aSize {A : \Type} (xs : Arr A) : Int32 => alen xs Nat.mod 4294967296
 \func aIsEmpty {A : \Type} (xs : Arr A) : Bool => ieq (aSize xs) 0

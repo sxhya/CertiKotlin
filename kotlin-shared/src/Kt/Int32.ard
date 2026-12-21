@@ -11,7 +11,11 @@
 \func neg32 (n : Nat) : Int32 => natSub 4294967296 (n Nat.mod 4294967296) Nat.mod 4294967296
 
 \func iadd (a b : Int32) : Int32 => (a Nat.+ b) Nat.mod 4294967296
-\func isub (a b : Int32) : Int32 => (a Nat.+ natSub 4294967296 b) Nat.mod 4294967296
+-- | `a - b` modulo 2^32, by cases on `b <= a` rather than as `(a + (2^32 - b)) mod 2^32`: with a
+-- known `b` and an unknown `a` (in proofs) the latter is a sum of a variable and a literal near
+-- 2^32, which Arend unfolds one `suc` at a time when it evaluates it.
+\func isub (a b : Int32) : Int32
+  => if (leN b a) (natSub a b Nat.mod 4294967296) (natSub 4294967296 (natSub b a) Nat.mod 4294967296)
 \func imul (a b : Int32) : Int32 => (a Nat.* b) Nat.mod 4294967296
 \func ineg (a : Int32) : Int32 => natSub 4294967296 a Nat.mod 4294967296
 \func iinc (a : Int32) : Int32 => iadd a 1
@@ -63,7 +67,8 @@
 \func cge (a b : Char16) : Bool => leN b a
 
 -- | `Char - Char : Int`.
-\func csub (a b : Char16) : Int32 => (a Nat.+ natSub 4294967296 b) Nat.mod 4294967296
+\func csub (a b : Char16) : Int32
+  => if (leN b a) (natSub a b Nat.mod 4294967296) (natSub 4294967296 (natSub b a) Nat.mod 4294967296)
 
 -- | `Char + Int` and `Char - Int` wrap modulo 2^16.
 \func cplus (c : Char16) (i : Int32) : Char16 => (c Nat.+ i) Nat.mod 65536

@@ -10,7 +10,7 @@ evaluation) and where its specifications are proved.
 | [`kotlin-shared/`](kotlin-shared/README.md) | the Arend library generated code runs on: Kotlin's semantics for the subset |
 | [`samples/`](samples/README.md) | 30 algorithmic problems with Kotlin solutions and tests; specifications for the 7 that translate |
 | `samples/kt2ard-samples/` | kt2ard's output for the samples (generated, kept in the repository so proofs can be written against it) |
-| `samples/proofs/` | hand-written Arend proofs: 016 and 017 are proved |
+| `samples/proofs/` | hand-written Arend proofs: 005, 009, 016, 017 and 030 are proved |
 
 Plans and design notes: [`samples/SUBSET.md`](samples/SUBSET.md) (the Kotlin subset),
 [`samples/AREND_PLAN.md`](samples/AREND_PLAN.md) (its semantics),

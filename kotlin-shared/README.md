@@ -16,6 +16,8 @@ arend-lib, `Bool`, `Maybe` and `Empty`, are copied into `Kt.Base`.
 | `Kt.Stdlib` | models of stdlib functions that are more than one primitive operation |
 | `Kt.Run` | `run` from the empty heap, `sameResult` for tests |
 | `Kt.Lemmas` | for proofs of contracts: paths (`pmap`, `transport`, `inv`, `*>`, from arend-lib), the steps through runs that kt2ard's generated proofs use (`ok-inj`, `bind-inv`, `if-true`/`if-false`, `getInt-step`, `getRef-step`, `smartCast-step`/`-known`, `notNull-step`/`-known`, `ok-end`, `ok-heap`, `heap-subst`, `bind-inline` for inlined calls, and for `Result` `bindR-inv`, `ifR-true`/`ifR-false`, `smartCastR-step`/`-known`, `notNullR-step`/`-known`, `okR-end`, `notOkR`, `bindR-inline`), the steps of termination proofs (`okR-leaf`, `okR-of`, `bindR-ok`, `ltN-below`), facts for measures (`ltN-suc`, `ltN-step`, `ltN-plus-l`, `ltN-plus-r`), booleans, transitivity of signed `<`, `allValues` |
+| `Kt.Arith` | arithmetic for proofs, all with natively computed comparisons: the order of `Nat` (`ltN`/`leN` lemmas), `natSub`, `natMax`/`natMin`, `Nat.mod`, what `iadd`, `isub`, `imul`, `imax`, `imin`, `ilt` and `toZ` compute on `Int32` values below 2^31 (`iadd-small`, `isub-neg`, ...), the specifications' integers on non-negative values (`pos-le`, `maxZ0-sub`, `minZ-pos`, `sumBelow-nat`), sums (`natSum`), and `between-nat` |
+| `Kt.Loops` | total correctness of code without a heap: `Returns P m` (`m` returns a value satisfying `P`), steps through `if`, `>>=R` and in-bounds `aGet`, and induction for `while` loops (`loopR-returns`) and `for` loops (`forR-returns`) with an invariant and a measure |
 | `Kt.Spec` | the vocabulary of specifications: reading arrays and fields from a heap, unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, `productBelow`), binary trees in the heap (`TreeAt`, `Reach`, `Child`), `Or` (from arend-lib) |
 
 `Kt.Base` also makes a `Bool` usable as a type, meaning "is `true`" (a `\use \coerce`), so that
@@ -62,6 +64,11 @@ memoises. Measured rules, which the library follows (`Kt.Trie` has the details):
   signed `<` used to shift both sides by 2^31, and a proof that only had to unify a comparison ran
   out of 8 GB. `ilt` now decides by the signs first and does no arithmetic on its arguments. The
   same will matter for `iadd` and friends once proofs reason about arithmetic.
+
+- No sum of an unknown number and a large literal is ever formed: Arend compares and evaluates such
+  a sum by unfolding the literal one `suc` at a time, so `x + 4294967294` does not terminate.
+  `isub` and `csub` therefore compute `a - b` by cases on `b <= a` rather than as
+  `(a + (2^32 - b)) mod 2^32`, and proofs keep bounds such as `c * N` as variables until the end.
 
 With these rules the sample tests take well under 100 ms each. Heap-heavy programs still grow
 superlinearly, at about 1 ms per heap operation at a thousand operations, so large inputs belong

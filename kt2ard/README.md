@@ -274,8 +274,34 @@ statements from those (`samples/proofs/src/problems/p016_validate_binary_search_
   excludes. The rest follow from lemmas about nodes and values: which subtree a node is in is
   decidable by looking for its value, and with unique values no value is in both subtrees.
 
-The other five have only their statements, with no contracts and so no goals yet: 009 calls a
-helper with a loop, 019's entry point is of tier 1, and 004, 005 and 030 use loops.
+**005, 009 and 030 are proved** without contracts or generated goals, since goal generation does
+not support loops yet: each `statement` is proved directly, as total correctness, with kotlin-shared's
+`Kt.Loops` and `Kt.Arith`. A proof walks forward through the generated code (`returns-if`,
+`returns-aGet`, ...) and proves each loop by induction with an invariant and a measure
+(`loopR-returns`, `forR-returns`). The code a lemma is about is read off the goal; where Arend checks
+an argument before it knows the goal, a helper states only the shape of the call (`loop-unfold`:
+`trap (suc f) ... = loopR f (neg32 1, 0, 0, neg32 1, aLastIndex height) _`) and `idp` fills in the
+rest. Arithmetic is on natural numbers: `Kt.Arith` says what `iadd`, `isub`, `imul`, `imax` and
+`imin` compute on values below 2^31, and what `maxZ`, `minZ`, `-Z` and `sumBelow` of the
+specifications are on non-negative values.
+
+- **009.** `robRange` is the dynamic programme `dp` for houses in a row: after `j` houses it holds
+  the best loot and the best loot without the last house. No choice without adjacent houses beats
+  it (`dp-upper`), and `wp` builds one that achieves it. On the circle a choice leaves out the
+  first or the last house, so it is a choice in one of the two rows `rob` runs the programme on.
+- **005.** The invariant: every pair of lines not both inside `[lo, hi]` holds at most `maxArea`,
+  and `maxArea` is 0 or the area of a pair. A pair with the lower of the two current lines and a
+  line inside is no wider and no higher than the pair just measured.
+- **030.** With `L i` and `R i` the tallest bar up to and from `i`, the invariant is that both
+  pointers' maxima are at most the taller of the two current bars, and that `volume` is the water
+  of the bars outside `(l, r)`. The pointer at the lower bar moves, and the water the code adds for
+  the bar it reaches is that bar's water (`counted-left`, `counted-right`).
+
+Values stay small: the bounds of the specification (at most 100 houses of 1000, 100000 lines of
+10000, 20000 bars of 100000) keep every sum and product below 2^31, so no operation wraps.
+
+004 and 019 have only their statements: 004 fills an array it allocates and 019's entry point
+allocates one too (tier 1), which neither goal generation nor `Kt.Loops` supports yet.
 
 ## Usage
 
