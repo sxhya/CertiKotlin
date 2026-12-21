@@ -30,6 +30,7 @@
 \func Answer (height : Arr Int32) (result : Int32) : \Type =>
   toZ result = sumBelow (alen height) (water height)
 
--- The statement: on every input that problem.md allows, what `trap` returns is an answer.
+-- The statement: on every input that problem.md allows, `trap` returns an answer.
 \func statement : \Type =>
-  \Pi (height : Arr Int32) -> Input height -> \Pi {result : Int32} -> Solution.trap-returns height result -> Answer height result
+  \Pi (height : Arr Int32) -> Input height
+    -> \Sigma (result : Int32) (Solution.trap-returns height result) (Answer height result)

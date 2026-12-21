@@ -59,6 +59,8 @@
   \Sigma (\Pi (xs : Array (Array Bool)) -> IsPath root xs -> pathSum root xs <=Z toZ result)
          (\Sigma (xs : Array (Array Bool)) (IsPath root xs) (pathSum root xs = toZ result))
 
--- The statement: on every input that problem.md allows, what `maxPathSum` returns is an answer.
+-- The statement: on every input that problem.md allows, `maxPathSum` returns an answer. It recurses
+-- as deep as the tree, so on the JVM it needs a stack that deep (SUBSET.md 13.8).
 \func statement : \Type =>
-  \Pi (root : Maybe TreeNode) -> Input root -> \Pi {result : Int32} -> Solution.maxPathSum-returns root result -> Answer root result
+  \Pi (root : Maybe TreeNode) -> Input root
+    -> \Sigma (result : Int32) (Solution.maxPathSum-returns root result) (Answer root result)

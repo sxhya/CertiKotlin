@@ -349,7 +349,10 @@ classes, and nullable versions of those. Nothing can change an instance, and not
 identity: `==` and `===` on instances of value classes are outside the subset, since Kotlin compares
 them by reference. (For a `data class` with these properties, `==` is structural and could be
 allowed; it is not translated yet.) An instance is then a value, and a checker can treat a value
-class as an inductive type.
+class as an inductive type. The price is that a specification cannot tell an instance from an
+equal copy: a function that is to return a node of a tree satisfies its specification just as well
+by returning a new node with the same value and children. Since nothing in the subset can observe
+identity, the difference shows only outside it.
 
 A function's **effect tier** is what it changes that its caller can see:
 
@@ -372,6 +375,23 @@ build each node with its children instead of assigning them after construction. 
 `016`, `017` and `030` are of tier 0; `004` and `019`'s `maxPathSum` are of tier 1; `019`'s `maxGain`,
 which changes its `best` argument, is of tier 2. Among the others, `012`, `024` and `025` change their
 input grid or board in place (tier 2), and `013` builds a mutable, cyclic graph of `Node`s.
+
+### 13.8 Recursion depth
+
+The JVM gives each thread a fixed stack, 512 KB to 1 MB by default, so deep recursion ends in
+`StackOverflowError`. The subset does not bound recursion: a checker models a call as taking a unit of
+some resource that a run may have arbitrarily much of (kt2ard's fuel), so a program that is correct
+in the model can overflow the stack on the JVM. Statements that say how deep a function recurses
+make the requirement explicit. 016's and 017's say their solutions return within `nodeCount root +
+2` and `nodeCount root + 1` nested calls (kt2ard's `f-returns-in`, whose fuel bounds the nesting of
+calls and loop iterations). Their constraints allow 10^4 and 10^5 nodes, and a tree can be a
+chain, so on the JVM they need a larger stack than the default (`-Xss`). With the default stack on
+OpenJDK 21, 016 overflowed on a chain of 10,000 nodes, its largest input, and 017 on chains of 10,000
+to 20,000 nodes, far below its largest; the exact depth depends on how much of the code the JIT has
+compiled.
+
+**Corpus:** recursion is as deep as the input tree in `016`–`020` and as deep as the search in
+`021`–`025`; `012`'s flood fill is as deep as an island is large.
 
 ## Appendix: quick feature → problem lookup
 

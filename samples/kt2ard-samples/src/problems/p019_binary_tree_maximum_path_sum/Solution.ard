@@ -35,9 +35,13 @@
           pure {Int32} t'2)))
         )
 
+    -- `Solution().maxPathSum(root)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func maxPathSum-returns-in (fuel : Nat) (root : Maybe TreeNode) (result : Int32) : \Type =>
+      Solution.maxPathSum fuel mkSolution root = rOk result
+
     -- `Solution().maxPathSum(root)` returns `result` (given enough fuel).
     \func maxPathSum-returns (root : Maybe TreeNode) (result : Int32) : \Type =>
-      \Sigma (fuel : Nat) (Solution.maxPathSum fuel mkSolution root = rOk result)
+      \Sigma (fuel : Nat) (maxPathSum-returns-in fuel root result)
 
     -- Solution.maxGain: tier 2 (may change best)
     \func maxGain (fuel : Nat) (this : Solution) (node : Maybe TreeNode) (best : Ref) : KM Int32 \elim fuel
@@ -57,7 +61,12 @@
           pure {Int32} (iadd (TreeNode.val t'7) (imax left' right'))))))))))
         )
 
+    -- `Solution().maxGain(node, best)`, run from `heap`, returns `result` and leaves `heap'`, with at most `fuel` nested
+    -- calls and loop iterations.
+    \func maxGain-returns-in (fuel : Nat) (node : Maybe TreeNode) (best : Ref) (heap : Heap) (result : Int32) (heap' : Heap) : \Type =>
+      Solution.maxGain fuel mkSolution node best heap = ok result heap'
+
     -- `Solution().maxGain(node, best)`, run from `heap`, returns `result` and leaves `heap'` (given enough fuel).
     \func maxGain-returns (node : Maybe TreeNode) (best : Ref) (heap : Heap) (result : Int32) (heap' : Heap) : \Type =>
-      \Sigma (fuel : Nat) (Solution.maxGain fuel mkSolution node best heap = ok result heap')
+      \Sigma (fuel : Nat) (maxGain-returns-in fuel node best heap result heap')
   }

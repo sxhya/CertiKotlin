@@ -33,17 +33,22 @@
 \func Answer (root : Maybe TreeNode) (result : Bool) : \Type =>
   result = validBST root
 
--- The statement: on every input that problem.md allows, what `isValidBST` returns is an answer.
+-- The statement: on every input that problem.md allows, `isValidBST` returns an answer. It does so with
+-- at most `nodeCount root + 2` nested calls, which is how deep its stack grows (see SUBSET.md 13.8).
 \func statement : \Type =>
-  \Pi (root : Maybe TreeNode) -> Input root -> \Pi {result : Bool} -> Solution.isValidBST-returns root result -> Answer root result
+  \Pi (root : Maybe TreeNode) -> Input root
+    -> \Sigma (result : Bool) (Solution.isValidBST-returns-in (nodeCount root Nat.+ 2) root result) (Answer root result)
 
 -- Contracts, the interface kt2ard generates proof goals from (in SolutionGoals). The one of the
--- entry function is the statement; the helper's holds for every call, recursive ones included, so
--- it speaks of any bounds.
+-- entry function is the statement's; the helper's holds for every call, recursive ones included, so
+-- it speaks of any bounds. The measures bound the depth of nested calls, for termination: each call
+-- has a smaller measure than its caller.
 
 \func isValidBST-pre (root : Maybe TreeNode) : \Type => Input root
 
 \func isValidBST-post (root : Maybe TreeNode) (result : Bool) : \Type => Answer root result
+
+\func isValidBST-measure (root : Maybe TreeNode) : Nat => suc (nodeCount root)
 
 -- For the helper: the tree is a BST whose values all lie strictly between the bounds `lo` and `hi`
 -- (a missing bound always holds).
@@ -63,3 +68,5 @@
 -- the tree is a BST within the bounds.
 \func isValidBST'2-post (node : Maybe TreeNode) (left right : Maybe Int32) (result : Bool) : \Type =>
   result = bstIn left right node
+
+\func isValidBST'2-measure (node : Maybe TreeNode) (left right : Maybe Int32) : Nat => nodeCount node

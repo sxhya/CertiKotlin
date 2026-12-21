@@ -22,6 +22,7 @@
   \Sigma (\Pi (i j : Nat) -> ltN i (alen heights) -> ltN j (alen heights) -> not (eqN i j) -> area heights i j <=Z toZ result)
          (\Sigma (i j : Nat) (ltN i (alen heights)) (ltN j (alen heights)) (not (eqN i j)) (area heights i j = toZ result))
 
--- The statement: on every input that problem.md allows, what `maxArea` returns is an answer.
+-- The statement: on every input that problem.md allows, `maxArea` returns an answer.
 \func statement : \Type =>
-  \Pi (heights : Arr Int32) -> Input heights -> \Pi {result : Int32} -> Solution.maxArea-returns heights result -> Answer heights result
+  \Pi (heights : Arr Int32) -> Input heights
+    -> \Sigma (result : Int32) (Solution.maxArea-returns heights result) (Answer heights result)

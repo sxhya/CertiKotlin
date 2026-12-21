@@ -68,7 +68,11 @@
           ))
         )
 
+    -- `Solution().lowestCommonAncestor(root, p, q)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func lowestCommonAncestor-returns-in (fuel : Nat) (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode) (result : Maybe TreeNode) : \Type =>
+      Solution.lowestCommonAncestor fuel mkSolution root p q = rOk result
+
     -- `Solution().lowestCommonAncestor(root, p, q)` returns `result` (given enough fuel).
     \func lowestCommonAncestor-returns (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode) (result : Maybe TreeNode) : \Type =>
-      \Sigma (fuel : Nat) (Solution.lowestCommonAncestor fuel mkSolution root p q = rOk result)
+      \Sigma (fuel : Nat) (lowestCommonAncestor-returns-in fuel root p q result)
   }

@@ -257,6 +257,52 @@
   {r a : A} (call : m = rOk r) (end : rOk a = rOk r) : k a = rOk result
   => transport (\lam m' => (m' >>=R k) = rOk result) (call *> inv end) e
 
+-- Termination
+--
+-- kt2ard proves that a function returns by stepping through any run of it, `e : code = o`, with the
+-- lemmas above (which hold for any outcome `o`), down to `isOkR o = true`.
+
+-- | A run that ended in a return returned.
+\func okR-leaf {A : \Type} {v : A} {o : Result A} (e : rOk v = o) : isOkR o = true => inv (pmap isOkR e)
+
+-- | A computation whose run returns returns a value.
+\func okR-of {A : \Type} {m : Result A} (p : isOkR m = true) : \Sigma (r : A) (m = rOk r) \elim m
+  | rOk a => (a, idp)
+  | rThrown _ => absurd (false/=true p)
+  | rUnsupported _ => absurd (false/=true p)
+  | rOutOfFuel => absurd (false/=true p)
+
+-- | A call that returned `r`: the run goes on with `k r`.
+\func bindR-ok {A B : \Type} {m : Result A} {k : A -> Result B} {o : Result B} {r : A} (run : m = rOk r) (e : (m >>=R k) = o) : k r = o
+  => transport (\lam m' => (m' >>=R k) = o) run e
+
+-- | A call with fuel `f` inside a function run with `suc f`: if the callee's measure is below the
+-- caller's, and the caller's below `suc f`, the callee's is below `f`.
+\func ltN-below {a m f : Nat} (d : ltN a m = true) (e : ltN m (suc f) = true) : ltN a f = true \elim a, m, f
+  | _, 0, _ => absurd (false/=true d)
+  | 0, suc _, 0 => absurd (false/=true e)
+  | 0, suc _, suc _ => idp
+  | suc _, suc _, 0 => absurd (false/=true e)
+  | suc a, suc m, suc f => ltN-below {a} {m} {f} d e
+
+\func ltN-suc (n : Nat) : ltN n (suc n) = true \elim n
+  | 0 => idp
+  | suc n => ltN-suc n
+
+\func ltN-step {a b : Nat} (p : ltN a b = true) : ltN a (suc b) = true \elim a, b
+  | _, 0 => absurd (false/=true p)
+  | 0, suc _ => idp
+  | suc a, suc b => ltN-step {a} {b} p
+
+-- | For measures of trees: each part is below the whole, `suc (a + b)`.
+\func ltN-plus-l (a b : Nat) : ltN a (suc (a Nat.+ b)) = true \elim b
+  | 0 => ltN-suc a
+  | suc b => ltN-step (ltN-plus-l a b)
+
+\func ltN-plus-r (a b : Nat) : ltN b (suc (a Nat.+ b)) = true \elim b
+  | 0 => idp
+  | suc b => ltN-plus-r a b
+
 -- Comparisons
 
 \func ltN-trans {x y z : Nat} (p : ltN x y = true) (q : ltN y z = true) : ltN x z = true \elim x, y, z

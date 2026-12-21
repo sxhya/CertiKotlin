@@ -137,11 +137,14 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
                     "kt2ard: ${spec.file.name} defines $name-post, but ${parts.file.name} has no function $name (Arend names: ${byName.keys.joinToString()})",
                 )
                 fns.size > 1 -> specError(spec.file, "$name-post is ambiguous: ${fns.joinToString { it.code.kotlinName }} are all named $name")
-                else -> fns.single().code.contract = Contract(name in spec.pres, attached.module.joinToString("."))
+                else -> fns.single().code.contract = Contract(name in spec.pres, attached.module.joinToString("."), name in spec.measures)
             }
         }
         for (name in spec.pres - spec.posts) {
             messageCollector.report(CompilerMessageSeverity.WARNING, "kt2ard: ${spec.file.name} defines $name-pre but no $name-post, so no contract")
+        }
+        for (name in spec.measures - spec.posts) {
+            messageCollector.report(CompilerMessageSeverity.WARNING, "kt2ard: ${spec.file.name} defines $name-measure but no $name-post, so no termination statement")
         }
     }
 
@@ -230,6 +233,19 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
                         "kt2ard: no proof goals for ${f.kotlinName}: ${r.reason}. Its contract is a single obligation.",
                     )
                     decls += ARaw(listOf("-- No proof goals for ${f.kotlinName}: ${r.reason}."))
+                }
+            }
+            if (f.contract!!.hasMeasure) {
+                decls += Contracts.terminates(f)
+                when (val r = goals.generateTermination(f)) {
+                    is GoalResult.Generated -> decls += r.decls
+                    is GoalResult.Skipped -> {
+                        messageCollector.report(
+                            CompilerMessageSeverity.WARNING,
+                            "kt2ard: no termination goals for ${f.kotlinName}: ${r.reason}. Its termination is a single obligation.",
+                        )
+                        decls += ARaw(listOf("-- No termination goals for ${f.kotlinName}: ${r.reason}."))
+                    }
                 }
             }
         }

@@ -134,12 +134,15 @@ It holds two kinds of definitions, for two purposes.
 
 - **Statements** are what is claimed about the code: any closed type, `\func name : \Type => ...`.
   They see the code through *views*. For each function `f` of a file with a specification, the
-  generated module has `f-returns x result`, "`f(x)` returns `result`, given enough fuel"; for tier 2
-  it is `f-returns x heap result heap'`. A view hides fuel, the receiver of a class without fields
-  (`Solution()`) and how outcomes are represented, so a statement reads close to Kotlin:
-  `Solution.lowestCommonAncestor-returns root p q result`. A statement can say anything Arend can:
-  problem.md's claim (`statement` in each sample), a fact about several functions, or that a call
-  always returns (`\Sigma (r : R) (f-returns x r)`), which a contract cannot.
+  generated module has `f-returns-in n x result`, "`f(x)` returns `result` with at most `n` nested
+  calls and loop iterations", and `f-returns x result`, the same for some `n`. For tier 2 they also
+  take the heaps: `f-returns x heap result heap'`. A view hides fuel, the receiver of a class without
+  fields (`Solution()`) and how outcomes are represented, so a statement reads close to Kotlin:
+  `Solution.lowestCommonAncestor-returns-in (nodeCount root Nat.+ 1) root p q result`. A statement
+  can say anything Arend can: problem.md's claim (`statement` in each sample), a fact about several
+  functions, or that a call returns, and how deep it recurses. Each sample's `statement` says that on
+  every allowed input the solution returns an answer, so a solution that loops or throws does not
+  satisfy it; 016's and 017's also bound the depth (SUBSET.md 13.8).
 - **Contracts** are the interface that proofs go through: `f-post`, and `f-pre` if there is a
   precondition, for the function whose Arend name is `f` (the second overload of `f` is `f'2`).
   They are optional; a function with one gets proof goals (below). A contract describes every call,
@@ -147,7 +150,9 @@ It holds two kinds of definitions, for two purposes.
   than what the statement needs. 017's contract covers subtrees that hold both of `p` and `q`, one
   of them or neither; its statement is only about trees that hold both, and follows from it. For a
   function that is not recursive the contract can be the statement itself (016's `isValidBST-pre`
-  is `Input`).
+  is `Input`). A contract is partial correctness; with a *measure* `f-measure`, a natural number of
+  the parameters that every call makes smaller, kt2ard also generates the statement that `f` returns
+  and goals that prove it (below).
 
 The rest of what goes in a specification:
 
@@ -193,6 +198,17 @@ The rest of what goes in a specification:
   so far: conditions, locals, join points, field reads, smart casts, `!!`, and calls to functions
   of the same kind (with or without a heap), mutual recursion excepted. A function with loops,
   writes or other library calls, or of tier 1, gets a warning and keeps only its contract.
+- **Termination.** For a function `f` of tier 0 with a contract and `f-measure`, `SolutionGoals`
+  also holds `f-terminates`: from arguments satisfying `f-pre`, `f` returns with more fuel than its
+  measure, so the measure bounds the depth of its stack. Its goals are the record
+  `f-termination-goals`, and `f-termination` proves `f-terminates` from them and the termination of
+  the functions `f` calls (which need measures too). There is a goal per call on each path: `decL`,
+  the callee's measure is below the caller's, and `tpreL`, the callee's precondition. A smart cast or
+  `!!` that a condition on the path does not show to succeed gets a goal `castL` or `nullL`, and a
+  path that throws a goal `throwL` (it is impossible). The proof steps through every run of the code,
+  `returns : <code> = o`, down to `isOkR o = true`, with the same lemmas as the contract's and
+  `okR-leaf`, `okR-of`, `bindR-ok` and `ltN-below`. Calls to functions without contracts are not
+  inlined here yet, and functions of tiers 1 and 2 are not supported yet.
 - **Proofs.** They live outside the generated code, in the Arend library
   [`samples/proofs`](../samples/proofs), one module `<package>.Proof` per problem. It depends on
   kotlin-shared and on [`samples/kt2ard-samples`](../samples/kt2ard-samples), the generated code,
@@ -206,11 +222,18 @@ The rest of what goes in a specification:
     ...
   \func isValidBST'2-proof : isValidBST'2-contract => isValidBST'2-sound helper-goals
   \func isValidBST-proof : isValidBST-contract => isValidBST-sound main-goals isValidBST'2-proof
-  \func statement-proof : statement => isValidBST-proof
+  \func isValidBST'2-t : isValidBST'2-terminates => isValidBST'2-termination helper-termination-goals
+  \func isValidBST-t : isValidBST-terminates => isValidBST-termination main-termination-goals isValidBST'2-t
+  \func statement-proof : statement => \lam root i =>
+    \let t => isValidBST-t root i (nodeCount root Nat.+ 2) (ltN-suc (nodeCount root))
+    \in (t.1, t.2, isValidBST-proof root i (nodeCount root Nat.+ 2, t.2))
   ```
-  `checkSamples` writes every statement and contract that no proof module gives a term of into
-  `Obligations.ard` as an open goal, `<name>-open : … => {?}`, and fails if a proof module has an
-  error or a goal.
+  `checkSamples` writes every statement, contract and termination statement that no proof module
+  gives a term of into `Obligations.ard` as an open goal, `<name>-open : … => {?}`. It fails if a
+  proof module has an error or a goal; if a claimed proof does not prove the obligation itself, which
+  it checks in a generated module that imports the obligation from where it is stated and the proof
+  under another name, so that a proof module cannot define its own `statement`; and if kotlin-shared,
+  a specification or a proof declares an `\axiom`.
 - **Errors.** A specification must import the generated module of exactly one of the Kotlin files,
   and a Kotlin file can have one specification. A `-post` that names no function, or a `-pre`
   without a `-post`, is a warning.
@@ -223,8 +246,8 @@ the nodes of the tree as values, which lets the same subtree occur twice. Then t
 false: in the tree 1 with the subtree [2, 3] on both sides, for `p` = 3 and `q` = 2 the code returns
 the root rather than 2. Uniqueness now counts positions (`UniqueValues`).
 
-**016 and 017 are proved**, their contracts from the generated goals and their statements from the
-contracts (`samples/proofs/src/problems/p016_validate_binary_search_tree/Proof.ard` and
+**016 and 017 are proved**: their contracts and termination from the generated goals, and their
+statements from those (`samples/proofs/src/problems/p016_validate_binary_search_tree/Proof.ard` and
 `p017_lowest_common_ancestor_of_a_binary_tree/Proof.ard`). All their functions are of tier 0 and
 `TreeNode` is a value class, so no goal mentions a heap.
 
@@ -233,6 +256,11 @@ contracts (`samples/proofs/src/problems/p016_validate_binary_search_tree/Proof.a
   each one case of `bstIn` (a bound check fails, or the result is that of the subtrees), and the
   main function's single goal is the pure lemma that `bstIn` without bounds is `validBST`, which
   uses transitivity of `<`.
+- **Termination.** Both measures are the number of nodes, so the statements bound the depth by it
+  (`nodeCount root + 2` for 016, whose entry function calls the helper, and `nodeCount root + 1`
+  for 017). The goals are that each recursive call is on a smaller tree, `ltN-plus-l`/`ltN-plus-r`,
+  and for 017 the preconditions of the recursive calls again; the smart casts are justified by the
+  conditions before them.
 - **017.** The contract requires `p` and `q` to be the only nodes with their values. It gives the
   lowest common ancestor when both are in the tree, the one that is when only one is, and null when
   neither is. Of its 32 goals, 22 are paths on which `p` or `q` is null, which the precondition
@@ -262,8 +290,10 @@ arend -L . -L samples samples/proofs              # the proofs
 3. translates `Solution.kt` and `Harness.kt`, with the problem's `Spec.ard`;
 4. writes `Tests.ard`, one theorem per case stating that the translation computes the JVM's result,
    and `Obligations.ard`, the statements and contracts without a proof in `samples/proofs`;
-5. if the `arend` CLI is installed, typechecks the generated library `samples/kt2ard-samples`, and
-   then the proof modules of the translated problems.
+5. if the `arend` CLI is installed, typechecks the generated library `samples/kt2ard-samples`, then
+   the proof modules of the translated problems, and then a generated library
+   (`kt2ard/build/samples/check`) that checks each claimed proof against its obligation; and it fails
+   on any `\axiom` in kotlin-shared, the specifications or the proofs.
 
 The generated library is written into the repository and the run lists the modules that changed,
 so a change in kt2ard's output, and in the goals proofs depend on, shows up in `git diff`. The

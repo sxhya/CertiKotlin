@@ -30,9 +30,13 @@
         Solution.isValidBST'2 fuel this root nothing nothing >>=R (\lam t =>
         pureR {Bool} t)
 
+    -- `Solution().isValidBST(root)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func isValidBST-returns-in (fuel : Nat) (root : Maybe TreeNode) (result : Bool) : \Type =>
+      Solution.isValidBST fuel mkSolution root = rOk result
+
     -- `Solution().isValidBST(root)` returns `result` (given enough fuel).
     \func isValidBST-returns (root : Maybe TreeNode) (result : Bool) : \Type =>
-      \Sigma (fuel : Nat) (Solution.isValidBST fuel mkSolution root = rOk result)
+      \Sigma (fuel : Nat) (isValidBST-returns-in fuel root result)
 
     -- Solution.isValidBST: tier 0 (changes nothing)
     \func isValidBST'2 (fuel : Nat) (this : Solution) (node : Maybe TreeNode) (left' : Maybe Int32) (right' : Maybe Int32) : Result Bool \elim fuel
@@ -67,7 +71,11 @@
           ) (k false)
         )
 
+    -- `Solution().isValidBST(node, left', right')` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func isValidBST'2-returns-in (fuel : Nat) (node : Maybe TreeNode) (left' : Maybe Int32) (right' : Maybe Int32) (result : Bool) : \Type =>
+      Solution.isValidBST'2 fuel mkSolution node left' right' = rOk result
+
     -- `Solution().isValidBST(node, left', right')` returns `result` (given enough fuel).
     \func isValidBST'2-returns (node : Maybe TreeNode) (left' : Maybe Int32) (right' : Maybe Int32) (result : Bool) : \Type =>
-      \Sigma (fuel : Nat) (Solution.isValidBST'2 fuel mkSolution node left' right' = rOk result)
+      \Sigma (fuel : Nat) (isValidBST'2-returns-in fuel node left' right' result)
   }

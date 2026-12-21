@@ -380,75 +380,106 @@
   | suc fuel =>
     \case isNothing root \as cond!, idp : isNothing root = cond! \with {
       | true, c16 =>
-        okR-end (lowestCommonAncestor-post root p q) (ifR-true returns c16) (goals.ret16 {root} {p} {q} pre c16)
+        \let e => ifR-true returns c16 \in
+        okR-end (lowestCommonAncestor-post root p q) e (goals.ret16 {root} {p} {q} pre c16)
       | false, c16 =>
-        \case smartCastR-step (ifR-false returns c16) \with {
-          | (root!, root!-is, e) =>
+        \let e => ifR-false returns c16 \in
+        \case smartCastR-step e \with {
+          | (root!, root!-is, e'1) =>
             \case isNothing p \as cond!, idp : isNothing p = cond! \with {
               | true, c17 =>
+                \let e'2 => ifR-true e'1 c17 \in
+                \let e'3 => smartCastR-known root!-is e'2 \in
                 \case isNothing q \as cond!, idp : isNothing q = cond! \with {
                   | true, c17'1 =>
-                    \case bindR-inv (smartCastR-known root!-is (ifR-true (smartCastR-known root!-is (ifR-true e c17)) c17'1)) \with {
-                      | (r19, call19, e'1) =>
+                    \let e'4 => ifR-true e'3 c17'1 \in
+                    \let e'5 => smartCastR-known root!-is e'4 \in
+                    \case bindR-inv e'5 \with {
+                      | (r19, call19, e'6) =>
                         \let r19-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.left root!) p q (goals.pre19 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1) call19 \in
-                        \case bindR-inv (smartCastR-known root!-is e'1) \with {
-                          | (r20, call20, e'2) =>
+                        \let e'7 => smartCastR-known root!-is e'6 \in
+                        \case bindR-inv e'7 \with {
+                          | (r20, call20, e'8) =>
                             \let r20-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.right root!) p q (goals.pre20 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post) call20 \in
                             \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
                               | true, c21 =>
+                                \let e'9 => ifR-true e'8 c21 \in
                                 \case not (isNothing r20) \as cond!, idp : not (isNothing r20) = cond! \with {
                                   | true, c21'1 =>
-                                    okR-end (lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true (ifR-true e'2 c21) c21'1)) (goals.ret21 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1)
+                                    \let e'10 => ifR-true e'9 c21'1 \in
+                                    \let e'11 => smartCastR-known root!-is e'10 \in
+                                    okR-end (lowestCommonAncestor-post root p q) e'11 (goals.ret21 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1)
                                   | false, c21'1 =>
+                                    \let e'10 => ifR-false e'9 c21'1 \in
                                     \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
                                       | true, c22 =>
-                                        okR-end (lowestCommonAncestor-post root p q) (ifR-true (ifR-false (ifR-true e'2 c21) c21'1) c22) (goals.ret22 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1 c22)
+                                        \let e'11 => ifR-true e'10 c22 \in
+                                        okR-end (lowestCommonAncestor-post root p q) e'11 (goals.ret22 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1 c22)
                                       | false, c22 =>
-                                        okR-end (lowestCommonAncestor-post root p q) (ifR-false (ifR-false (ifR-true e'2 c21) c21'1) c22) (goals.ret22'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1 c22)
+                                        \let e'11 => ifR-false e'10 c22 \in
+                                        okR-end (lowestCommonAncestor-post root p q) e'11 (goals.ret22'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1 c22)
                                     }
                                 }
                               | false, c21 =>
+                                \let e'9 => ifR-false e'8 c21 \in
                                 \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
                                   | true, c22 =>
-                                    okR-end (lowestCommonAncestor-post root p q) (ifR-true (ifR-false e'2 c21) c22) (goals.ret22'2 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c22)
+                                    \let e'10 => ifR-true e'9 c22 \in
+                                    okR-end (lowestCommonAncestor-post root p q) e'10 (goals.ret22'2 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c22)
                                   | false, c22 =>
-                                    okR-end (lowestCommonAncestor-post root p q) (ifR-false (ifR-false e'2 c21) c22) (goals.ret22'3 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c22)
+                                    \let e'10 => ifR-false e'9 c22 \in
+                                    okR-end (lowestCommonAncestor-post root p q) e'10 (goals.ret22'3 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c22)
                                 }
                             }
                         }
                     }
                   | false, c17'1 =>
-                    \case smartCastR-step (ifR-false (smartCastR-known root!-is (ifR-true e c17)) c17'1) \with {
-                      | (q!, q!-is, e'1) =>
+                    \let e'4 => ifR-false e'3 c17'1 \in
+                    \case smartCastR-step e'4 \with {
+                      | (q!, q!-is, e'5) =>
                         \case eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) \as cond!, idp : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = cond! \with {
                           | true, c17'2 =>
-                            okR-end (lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true e'1 c17'2)) (goals.ret17 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2)
+                            \let e'6 => ifR-true e'5 c17'2 \in
+                            \let e'7 => smartCastR-known root!-is e'6 \in
+                            okR-end (lowestCommonAncestor-post root p q) e'7 (goals.ret17 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2)
                           | false, c17'2 =>
-                            \case bindR-inv (smartCastR-known root!-is (ifR-false e'1 c17'2)) \with {
-                              | (r19, call19, e'2) =>
+                            \let e'6 => ifR-false e'5 c17'2 \in
+                            \let e'7 => smartCastR-known root!-is e'6 \in
+                            \case bindR-inv e'7 \with {
+                              | (r19, call19, e'8) =>
                                 \let r19-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.left root!) p q (goals.pre19'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2) call19 \in
-                                \case bindR-inv (smartCastR-known root!-is e'2) \with {
-                                  | (r20, call20, e'3) =>
+                                \let e'9 => smartCastR-known root!-is e'8 \in
+                                \case bindR-inv e'9 \with {
+                                  | (r20, call20, e'10) =>
                                     \let r20-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.right root!) p q (goals.pre20'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post) call20 \in
                                     \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
                                       | true, c21 =>
+                                        \let e'11 => ifR-true e'10 c21 \in
                                         \case not (isNothing r20) \as cond!, idp : not (isNothing r20) = cond! \with {
                                           | true, c21'1 =>
-                                            okR-end (lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true (ifR-true e'3 c21) c21'1)) (goals.ret21'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1)
+                                            \let e'12 => ifR-true e'11 c21'1 \in
+                                            \let e'13 => smartCastR-known root!-is e'12 \in
+                                            okR-end (lowestCommonAncestor-post root p q) e'13 (goals.ret21'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1)
                                           | false, c21'1 =>
+                                            \let e'12 => ifR-false e'11 c21'1 \in
                                             \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
                                               | true, c22 =>
-                                                okR-end (lowestCommonAncestor-post root p q) (ifR-true (ifR-false (ifR-true e'3 c21) c21'1) c22) (goals.ret22'4 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22)
+                                                \let e'13 => ifR-true e'12 c22 \in
+                                                okR-end (lowestCommonAncestor-post root p q) e'13 (goals.ret22'4 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22)
                                               | false, c22 =>
-                                                okR-end (lowestCommonAncestor-post root p q) (ifR-false (ifR-false (ifR-true e'3 c21) c21'1) c22) (goals.ret22'5 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22)
+                                                \let e'13 => ifR-false e'12 c22 \in
+                                                okR-end (lowestCommonAncestor-post root p q) e'13 (goals.ret22'5 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22)
                                             }
                                         }
                                       | false, c21 =>
+                                        \let e'11 => ifR-false e'10 c21 \in
                                         \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
                                           | true, c22 =>
-                                            okR-end (lowestCommonAncestor-post root p q) (ifR-true (ifR-false e'3 c21) c22) (goals.ret22'6 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c22)
+                                            \let e'12 => ifR-true e'11 c22 \in
+                                            okR-end (lowestCommonAncestor-post root p q) e'12 (goals.ret22'6 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c22)
                                           | false, c22 =>
-                                            okR-end (lowestCommonAncestor-post root p q) (ifR-false (ifR-false e'3 c21) c22) (goals.ret22'7 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c22)
+                                            \let e'12 => ifR-false e'11 c22 \in
+                                            okR-end (lowestCommonAncestor-post root p q) e'12 (goals.ret22'7 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c22)
                                         }
                                     }
                                 }
@@ -457,75 +488,107 @@
                     }
                 }
               | false, c17 =>
-                \case smartCastR-step (ifR-false e c17) \with {
-                  | (p!, p!-is, e'1) =>
+                \let e'2 => ifR-false e'1 c17 \in
+                \case smartCastR-step e'2 \with {
+                  | (p!, p!-is, e'3) =>
                     \case eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) \as cond!, idp : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = cond! \with {
                       | true, c17'1 =>
-                        okR-end (lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true e'1 c17'1)) (goals.ret17'1 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1)
+                        \let e'4 => ifR-true e'3 c17'1 \in
+                        \let e'5 => smartCastR-known root!-is e'4 \in
+                        okR-end (lowestCommonAncestor-post root p q) e'5 (goals.ret17'1 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1)
                       | false, c17'1 =>
+                        \let e'4 => ifR-false e'3 c17'1 \in
+                        \let e'5 => smartCastR-known root!-is e'4 \in
                         \case isNothing q \as cond!, idp : isNothing q = cond! \with {
                           | true, c17'2 =>
-                            \case bindR-inv (smartCastR-known root!-is (ifR-true (smartCastR-known root!-is (ifR-false e'1 c17'1)) c17'2)) \with {
-                              | (r19, call19, e'2) =>
+                            \let e'6 => ifR-true e'5 c17'2 \in
+                            \let e'7 => smartCastR-known root!-is e'6 \in
+                            \case bindR-inv e'7 \with {
+                              | (r19, call19, e'8) =>
                                 \let r19-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.left root!) p q (goals.pre19'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2) call19 \in
-                                \case bindR-inv (smartCastR-known root!-is e'2) \with {
-                                  | (r20, call20, e'3) =>
+                                \let e'9 => smartCastR-known root!-is e'8 \in
+                                \case bindR-inv e'9 \with {
+                                  | (r20, call20, e'10) =>
                                     \let r20-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.right root!) p q (goals.pre20'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post) call20 \in
                                     \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
                                       | true, c21 =>
+                                        \let e'11 => ifR-true e'10 c21 \in
                                         \case not (isNothing r20) \as cond!, idp : not (isNothing r20) = cond! \with {
                                           | true, c21'1 =>
-                                            okR-end (lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true (ifR-true e'3 c21) c21'1)) (goals.ret21'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1)
+                                            \let e'12 => ifR-true e'11 c21'1 \in
+                                            \let e'13 => smartCastR-known root!-is e'12 \in
+                                            okR-end (lowestCommonAncestor-post root p q) e'13 (goals.ret21'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1)
                                           | false, c21'1 =>
+                                            \let e'12 => ifR-false e'11 c21'1 \in
                                             \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
                                               | true, c22 =>
-                                                okR-end (lowestCommonAncestor-post root p q) (ifR-true (ifR-false (ifR-true e'3 c21) c21'1) c22) (goals.ret22'8 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22)
+                                                \let e'13 => ifR-true e'12 c22 \in
+                                                okR-end (lowestCommonAncestor-post root p q) e'13 (goals.ret22'8 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22)
                                               | false, c22 =>
-                                                okR-end (lowestCommonAncestor-post root p q) (ifR-false (ifR-false (ifR-true e'3 c21) c21'1) c22) (goals.ret22'9 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22)
+                                                \let e'13 => ifR-false e'12 c22 \in
+                                                okR-end (lowestCommonAncestor-post root p q) e'13 (goals.ret22'9 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22)
                                             }
                                         }
                                       | false, c21 =>
+                                        \let e'11 => ifR-false e'10 c21 \in
                                         \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
                                           | true, c22 =>
-                                            okR-end (lowestCommonAncestor-post root p q) (ifR-true (ifR-false e'3 c21) c22) (goals.ret22'10 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c22)
+                                            \let e'12 => ifR-true e'11 c22 \in
+                                            okR-end (lowestCommonAncestor-post root p q) e'12 (goals.ret22'10 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c22)
                                           | false, c22 =>
-                                            okR-end (lowestCommonAncestor-post root p q) (ifR-false (ifR-false e'3 c21) c22) (goals.ret22'11 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c22)
+                                            \let e'12 => ifR-false e'11 c22 \in
+                                            okR-end (lowestCommonAncestor-post root p q) e'12 (goals.ret22'11 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c22)
                                         }
                                     }
                                 }
                             }
                           | false, c17'2 =>
-                            \case smartCastR-step (ifR-false (smartCastR-known root!-is (ifR-false e'1 c17'1)) c17'2) \with {
-                              | (q!, q!-is, e'2) =>
+                            \let e'6 => ifR-false e'5 c17'2 \in
+                            \case smartCastR-step e'6 \with {
+                              | (q!, q!-is, e'7) =>
                                 \case eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) \as cond!, idp : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = cond! \with {
                                   | true, c17'3 =>
-                                    okR-end (lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true e'2 c17'3)) (goals.ret17'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3)
+                                    \let e'8 => ifR-true e'7 c17'3 \in
+                                    \let e'9 => smartCastR-known root!-is e'8 \in
+                                    okR-end (lowestCommonAncestor-post root p q) e'9 (goals.ret17'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3)
                                   | false, c17'3 =>
-                                    \case bindR-inv (smartCastR-known root!-is (ifR-false e'2 c17'3)) \with {
-                                      | (r19, call19, e'3) =>
+                                    \let e'8 => ifR-false e'7 c17'3 \in
+                                    \let e'9 => smartCastR-known root!-is e'8 \in
+                                    \case bindR-inv e'9 \with {
+                                      | (r19, call19, e'10) =>
                                         \let r19-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.left root!) p q (goals.pre19'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3) call19 \in
-                                        \case bindR-inv (smartCastR-known root!-is e'3) \with {
-                                          | (r20, call20, e'4) =>
+                                        \let e'11 => smartCastR-known root!-is e'10 \in
+                                        \case bindR-inv e'11 \with {
+                                          | (r20, call20, e'12) =>
                                             \let r20-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.right root!) p q (goals.pre20'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post) call20 \in
                                             \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
                                               | true, c21 =>
+                                                \let e'13 => ifR-true e'12 c21 \in
                                                 \case not (isNothing r20) \as cond!, idp : not (isNothing r20) = cond! \with {
                                                   | true, c21'1 =>
-                                                    okR-end (lowestCommonAncestor-post root p q) (smartCastR-known root!-is (ifR-true (ifR-true e'4 c21) c21'1)) (goals.ret21'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1)
+                                                    \let e'14 => ifR-true e'13 c21'1 \in
+                                                    \let e'15 => smartCastR-known root!-is e'14 \in
+                                                    okR-end (lowestCommonAncestor-post root p q) e'15 (goals.ret21'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1)
                                                   | false, c21'1 =>
+                                                    \let e'14 => ifR-false e'13 c21'1 \in
                                                     \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
                                                       | true, c22 =>
-                                                        okR-end (lowestCommonAncestor-post root p q) (ifR-true (ifR-false (ifR-true e'4 c21) c21'1) c22) (goals.ret22'12 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1 c22)
+                                                        \let e'15 => ifR-true e'14 c22 \in
+                                                        okR-end (lowestCommonAncestor-post root p q) e'15 (goals.ret22'12 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1 c22)
                                                       | false, c22 =>
-                                                        okR-end (lowestCommonAncestor-post root p q) (ifR-false (ifR-false (ifR-true e'4 c21) c21'1) c22) (goals.ret22'13 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1 c22)
+                                                        \let e'15 => ifR-false e'14 c22 \in
+                                                        okR-end (lowestCommonAncestor-post root p q) e'15 (goals.ret22'13 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1 c22)
                                                     }
                                                 }
                                               | false, c21 =>
+                                                \let e'13 => ifR-false e'12 c21 \in
                                                 \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
                                                   | true, c22 =>
-                                                    okR-end (lowestCommonAncestor-post root p q) (ifR-true (ifR-false e'4 c21) c22) (goals.ret22'14 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c22)
+                                                    \let e'14 => ifR-true e'13 c22 \in
+                                                    okR-end (lowestCommonAncestor-post root p q) e'14 (goals.ret22'14 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c22)
                                                   | false, c22 =>
-                                                    okR-end (lowestCommonAncestor-post root p q) (ifR-false (ifR-false e'4 c21) c22) (goals.ret22'15 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c22)
+                                                    \let e'14 => ifR-false e'13 c22 \in
+                                                    okR-end (lowestCommonAncestor-post root p q) e'14 (goals.ret22'15 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c22)
                                                 }
                                             }
                                         }
@@ -548,3 +611,396 @@
   (returns : Solution.lowestCommonAncestor-returns root p q result)
   : lowestCommonAncestor-post root p q result
   => lowestCommonAncestor-sound-fuel goals returns.1 root p q pre returns.2
+
+-- Termination of Solution.lowestCommonAncestor: from arguments satisfying the precondition, it returns when it may make more nested
+-- calls than `lowestCommonAncestor-measure` says (so the measure bounds the depth of its stack).
+\func lowestCommonAncestor-terminates : \Type =>
+  \Pi (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode)
+      (pre : lowestCommonAncestor-pre root p q)
+      (fuel : Nat) (enough : ltN (lowestCommonAncestor-measure root p q) fuel = true)
+  -> \Sigma (result : Maybe TreeNode) (Solution.lowestCommonAncestor-returns-in fuel root p q result)
+
+-- Termination goals of Solution.lowestCommonAncestor (Solution.kt:15): `lowestCommonAncestor-termination` proves
+-- `lowestCommonAncestor-terminates` from them. Each call needs a smaller measure (`decL`) and the callee's
+-- precondition (`tpreL`); a smart cast (`castL`) or `!!` (`nullL`) that the path does not show to
+-- succeed needs a reason, and so does a path that throws (`throwL`).
+\record lowestCommonAncestor-termination-goals
+  | tpre19 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = true)
+      (c17'1 : isNothing q = true)
+      -> lowestCommonAncestor-pre (TreeNode.left root!) p q
+  | dec19 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = true)
+      (c17'1 : isNothing q = true)
+      -> ltN (lowestCommonAncestor-measure (TreeNode.left root!) p q) (lowestCommonAncestor-measure root p q) = true
+  | tpre20 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = true)
+      (c17'1 : isNothing q = true)
+      -> lowestCommonAncestor-pre (TreeNode.right root!) p q
+  | dec20 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = true)
+      (c17'1 : isNothing q = true)
+      -> ltN (lowestCommonAncestor-measure (TreeNode.right root!) p q) (lowestCommonAncestor-measure root p q) = true
+  | tpre19'1 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = true)
+      (c17'1 : isNothing q = false)
+      {q! : TreeNode} (q!-is : q = just q!)
+      (c17'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+      -> lowestCommonAncestor-pre (TreeNode.left root!) p q
+  | dec19'1 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = true)
+      (c17'1 : isNothing q = false)
+      {q! : TreeNode} (q!-is : q = just q!)
+      (c17'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+      -> ltN (lowestCommonAncestor-measure (TreeNode.left root!) p q) (lowestCommonAncestor-measure root p q) = true
+  | tpre20'1 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = true)
+      (c17'1 : isNothing q = false)
+      {q! : TreeNode} (q!-is : q = just q!)
+      (c17'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+      -> lowestCommonAncestor-pre (TreeNode.right root!) p q
+  | dec20'1 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = true)
+      (c17'1 : isNothing q = false)
+      {q! : TreeNode} (q!-is : q = just q!)
+      (c17'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+      -> ltN (lowestCommonAncestor-measure (TreeNode.right root!) p q) (lowestCommonAncestor-measure root p q) = true
+  | tpre19'2 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = false)
+      {p! : TreeNode} (p!-is : p = just p!)
+      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+      (c17'2 : isNothing q = true)
+      -> lowestCommonAncestor-pre (TreeNode.left root!) p q
+  | dec19'2 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = false)
+      {p! : TreeNode} (p!-is : p = just p!)
+      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+      (c17'2 : isNothing q = true)
+      -> ltN (lowestCommonAncestor-measure (TreeNode.left root!) p q) (lowestCommonAncestor-measure root p q) = true
+  | tpre20'2 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = false)
+      {p! : TreeNode} (p!-is : p = just p!)
+      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+      (c17'2 : isNothing q = true)
+      -> lowestCommonAncestor-pre (TreeNode.right root!) p q
+  | dec20'2 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = false)
+      {p! : TreeNode} (p!-is : p = just p!)
+      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+      (c17'2 : isNothing q = true)
+      -> ltN (lowestCommonAncestor-measure (TreeNode.right root!) p q) (lowestCommonAncestor-measure root p q) = true
+  | tpre19'3 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = false)
+      {p! : TreeNode} (p!-is : p = just p!)
+      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+      (c17'2 : isNothing q = false)
+      {q! : TreeNode} (q!-is : q = just q!)
+      (c17'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+      -> lowestCommonAncestor-pre (TreeNode.left root!) p q
+  | dec19'3 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = false)
+      {p! : TreeNode} (p!-is : p = just p!)
+      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+      (c17'2 : isNothing q = false)
+      {q! : TreeNode} (q!-is : q = just q!)
+      (c17'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+      -> ltN (lowestCommonAncestor-measure (TreeNode.left root!) p q) (lowestCommonAncestor-measure root p q) = true
+  | tpre20'3 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = false)
+      {p! : TreeNode} (p!-is : p = just p!)
+      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+      (c17'2 : isNothing q = false)
+      {q! : TreeNode} (q!-is : q = just q!)
+      (c17'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+      -> lowestCommonAncestor-pre (TreeNode.right root!) p q
+  | dec20'3 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+      (c16 : isNothing root = false)
+      {root! : TreeNode} (root!-is : root = just root!)
+      (c17 : isNothing p = false)
+      {p! : TreeNode} (p!-is : p = just p!)
+      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
+      (c17'2 : isNothing q = false)
+      {q! : TreeNode} (q!-is : q = just q!)
+      (c17'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
+      -> ltN (lowestCommonAncestor-measure (TreeNode.right root!) p q) (lowestCommonAncestor-measure root p q) = true
+
+-- Termination of Solution.lowestCommonAncestor for a given amount of fuel, by induction on it: every run returns.
+\func lowestCommonAncestor-terminates-fuel (goals : lowestCommonAncestor-termination-goals) (fuel : Nat) (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode) (pre : lowestCommonAncestor-pre root p q)
+  (enough : ltN (lowestCommonAncestor-measure root p q) fuel = true)
+  {o : Result (Maybe TreeNode)} (returns : Solution.lowestCommonAncestor fuel mkSolution root p q = o) : isOkR o = true \elim fuel
+  | 0 => absurd (false/=true enough)
+  | suc fuel =>
+    \case isNothing root \as cond!, idp : isNothing root = cond! \with {
+      | true, c16 =>
+        \let e => ifR-true returns c16 \in
+        okR-leaf e
+      | false, c16 =>
+        \let e => ifR-false returns c16 \in
+        \case root \as m!, idp : root = m! \with {
+          | nothing, root!-is =>
+            absurd (false/=true (inv (c16) *> pmap isNothing root!-is))
+          | just root!, root!-is =>
+            \let e'1 => smartCastR-known root!-is e \in
+            \case isNothing p \as cond!, idp : isNothing p = cond! \with {
+              | true, c17 =>
+                \let e'2 => ifR-true e'1 c17 \in
+                \let e'3 => smartCastR-known root!-is e'2 \in
+                \case isNothing q \as cond!, idp : isNothing q = cond! \with {
+                  | true, c17'1 =>
+                    \let e'4 => ifR-true e'3 c17'1 \in
+                    \let e'5 => smartCastR-known root!-is e'4 \in
+                    \case okR-of (lowestCommonAncestor-terminates-fuel goals fuel (TreeNode.left root!) p q (goals.tpre19 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1) (ltN-below {lowestCommonAncestor-measure (TreeNode.left root!) p q} {lowestCommonAncestor-measure root p q} {fuel} (goals.dec19 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1) enough) idp) \with {
+                      | (r19, call19) =>
+                        \let e'6 => bindR-ok call19 e'5 \in
+                        \let e'7 => smartCastR-known root!-is e'6 \in
+                        \case okR-of (lowestCommonAncestor-terminates-fuel goals fuel (TreeNode.right root!) p q (goals.tpre20 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1) (ltN-below {lowestCommonAncestor-measure (TreeNode.right root!) p q} {lowestCommonAncestor-measure root p q} {fuel} (goals.dec20 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1) enough) idp) \with {
+                          | (r20, call20) =>
+                            \let e'8 => bindR-ok call20 e'7 \in
+                            \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
+                              | true, c21 =>
+                                \let e'9 => ifR-true e'8 c21 \in
+                                \case not (isNothing r20) \as cond!, idp : not (isNothing r20) = cond! \with {
+                                  | true, c21'1 =>
+                                    \let e'10 => ifR-true e'9 c21'1 \in
+                                    \let e'11 => smartCastR-known root!-is e'10 \in
+                                    okR-leaf e'11
+                                  | false, c21'1 =>
+                                    \let e'10 => ifR-false e'9 c21'1 \in
+                                    \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
+                                      | true, c22 =>
+                                        \let e'11 => ifR-true e'10 c22 \in
+                                        okR-leaf e'11
+                                      | false, c22 =>
+                                        \let e'11 => ifR-false e'10 c22 \in
+                                        okR-leaf e'11
+                                    }
+                                }
+                              | false, c21 =>
+                                \let e'9 => ifR-false e'8 c21 \in
+                                \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
+                                  | true, c22 =>
+                                    \let e'10 => ifR-true e'9 c22 \in
+                                    okR-leaf e'10
+                                  | false, c22 =>
+                                    \let e'10 => ifR-false e'9 c22 \in
+                                    okR-leaf e'10
+                                }
+                            }
+                        }
+                    }
+                  | false, c17'1 =>
+                    \let e'4 => ifR-false e'3 c17'1 \in
+                    \case q \as m!, idp : q = m! \with {
+                      | nothing, q!-is =>
+                        absurd (false/=true (inv (c17'1) *> pmap isNothing q!-is))
+                      | just q!, q!-is =>
+                        \let e'5 => smartCastR-known q!-is e'4 \in
+                        \case eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) \as cond!, idp : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = cond! \with {
+                          | true, c17'2 =>
+                            \let e'6 => ifR-true e'5 c17'2 \in
+                            \let e'7 => smartCastR-known root!-is e'6 \in
+                            okR-leaf e'7
+                          | false, c17'2 =>
+                            \let e'6 => ifR-false e'5 c17'2 \in
+                            \let e'7 => smartCastR-known root!-is e'6 \in
+                            \case okR-of (lowestCommonAncestor-terminates-fuel goals fuel (TreeNode.left root!) p q (goals.tpre19'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2) (ltN-below {lowestCommonAncestor-measure (TreeNode.left root!) p q} {lowestCommonAncestor-measure root p q} {fuel} (goals.dec19'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2) enough) idp) \with {
+                              | (r19, call19) =>
+                                \let e'8 => bindR-ok call19 e'7 \in
+                                \let e'9 => smartCastR-known root!-is e'8 \in
+                                \case okR-of (lowestCommonAncestor-terminates-fuel goals fuel (TreeNode.right root!) p q (goals.tpre20'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2) (ltN-below {lowestCommonAncestor-measure (TreeNode.right root!) p q} {lowestCommonAncestor-measure root p q} {fuel} (goals.dec20'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2) enough) idp) \with {
+                                  | (r20, call20) =>
+                                    \let e'10 => bindR-ok call20 e'9 \in
+                                    \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
+                                      | true, c21 =>
+                                        \let e'11 => ifR-true e'10 c21 \in
+                                        \case not (isNothing r20) \as cond!, idp : not (isNothing r20) = cond! \with {
+                                          | true, c21'1 =>
+                                            \let e'12 => ifR-true e'11 c21'1 \in
+                                            \let e'13 => smartCastR-known root!-is e'12 \in
+                                            okR-leaf e'13
+                                          | false, c21'1 =>
+                                            \let e'12 => ifR-false e'11 c21'1 \in
+                                            \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
+                                              | true, c22 =>
+                                                \let e'13 => ifR-true e'12 c22 \in
+                                                okR-leaf e'13
+                                              | false, c22 =>
+                                                \let e'13 => ifR-false e'12 c22 \in
+                                                okR-leaf e'13
+                                            }
+                                        }
+                                      | false, c21 =>
+                                        \let e'11 => ifR-false e'10 c21 \in
+                                        \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
+                                          | true, c22 =>
+                                            \let e'12 => ifR-true e'11 c22 \in
+                                            okR-leaf e'12
+                                          | false, c22 =>
+                                            \let e'12 => ifR-false e'11 c22 \in
+                                            okR-leaf e'12
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+              | false, c17 =>
+                \let e'2 => ifR-false e'1 c17 \in
+                \case p \as m!, idp : p = m! \with {
+                  | nothing, p!-is =>
+                    absurd (false/=true (inv (c17) *> pmap isNothing p!-is))
+                  | just p!, p!-is =>
+                    \let e'3 => smartCastR-known p!-is e'2 \in
+                    \case eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) \as cond!, idp : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = cond! \with {
+                      | true, c17'1 =>
+                        \let e'4 => ifR-true e'3 c17'1 \in
+                        \let e'5 => smartCastR-known root!-is e'4 \in
+                        okR-leaf e'5
+                      | false, c17'1 =>
+                        \let e'4 => ifR-false e'3 c17'1 \in
+                        \let e'5 => smartCastR-known root!-is e'4 \in
+                        \case isNothing q \as cond!, idp : isNothing q = cond! \with {
+                          | true, c17'2 =>
+                            \let e'6 => ifR-true e'5 c17'2 \in
+                            \let e'7 => smartCastR-known root!-is e'6 \in
+                            \case okR-of (lowestCommonAncestor-terminates-fuel goals fuel (TreeNode.left root!) p q (goals.tpre19'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2) (ltN-below {lowestCommonAncestor-measure (TreeNode.left root!) p q} {lowestCommonAncestor-measure root p q} {fuel} (goals.dec19'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2) enough) idp) \with {
+                              | (r19, call19) =>
+                                \let e'8 => bindR-ok call19 e'7 \in
+                                \let e'9 => smartCastR-known root!-is e'8 \in
+                                \case okR-of (lowestCommonAncestor-terminates-fuel goals fuel (TreeNode.right root!) p q (goals.tpre20'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2) (ltN-below {lowestCommonAncestor-measure (TreeNode.right root!) p q} {lowestCommonAncestor-measure root p q} {fuel} (goals.dec20'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2) enough) idp) \with {
+                                  | (r20, call20) =>
+                                    \let e'10 => bindR-ok call20 e'9 \in
+                                    \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
+                                      | true, c21 =>
+                                        \let e'11 => ifR-true e'10 c21 \in
+                                        \case not (isNothing r20) \as cond!, idp : not (isNothing r20) = cond! \with {
+                                          | true, c21'1 =>
+                                            \let e'12 => ifR-true e'11 c21'1 \in
+                                            \let e'13 => smartCastR-known root!-is e'12 \in
+                                            okR-leaf e'13
+                                          | false, c21'1 =>
+                                            \let e'12 => ifR-false e'11 c21'1 \in
+                                            \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
+                                              | true, c22 =>
+                                                \let e'13 => ifR-true e'12 c22 \in
+                                                okR-leaf e'13
+                                              | false, c22 =>
+                                                \let e'13 => ifR-false e'12 c22 \in
+                                                okR-leaf e'13
+                                            }
+                                        }
+                                      | false, c21 =>
+                                        \let e'11 => ifR-false e'10 c21 \in
+                                        \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
+                                          | true, c22 =>
+                                            \let e'12 => ifR-true e'11 c22 \in
+                                            okR-leaf e'12
+                                          | false, c22 =>
+                                            \let e'12 => ifR-false e'11 c22 \in
+                                            okR-leaf e'12
+                                        }
+                                    }
+                                }
+                            }
+                          | false, c17'2 =>
+                            \let e'6 => ifR-false e'5 c17'2 \in
+                            \case q \as m!, idp : q = m! \with {
+                              | nothing, q!-is =>
+                                absurd (false/=true (inv (c17'2) *> pmap isNothing q!-is))
+                              | just q!, q!-is =>
+                                \let e'7 => smartCastR-known q!-is e'6 \in
+                                \case eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) \as cond!, idp : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = cond! \with {
+                                  | true, c17'3 =>
+                                    \let e'8 => ifR-true e'7 c17'3 \in
+                                    \let e'9 => smartCastR-known root!-is e'8 \in
+                                    okR-leaf e'9
+                                  | false, c17'3 =>
+                                    \let e'8 => ifR-false e'7 c17'3 \in
+                                    \let e'9 => smartCastR-known root!-is e'8 \in
+                                    \case okR-of (lowestCommonAncestor-terminates-fuel goals fuel (TreeNode.left root!) p q (goals.tpre19'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3) (ltN-below {lowestCommonAncestor-measure (TreeNode.left root!) p q} {lowestCommonAncestor-measure root p q} {fuel} (goals.dec19'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3) enough) idp) \with {
+                                      | (r19, call19) =>
+                                        \let e'10 => bindR-ok call19 e'9 \in
+                                        \let e'11 => smartCastR-known root!-is e'10 \in
+                                        \case okR-of (lowestCommonAncestor-terminates-fuel goals fuel (TreeNode.right root!) p q (goals.tpre20'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3) (ltN-below {lowestCommonAncestor-measure (TreeNode.right root!) p q} {lowestCommonAncestor-measure root p q} {fuel} (goals.dec20'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3) enough) idp) \with {
+                                          | (r20, call20) =>
+                                            \let e'12 => bindR-ok call20 e'11 \in
+                                            \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
+                                              | true, c21 =>
+                                                \let e'13 => ifR-true e'12 c21 \in
+                                                \case not (isNothing r20) \as cond!, idp : not (isNothing r20) = cond! \with {
+                                                  | true, c21'1 =>
+                                                    \let e'14 => ifR-true e'13 c21'1 \in
+                                                    \let e'15 => smartCastR-known root!-is e'14 \in
+                                                    okR-leaf e'15
+                                                  | false, c21'1 =>
+                                                    \let e'14 => ifR-false e'13 c21'1 \in
+                                                    \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
+                                                      | true, c22 =>
+                                                        \let e'15 => ifR-true e'14 c22 \in
+                                                        okR-leaf e'15
+                                                      | false, c22 =>
+                                                        \let e'15 => ifR-false e'14 c22 \in
+                                                        okR-leaf e'15
+                                                    }
+                                                }
+                                              | false, c21 =>
+                                                \let e'13 => ifR-false e'12 c21 \in
+                                                \case isNothing r19 \as cond!, idp : isNothing r19 = cond! \with {
+                                                  | true, c22 =>
+                                                    \let e'14 => ifR-true e'13 c22 \in
+                                                    okR-leaf e'14
+                                                  | false, c22 =>
+                                                    \let e'14 => ifR-false e'13 c22 \in
+                                                    okR-leaf e'14
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+-- Termination of Solution.lowestCommonAncestor, from its goals.
+-- `lowestCommonAncestor-termination goals` is a proof of `lowestCommonAncestor-terminates`.
+\func lowestCommonAncestor-termination (goals : lowestCommonAncestor-termination-goals)
+  (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode)
+  (pre : lowestCommonAncestor-pre root p q)
+  (fuel : Nat) (enough : ltN (lowestCommonAncestor-measure root p q) fuel = true)
+  : \Sigma (result : Maybe TreeNode) (Solution.lowestCommonAncestor-returns-in fuel root p q result)
+  => okR-of (lowestCommonAncestor-terminates-fuel goals fuel root p q pre enough idp)

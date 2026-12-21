@@ -48,7 +48,11 @@
           )))))
         )
 
+    -- `Solution().productExceptSelf(nums)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func productExceptSelf-returns-in (fuel : Nat) (nums : Arr Int32) (result : Arr Int32) : \Type =>
+      Solution.productExceptSelf fuel mkSolution nums = rOk result
+
     -- `Solution().productExceptSelf(nums)` returns `result` (given enough fuel).
     \func productExceptSelf-returns (nums : Arr Int32) (result : Arr Int32) : \Type =>
-      \Sigma (fuel : Nat) (Solution.productExceptSelf fuel mkSolution nums = rOk result)
+      \Sigma (fuel : Nat) (productExceptSelf-returns-in fuel nums result)
   }

@@ -50,7 +50,11 @@
             ) (pureR {Int32} volumeOfWaterTrapped'1)
         )
 
+    -- `Solution().trap(height)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func trap-returns-in (fuel : Nat) (height : Arr Int32) (result : Int32) : \Type =>
+      Solution.trap fuel mkSolution height = rOk result
+
     -- `Solution().trap(height)` returns `result` (given enough fuel).
     \func trap-returns (height : Arr Int32) (result : Int32) : \Type =>
-      \Sigma (fuel : Nat) (Solution.trap fuel mkSolution height = rOk result)
+      \Sigma (fuel : Nat) (trap-returns-in fuel height result)
   }

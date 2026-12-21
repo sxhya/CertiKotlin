@@ -1,5 +1,5 @@
--- Proofs about problem 017: the contract of lowestCommonAncestor, from the goals kt2ard generated
--- for it (SolutionGoals), and the statement of problem.md (Spec), from the contract.
+-- Proofs about problem 017: the contract and the termination of lowestCommonAncestor, from the goals
+-- kt2ard generated for them (SolutionGoals), and the statement of problem.md (Spec), from those.
 
 \import Kt.Base
 \import Kt.Int32
@@ -355,12 +355,44 @@
 
 \func lowestCommonAncestor-proof : lowestCommonAncestor-contract => lowestCommonAncestor-sound lca-goals
 
--- The statement of problem.md, from the contract: its input satisfies the precondition (values are
--- unique, so `p` and `q` are the only nodes with their values), and both `p` and `q` are in the tree.
-\func statement-proof : statement => from-contract
-  \where
-    \func from-contract (root p q : Maybe TreeNode) (i : Input root p q) {result : Maybe TreeNode}
-      (ret : Solution.lowestCommonAncestor-returns root p q result) : Answer root p q result
-      => (lowestCommonAncestor-proof root p q
+-- Termination: every call is on a smaller tree
+
+\func nodeCount-left {node : Maybe TreeNode} {n : TreeNode} (e : node = just n) : ltN (nodeCount (TreeNode.left n)) (nodeCount node) = true
+  => transport (\lam t => ltN (nodeCount (TreeNode.left n)) (nodeCount t) = true) (inv e) (at n)
+  \where \func at (n : TreeNode) : ltN (nodeCount (TreeNode.left n)) (nodeCount (just n)) = true \elim n
+    | mkTreeNode _ l r => ltN-plus-l (nodeCount l) (nodeCount r)
+
+\func nodeCount-right {node : Maybe TreeNode} {n : TreeNode} (e : node = just n) : ltN (nodeCount (TreeNode.right n)) (nodeCount node) = true
+  => transport (\lam t => ltN (nodeCount (TreeNode.right n)) (nodeCount t) = true) (inv e) (at n)
+  \where \func at (n : TreeNode) : ltN (nodeCount (TreeNode.right n)) (nodeCount (just n)) = true \elim n
+    | mkTreeNode _ l r => ltN-plus-r (nodeCount l) (nodeCount r)
+
+\func lca-termination-goals : lowestCommonAncestor-termination-goals \cowith
+  | tpre19 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 => absurd (p-null pre c17)
+  | dec19 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 => nodeCount-left root!-is
+  | tpre20 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 => absurd (p-null pre c17)
+  | dec20 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 => nodeCount-right root!-is
+  | tpre19'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 => absurd (p-null pre c17)
+  | dec19'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 => nodeCount-left root!-is
+  | tpre20'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 => absurd (p-null pre c17)
+  | dec20'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 => nodeCount-right root!-is
+  | tpre19'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 => absurd (q-null pre c17'2)
+  | dec19'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 => nodeCount-left root!-is
+  | tpre20'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 => absurd (q-null pre c17'2)
+  | dec20'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 => nodeCount-right root!-is
+  | tpre19'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 => pre-sub root!-is pre uv-left (\lam h => subLeft root!-is h)
+  | dec19'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 => nodeCount-left root!-is
+  | tpre20'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 => pre-sub root!-is pre uv-right (\lam h => subRight root!-is h)
+  | dec20'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 => nodeCount-right root!-is
+
+\func lowestCommonAncestor-t : lowestCommonAncestor-terminates => lowestCommonAncestor-termination lca-termination-goals
+
+-- The statement of problem.md: its input satisfies the precondition (values are unique, so `p` and
+-- `q` are the only nodes with their values); then the function returns within `nodeCount root + 1`
+-- nested calls, and by the contract, since both `p` and `q` are in the tree, the result is their
+-- lowest common ancestor.
+\func statement-proof : statement => \lam root p q i =>
+  \let | pre : lowestCommonAncestor-pre root p q =>
             (i.4.1, i.5.1, i.4.2, i.5.2, i.3, \lam x h e => unique-sub i.3 h i.4.3 e, \lam x h e => unique-sub i.3 h i.5.3 e)
-            ret).1 i.4 i.5
+       | t => lowestCommonAncestor-t root p q pre (nodeCount root Nat.+ 1) (ltN-suc (nodeCount root))
+  \in (t.1, t.2, (lowestCommonAncestor-proof root p q pre (nodeCount root Nat.+ 1, t.2)).1 i.4 i.5)

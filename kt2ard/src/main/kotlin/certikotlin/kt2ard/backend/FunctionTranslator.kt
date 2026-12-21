@@ -417,10 +417,7 @@ class FunctionTranslator(
         val fq = callee.fqNameWhenAvailable?.asString()
         when (fq) {
             "kotlin.internal.ir.EQEQ" -> return equality(e, env, k)
-            "kotlin.internal.ir.EQEQEQ" -> {
-                checkComparable(e, e.arguments[0]!!.type)
-                return args(e, env) { vs, env1 -> k(AExpr.app("eqN", vs[0], vs[1]), env1) }
-            }
+            "kotlin.internal.ir.EQEQEQ" -> return identity(e, env, k)
             "kotlin.internal.ir.less", "kotlin.internal.ir.lessOrEqual",
             "kotlin.internal.ir.greater", "kotlin.internal.ir.greaterOrEqual" -> return comparison(e, fq, env, k)
         }
@@ -541,6 +538,26 @@ class FunctionTranslator(
         if (mode == Mode.PURE && types.arrayElement(t) != null) {
             throw Unsupported(e, "== on arrays compares references, and arrays are values in this function (it does not change them)")
         }
+    }
+
+    /**
+     * Kotlin `===`. On instances of heap classes and on arrays it compares references, as `==` does
+     * for them; on primitives that are not boxed it compares values; against `null` it is a null
+     * check. On a nullable `Int`, `Char` or `Boolean` it compares boxes, which the JVM shares for some
+     * values and not for others, so it is rejected.
+     */
+    private fun identity(e: IrCall, env: Env, k: ValueK): AExpr {
+        val a = e.arguments[0]!!
+        val b = e.arguments[1]!!
+        if (!isNullConst(a) && !isNullConst(b)) {
+            for (t in listOf(a.type, b.type)) {
+                val base = rep(t.makeNotNull())
+                if (t.isMarkedNullable() && (base == Rep.IntRep || base == Rep.CharRep || base == Rep.BoolRep)) {
+                    throw Unsupported(e, "=== on ${t.classFqName?.shortName()}? compares boxes, which the JVM shares for some values and not others; use ==")
+                }
+            }
+        }
+        return equality(e, env, k)
     }
 
     /** Kotlin `==`: structural for primitives, identity for instances of user classes (which are final and have no `equals`). */

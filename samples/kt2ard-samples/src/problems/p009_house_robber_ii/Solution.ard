@@ -25,9 +25,13 @@
           )
         )
 
+    -- `Solution().rob(nums)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func rob-returns-in (fuel : Nat) (nums : Arr Int32) (result : Int32) : \Type =>
+      Solution.rob fuel mkSolution nums = rOk result
+
     -- `Solution().rob(nums)` returns `result` (given enough fuel).
     \func rob-returns (nums : Arr Int32) (result : Int32) : \Type =>
-      \Sigma (fuel : Nat) (Solution.rob fuel mkSolution nums = rOk result)
+      \Sigma (fuel : Nat) (rob-returns-in fuel nums result)
 
     -- Solution.robRange: tier 0 (changes nothing)
     \func robRange (fuel : Nat) (this : Solution) (nums : Arr Int32) (start : Int32) (end : Int32) : Result Int32 \elim fuel
@@ -54,7 +58,11 @@
             pureR {Int32} curr'3
         )
 
+    -- `Solution().robRange(nums, start, end)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func robRange-returns-in (fuel : Nat) (nums : Arr Int32) (start : Int32) (end : Int32) (result : Int32) : \Type =>
+      Solution.robRange fuel mkSolution nums start end = rOk result
+
     -- `Solution().robRange(nums, start, end)` returns `result` (given enough fuel).
     \func robRange-returns (nums : Arr Int32) (start : Int32) (end : Int32) (result : Int32) : \Type =>
-      \Sigma (fuel : Nat) (Solution.robRange fuel mkSolution nums start end = rOk result)
+      \Sigma (fuel : Nat) (robRange-returns-in fuel nums start end result)
   }

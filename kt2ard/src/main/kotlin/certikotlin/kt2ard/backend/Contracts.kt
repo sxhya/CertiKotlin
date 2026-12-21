@@ -61,8 +61,11 @@ class CodeFunction(
     fun specArgs(values: List<AExpr>): List<AExpr> = params.zip(values).filter { (p, _) -> !p.isReceiver }.map { it.second }
 }
 
-/** A function's contract: the specification module [specModule] defines `f-post`, and `f-pre` if [hasPre]. */
-class Contract(val hasPre: Boolean, val specModule: String)
+/**
+ * A function's contract: the specification module [specModule] defines `f-post`, `f-pre` if
+ * [hasPre], and `f-measure` if [hasMeasure], which asks for a proof that `f` returns.
+ */
+class Contract(val hasPre: Boolean, val specModule: String, val hasMeasure: Boolean = false)
 
 /**
  * A specification file: an Arend module, written by hand, that imports the generated module of one
@@ -70,7 +73,8 @@ class Contract(val hasPre: Boolean, val specModule: String)
  *
  * kt2ard reads only which contracts it defines: a function `f` of that Kotlin file has a contract
  * when the specification defines `\func f-post` at top level, and its precondition is `\func f-pre`
- * if there is one. Everything else in it (definitions, statements to prove) is left to Arend.
+ * if there is one. With `\func f-measure` too, `f` must also be shown to return. Everything else in
+ * it (definitions, statements to prove) is left to Arend.
  * kt2ard copies the file into the output next to the generated module, so that the generated goals
  * can import it.
  */
@@ -83,7 +87,7 @@ class SpecFile(val file: File) {
     /** The modules it imports, in order. */
     val imports: List<String> = Regex("""^\\import\s+([^\s()]+)""", RegexOption.MULTILINE).findAll(text).map { it.groupValues[1] }.toList()
 
-    private val conditions = Regex("""^\\func\s+([^\s(){}]+)-(pre|post)(?=[\s(:{]|$)""", RegexOption.MULTILINE).findAll(text)
+    private val conditions = Regex("""^\\func\s+([^\s(){}]+)-(pre|post|measure)(?=[\s(:{]|$)""", RegexOption.MULTILINE).findAll(text)
         .map { it.groupValues[1] to it.groupValues[2] }.toList()
 
     /** Functions with a precondition, by their Arend names. */
@@ -91,16 +95,21 @@ class SpecFile(val file: File) {
 
     /** Functions with a postcondition, by their Arend names. */
     val posts: Set<String> = conditions.filter { it.second == "post" }.map { it.first }.toSet()
+
+    /** Functions with a measure (`f-measure`), whose termination is then to be proved. */
+    val measures: Set<String> = conditions.filter { it.second == "measure" }.map { it.first }.toSet()
 }
 
 /**
  * The definitions that tie generated code to specifications.
  *
- * Next to every function `f` of a file with a specification, the generated module gets the *view*
- * `f-returns`: `f-returns x result` is "`f(x)` returns `result`", for some amount of fuel. Tier 2
- * functions run on the heap, so theirs is `f-returns x heap result heap'`. Statements in the
- * specification refer to the code through views, which hide fuel, the receiver of a class without
- * fields and the representation of outcomes.
+ * Next to every function `f` of a file with a specification, the generated module gets the *views*
+ * `f-returns-in n x result`, "`f(x)` returns `result` with at most `n` nested calls and loop
+ * iterations", and `f-returns x result`, the same for some `n`. Tier 2 functions run on the heap,
+ * so theirs also take the heaps: `f-returns x heap result heap'`. Statements in the specification
+ * refer to the code through views, which hide fuel, the receiver of a class without fields and the
+ * representation of outcomes. A function with a measure also gets `f-terminates`, that it returns
+ * with more fuel than its measure.
  *
  * A function with a contract gets, in the generated goals module, the statement `f-contract`: for all
  * arguments satisfying `f-pre`, if `f` returns `result`, then `f-post` holds of it. This is partial
@@ -116,7 +125,7 @@ object Contracts {
 
     private fun args(params: List<Param>) = params.joinToString("") { " ${it.name}" }
 
-    /** `f-returns`, the view of [f]. */
+    /** `f-returns-in` and `f-returns`, the views of [f]. */
     fun view(f: CodeFunction): ARaw {
         val call = (listOf("fuel") + f.codeArgs().map { ArendPrinter.inline(it) }).joinToString(" ")
         val result = ArendPrinter.inline(f.resultType)
@@ -127,15 +136,53 @@ object Contracts {
             else -> "this."
         }
         val kotlinCall = "$receiver${f.kotlinName.substringAfterLast('.')}($kotlinArgs)"
+        val args = args(f.viewParams)
         return if (f.pure) ARaw(listOf(
+            "-- `$kotlinCall` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.",
+            "\\func ${f.name}-returns-in (fuel : Nat)${binders(f.viewParams)} (result : $result) : \\Type =>",
+            "  ${f.function} $call = rOk result",
+            "",
             "-- `$kotlinCall` returns `result` (given enough fuel).",
             "\\func ${f.name}-returns${binders(f.viewParams)} (result : $result) : \\Type =>",
-            "  \\Sigma (fuel : Nat) (${f.function} $call = rOk result)",
+            "  \\Sigma (fuel : Nat) (${f.name}-returns-in fuel$args result)",
         )) else ARaw(listOf(
+            "-- `$kotlinCall`, run from `heap`, returns `result` and leaves `heap'`, with at most `fuel` nested",
+            "-- calls and loop iterations.",
+            "\\func ${f.name}-returns-in (fuel : Nat)${binders(f.viewParams)} (heap : Heap) (result : $result) (heap' : Heap) : \\Type =>",
+            "  ${f.function} $call heap = ok result heap'",
+            "",
             "-- `$kotlinCall`, run from `heap`, returns `result` and leaves `heap'` (given enough fuel).",
             "\\func ${f.name}-returns${binders(f.viewParams)} (heap : Heap) (result : $result) (heap' : Heap) : \\Type =>",
-            "  \\Sigma (fuel : Nat) (${f.function} $call heap = ok result heap')",
+            "  \\Sigma (fuel : Nat) (${f.name}-returns-in fuel$args heap result heap')",
         ))
+    }
+
+    /** The binders of `f-terminates`, which `f-termination` repeats: the view's parameters, the precondition and the fuel. */
+    fun terminationBinders(f: CodeFunction): List<String> {
+        val c = f.contract!!
+        return listOfNotNull(
+            binders(f.viewParams).trim(),
+            if (c.hasPre) "(pre : ${f.name}-pre${args(f.specParams)})" else null,
+            "(fuel : Nat) (enough : ltN (${f.name}-measure${args(f.specParams)}) fuel = true)",
+        ).filter { it.isNotEmpty() }
+    }
+
+    /** What `f-terminates` concludes. */
+    fun terminationResult(f: CodeFunction): String =
+        "\\Sigma (result : ${ArendPrinter.inline(f.resultType)}) (${f.ref("returns-in")} fuel${args(f.viewParams)} result)"
+
+    /** `f-terminates`: with more fuel than its measure, `f` returns. */
+    fun terminates(f: CodeFunction): ARaw {
+        val lines = mutableListOf<String>()
+        lines += "-- Termination of ${f.displayName}: " + (if (f.contract!!.hasPre) "from arguments satisfying the precondition, " else "") +
+            "it returns when it may make more nested"
+        lines += "-- calls than `${f.name}-measure` says (so the measure bounds the depth of its stack)."
+        lines += "\\func ${f.name}-terminates : \\Type =>"
+        val binders = terminationBinders(f)
+        lines += "  \\Pi " + binders.first()
+        for (b in binders.drop(1)) lines += "      $b"
+        lines += "  -> ${terminationResult(f)}"
+        return ARaw(lines)
     }
 
     /**

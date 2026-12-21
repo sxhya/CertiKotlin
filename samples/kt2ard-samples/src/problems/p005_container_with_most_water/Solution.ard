@@ -43,7 +43,11 @@
           )
         )
 
+    -- `Solution().maxArea(heights)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func maxArea-returns-in (fuel : Nat) (heights : Arr Int32) (result : Int32) : \Type =>
+      Solution.maxArea fuel mkSolution heights = rOk result
+
     -- `Solution().maxArea(heights)` returns `result` (given enough fuel).
     \func maxArea-returns (heights : Arr Int32) (result : Int32) : \Type =>
-      \Sigma (fuel : Nat) (Solution.maxArea fuel mkSolution heights = rOk result)
+      \Sigma (fuel : Nat) (maxArea-returns-in fuel heights result)
   }

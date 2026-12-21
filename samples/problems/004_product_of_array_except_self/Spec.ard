@@ -30,6 +30,7 @@
   \Sigma (alen result = alen nums)
          (\Pi (i : Nat) -> ltN i (alen nums) -> fitsInt32 (productExcept nums i) -> toZ (nth result i) = productExcept nums i)
 
--- The statement: on every input that problem.md allows, what `productExceptSelf` returns is an answer.
+-- The statement: on every input that problem.md allows, `productExceptSelf` returns an answer.
 \func statement : \Type =>
-  \Pi (nums : Arr Int32) -> Input nums -> \Pi {result : Arr Int32} -> Solution.productExceptSelf-returns nums result -> Answer nums result
+  \Pi (nums : Arr Int32) -> Input nums
+    -> \Sigma (result : Arr Int32) (Solution.productExceptSelf-returns nums result) (Answer nums result)

@@ -59,16 +59,21 @@
 \func Answer (root p q : Maybe TreeNode) (result : Maybe TreeNode) : \Type =>
   \Sigma (a : TreeNode) (result = just a) (IsLCA root p q a)
 
--- The statement: on every input that problem.md allows, what `lowestCommonAncestor` returns is an answer.
+-- The statement: on every input that problem.md allows, `lowestCommonAncestor` returns an answer. It
+-- does so with at most `nodeCount root + 1` nested calls, which is how deep its stack grows (see
+-- SUBSET.md 13.8). Trees are values, so the answer is a node of the tree as a value: a copy of it
+-- would do as well (SUBSET.md 13.7).
 \func statement : \Type =>
-  \Pi (root p q : Maybe TreeNode) -> Input root p q -> \Pi {result : Maybe TreeNode}
-    -> Solution.lowestCommonAncestor-returns root p q result -> Answer root p q result
+  \Pi (root p q : Maybe TreeNode) -> Input root p q
+    -> \Sigma (result : Maybe TreeNode) (Solution.lowestCommonAncestor-returns-in (nodeCount root Nat.+ 1) root p q result)
+               (Answer root p q result)
 
 -- The contract of lowestCommonAncestor, the interface kt2ard generates proof goals from (in
 -- SolutionGoals). It must also hold at the recursive calls, on subtrees that may hold both `p` and
 -- `q`, one of them or neither, so it is more general than the statement. The code finds `p` and `q`
 -- by their values, so they must be the only nodes with them. Then the result is their lowest common
--- ancestor if both are in the tree, the one that is if only one is, and null if neither is.
+-- ancestor if both are in the tree, the one that is if only one is, and null if neither is. The
+-- measure bounds the depth of nested calls, for termination.
 
 \func Not (A : \Type) : \Type => A -> Empty
 
@@ -85,3 +90,5 @@
          (IsNode root p -> Not (IsNode root q) -> result = p)
          (Not (IsNode root p) -> IsNode root q -> result = q)
          (Not (IsNode root p) -> Not (IsNode root q) -> result = nothing)
+
+\func lowestCommonAncestor-measure (root p q : Maybe TreeNode) : Nat => nodeCount root

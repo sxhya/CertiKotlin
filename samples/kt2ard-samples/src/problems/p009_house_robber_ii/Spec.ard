@@ -29,6 +29,7 @@
   \Sigma (\Pi (robbed : Nat -> Bool) -> Allowed (alen nums) robbed -> loot nums robbed <=Z toZ result)
          (\Sigma (robbed : Nat -> Bool) (Allowed (alen nums) robbed) (loot nums robbed = toZ result))
 
--- The statement: on every input that problem.md allows, what `rob` returns is an answer.
+-- The statement: on every input that problem.md allows, `rob` returns an answer.
 \func statement : \Type =>
-  \Pi (nums : Arr Int32) -> Input nums -> \Pi {result : Int32} -> Solution.rob-returns nums result -> Answer nums result
+  \Pi (nums : Arr Int32) -> Input nums
+    -> \Sigma (result : Int32) (Solution.rob-returns nums result) (Answer nums result)

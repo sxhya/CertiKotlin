@@ -103,7 +103,8 @@ class Kt2ArdTest {
         for (expected in listOf(
             "\\func double (fuel : Nat) (x : Int32) : Result Int32 \\elim fuel",
             "| suc fuel => pureR {Int32} (iadd x x)",
-            "-- `double(x)` returns `result` (given enough fuel).\n\\func double-returns (x : Int32) (result : Int32) : \\Type =>\n  \\Sigma (fuel : Nat) (double fuel x = rOk result)",
+            "\\func double-returns-in (fuel : Nat) (x : Int32) (result : Int32) : \\Type =>\n  double fuel x = rOk result",
+            "-- `double(x)` returns `result` (given enough fuel).\n\\func double-returns (x : Int32) (result : Int32) : \\Type =>\n  \\Sigma (fuel : Nat) (double-returns-in fuel x result)",
         )) {
             assertTrue(expected in code, "missing `$expected` in:\n$code")
         }
@@ -222,7 +223,7 @@ class Kt2ArdTest {
             // nextOf has no contract, so it is inlined: its field read is part of the path.
             "{n! : Ref} (n!-is : n = just n!)\n      {r11'1 : Int32} (r11'1-post : length-post (refField heap n! 1) heap r11'1 heap)\n      -> length-post n heap (iadd r11'1 1) heap",
             "\\case fuel \\as n'1, call11 : nextOf n'1 n! heap = ok r11 h11 \\with {",
-            "bind-inline e call11 (getRef-step e'2)",
+            "\\let e'4 => getRef-step e'3 \\in\n                    \\let e'5 => bind-inline e'1 call11 e'4 \\in",
         )) {
             assertTrue(expected in text, "missing `$expected` in:\n$text")
         }
@@ -505,6 +506,133 @@ class Kt2ArdTest {
             """.trimIndent(),
         )
         assertArendAccepts(arend!!)
+    }
+
+    @Test
+    fun `a measure gives a function termination goals, and a statement that it returns follows`() {
+        val arend = arendCli()
+        assumeTrue(arend != null, "the arend CLI is not installed")
+        val source = kotlinFile(
+            "src/Count.kt",
+            """
+            package demo.count
+
+            class Node(val value: Int, val next: Node?)
+
+            fun count(n: Node?): Int {
+                if (n == null) return 0
+                return count(n.next) + 1
+            }
+            """,
+        )
+        val spec = kotlinFile(
+            "src/CountSpec.ard",
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import demo.count.Count
+
+            \func nodes (n : Maybe Node) : Nat \elim n
+              | nothing => 0
+              | just (mkNode _ t) => suc (nodes t)
+
+            -- `count` returns, with at most `nodes n + 1` nested calls.
+            \func statement : \Type => \Pi (n : Maybe Node) -> \Sigma (r : Int32) (count-returns-in (nodes n Nat.+ 1) n r)
+
+            \func count-post (n : Maybe Node) (result : Int32) : \Type => \Sigma
+
+            \func count-measure (n : Maybe Node) : Nat => nodes n
+            """,
+        )
+        val (result, messages) = compile(source, spec)
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single { it.name == "demo.count.CountGoals" }.text
+        for (expected in listOf(
+            "\\func count-terminates : \\Type =>\n  \\Pi (n : Maybe Node)\n      (fuel : Nat) (enough : ltN (count-measure n) fuel = true)\n" +
+                "  -> \\Sigma (result : Int32) (count-returns-in fuel n result)",
+            // The recursive call needs a smaller measure; the smart cast is justified by the condition.
+            "\\record count-termination-goals\n  | dec7 : \\Pi {n : Maybe Node} (c6 : isNothing n = false)\n      {n! : Node} (n!-is : n = just n!)\n" +
+                "      -> ltN (count-measure (Node.next n!)) (count-measure n) = true",
+            "{o : Result Int32} (returns : count fuel n = o) : isOkR o = true \\elim fuel",
+        )) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+        out.resolve("demo/count/Proof.ard").writeText(
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Lemmas
+            \import demo.count.Count
+            \import demo.count.CountSpec
+            \import demo.count.CountGoals
+
+            \func next-smaller (m : Node) : ltN (nodes (Node.next m)) (nodes (just m)) = true \elim m
+              | mkNode _ t => ltN-suc (nodes t)
+
+            \func termination-goals : count-termination-goals \cowith
+              | dec7 {n} _ {n!} n!-is => transport (\lam t => ltN (nodes (Node.next n!)) (nodes t) = true) (inv n!-is) (next-smaller n!)
+
+            \func terminates : count-terminates => count-termination termination-goals
+
+            \func statement-proof : statement => \lam n => terminates n (nodes n Nat.+ 1) (ltN-suc (nodes n))
+            """.trimIndent(),
+        )
+        assertArendAccepts(arend!!)
+    }
+
+    @Test
+    fun `generated proofs check when a returned value uses the same smart cast twice`() {
+        val arend = arendCli()
+        assumeTrue(arend != null, "the arend CLI is not installed")
+        val source = kotlinFile(
+            "src/Copy.kt",
+            """
+            package demo.copy
+
+            class Node(val value: Int, val next: Node?)
+
+            fun copyOf(n: Node?): Node? {
+                if (n == null) return null
+                return Node(n.value, n.next)
+            }
+            """,
+        )
+        val spec = kotlinFile(
+            "src/CopySpec.ard",
+            "\\import Kt.Base\n\\import demo.copy.Copy\n\n\\func copyOf-post (n : Maybe Node) (result : Maybe Node) : \\Type => result = n\n",
+        )
+        val (result, messages) = compile(source, spec)
+        assertEquals(ExitCode.OK, result.exitCode, messages.joinToString("\n"))
+        out.resolve("demo/copy/Proof.ard").writeText(
+            """
+            \import Kt.Base
+            \import Kt.Lemmas
+            \import demo.copy.Copy
+            \import demo.copy.CopySpec
+            \import demo.copy.CopyGoals
+
+            \func is-nothing {m : Maybe Node} (c : isNothing m = true) : m = nothing \elim m
+              | nothing => idp
+              | just _ => absurd (false/=true c)
+
+            \func eta (m : Node) : mkNode (Node.value m) (Node.next m) = m \elim m
+              | mkNode _ _ => idp
+
+            \func goals : copyOf-goals \cowith
+              | ret6 c => inv (is-nothing c)
+              | ret7 _ n!-is => pmap (\lam z => just z) (eta _) *> inv n!-is
+
+            \func proof : copyOf-contract => copyOf-sound goals
+            """.trimIndent(),
+        )
+        assertArendAccepts(arend!!)
+    }
+
+    @Test
+    fun `rejects === on nullable primitives, which compares boxes`() {
+        val (result, messages) = compile(kotlinFile("Boxed.kt", "fun same(a: Int, b: Int?): Boolean = a === b"))
+
+        assertEquals(ExitCode.COMPILATION_ERROR, result.exitCode)
+        assertTrue(messages.any { "=== on Int? compares boxes" in it }, messages.joinToString("\n"))
     }
 
     @Test

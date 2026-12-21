@@ -11,7 +11,8 @@
 --    `bstIn` (a bound check fails, or the result is that of the subtrees);
 -- 2. `isValidBST` returns `validBST root`, because `bstIn nothing nothing` is `validBST` (pure
 --    reasoning about trees, using transitivity of `<`);
--- 3. the contract of `isValidBST` is the statement.
+-- 3. every call is on a smaller tree, so both functions return;
+-- 4. the statement: `isValidBST` returns, and by its contract the answer.
 \import Kt.Base
 \import Kt.Int32
 \import Kt.Pure
@@ -182,8 +183,39 @@
 
 \func isValidBST-proof : isValidBST-contract => isValidBST-sound main-goals isValidBST'2-proof
 
--- 3. The statement
+-- 3. Termination: every call is on a smaller tree
 
--- | The contract of `isValidBST` is the statement: its precondition is problem.md's input, and its
--- postcondition the answer.
-\func statement-proof : statement => isValidBST-proof
+\func nodeCount-left {node : Maybe TreeNode} {n : TreeNode} (e : node = just n) : ltN (nodeCount (TreeNode.left n)) (nodeCount node) = true
+  => transport (\lam t => ltN (nodeCount (TreeNode.left n)) (nodeCount t) = true) (inv e) (at n)
+  \where \func at (n : TreeNode) : ltN (nodeCount (TreeNode.left n)) (nodeCount (just n)) = true \elim n
+    | mkTreeNode _ l r => ltN-plus-l (nodeCount l) (nodeCount r)
+
+\func nodeCount-right {node : Maybe TreeNode} {n : TreeNode} (e : node = just n) : ltN (nodeCount (TreeNode.right n)) (nodeCount node) = true
+  => transport (\lam t => ltN (nodeCount (TreeNode.right n)) (nodeCount t) = true) (inv e) (at n)
+  \where \func at (n : TreeNode) : ltN (nodeCount (TreeNode.right n)) (nodeCount (just n)) = true \elim n
+    | mkTreeNode _ l r => ltN-plus-r (nodeCount l) (nodeCount r)
+
+\func helper-termination-goals : isValidBST'2-termination-goals \cowith
+  | dec23 {node} {left'} {right'} c20 c21 {node!} node!-is {left'!} left'!-is c21'1 c22 {right'!} right'!-is c22'1 => nodeCount-left node!-is
+  | dec23'1 {node} {left'} {right'} c20 c21 {node!} node!-is {left'!} left'!-is c21'1 c22 {right'!} right'!-is c22'1 {r23} c23 => nodeCount-right node!-is
+  | dec23'2 {node} {left'} {right'} c20 c21 {node!} node!-is {left'!} left'!-is c21'1 c22 => nodeCount-left node!-is
+  | dec23'3 {node} {left'} {right'} c20 c21 {node!} node!-is {left'!} left'!-is c21'1 c22 {r23} c23 => nodeCount-right node!-is
+  | dec23'4 {node} {left'} {right'} c20 c21 c22 {node!} node!-is {right'!} right'!-is c22'1 => nodeCount-left node!-is
+  | dec23'5 {node} {left'} {right'} c20 c21 c22 {node!} node!-is {right'!} right'!-is c22'1 {r23} c23 => nodeCount-right node!-is
+  | dec23'6 {node} {left'} {right'} c20 c21 c22 {node!} node!-is => nodeCount-left node!-is
+  | dec23'7 {node} {left'} {right'} c20 c21 c22 {node!} node!-is {r23} c23 => nodeCount-right node!-is
+
+\func isValidBST'2-t : isValidBST'2-terminates => isValidBST'2-termination helper-termination-goals
+
+\func main-termination-goals : isValidBST-termination-goals \cowith
+  | dec16 {root} pre => ltN-suc (nodeCount root)
+
+\func isValidBST-t : isValidBST-terminates => isValidBST-termination main-termination-goals isValidBST'2-t
+
+-- 4. The statement
+
+-- | `isValidBST` returns within `nodeCount root + 2` nested calls (more than its measure), and by
+-- its contract, whose precondition is problem.md's input, what it returns is the answer.
+\func statement-proof : statement => \lam root i =>
+  \let t => isValidBST-t root i (nodeCount root Nat.+ 2) (ltN-suc (nodeCount root))
+  \in (t.1, t.2, isValidBST-proof root i (nodeCount root Nat.+ 2, t.2))
