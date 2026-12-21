@@ -29,9 +29,11 @@ ArendBackendPipelinePhase       IR → one Arend module per Kotlin file   (ours)
 | `backend/ArendBackend.kt` | per-file modules: top-level `\func`s, a `\module` per class with its constructor `new` |
 | `backend/FunctionTranslator.kt` | the translation of function bodies (below) |
 | `backend/Models.kt` | the model table: what each library call means in kotlin-shared |
+| `backend/Contracts.kt` | specifications: reads `preconditions`/`postconditions`, writes the obligations |
 | `backend/Types.kt` | Kotlin types → Arend types and heap codecs |
 | `backend/arend/Ast.kt` | the Arend syntax that is generated, and its printer |
 | `samples/` | the `checkSamples` harness |
+| `spec/certikotlin/spec/Spec.kt` | the Kotlin specification API, bundled into kt2ard |
 
 ## Translation
 
@@ -63,6 +65,48 @@ becomes (abridged)
   checker needs. Calls and loops receive the decremented value.
 - **Nothing unmodelled.** A call to a library function without an entry in `Models.kt`, or a type
   outside `Types.kt`, is a compile error at its source position, and then nothing is written.
+
+## Specifications
+
+Functions can carry contracts in the style of SnaKt's `preconditions { }` / `postconditions { }`,
+except that the conditions are Arend propositions in strings (API: [`spec/certikotlin/spec/Spec.kt`](spec/certikotlin/spec/Spec.kt),
+added to every compilation automatically):
+
+```kotlin
+@file:ArendDefinitions("""
+\func area (h : Heap) (heights : Ref) (i j : Nat) : Int =>
+  minZ (toZ (intAt h heights i)) (toZ (intAt h heights j)) *Z pos (natSub i j Nat.+ natSub j i)
+""")
+package problems.p005_container_with_most_water
+
+import certikotlin.spec.*
+
+fun maxArea(heights: IntArray): Int {
+    preconditions("""leN 2 (arrLength heap heights)""", ...)
+    postconditions("""\Pi (i j : Nat) -> ... -> area heap heights i j <=Z toZ result""", ...)
+    ...
+```
+
+- **Names in scope.** Preconditions can use the parameters, by their names in the generated
+  code, and `heap`, the heap at entry. Postconditions can also use `result` and `heap'`, the heap
+  at exit. A `Bool` expression stands for "is `true`".
+- **Vocabulary.** It comes from kotlin-shared's `Kt.Spec`: `arrLength`/`intAt`, `intField`/`refField`,
+  the unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, ...), and trees (`TreeAt`, `Reach`,
+  `Child`). Problem-specific definitions go in `@file:ArendDefinitions`, which is copied into the
+  generated module. Each class gets its field indices as `C.<property>-field`.
+- **Obligations.** For each function with postconditions, kt2ard emits `<fun>-contract` next to it.
+  It quantifies over fuel, arguments and the entry heap; assumes Kotlin's typing of the arguments
+  (`isArrayOf`, `isInstanceOf`, which a heap invariant will prove later) and the preconditions; and,
+  if the run returns `ok result heap'`, states the postconditions. Its body is `{?}`: an open goal,
+  to be replaced by a proof. This is partial correctness; a run that throws or runs out of fuel
+  promises nothing.
+- **Kotlin side.** The calls do nothing on the JVM. They must be the first statements of the body,
+  and their arguments must be string constants (`.trimIndent()` is allowed).
+
+The seven translatable samples carry contracts written from their `problem.md` alone, without
+looking at the code. That surfaced a gap in 004's statement: the constraints bound prefix and suffix
+products, which does not bound every answer, so its postcondition promises the exact product only
+when it fits in 32 bits. `checkSamples` reports the obligations as open goals; none is proved yet.
 
 ## Usage
 

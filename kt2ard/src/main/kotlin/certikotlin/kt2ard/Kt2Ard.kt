@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.cli.common.messages.PrintingMessageCollector
 import org.jetbrains.kotlin.cli.pipeline.PipelineArtifactWithExitCode
 import org.jetbrains.kotlin.config.Services
 import java.io.File
+import java.nio.file.Files
 import java.io.PrintStream
 
 /**
@@ -53,12 +54,27 @@ object Kt2Ard {
      * classpath. An embedded compiler has no Kotlin home to find one in.
      */
     fun compile(arguments: K2JVMCompilerArguments, messageCollector: MessageCollector): PipelineArtifactWithExitCode {
+        if (arguments.freeArgs.none(::declaresSpecApi)) arguments.freeArgs += specSource.path
         if (!arguments.noStdlib) {
             arguments.noStdlib = true
             arguments.classpath = listOfNotNull(stdlibJar.path, arguments.classpath).joinToString(File.pathSeparator)
         }
         return ArendCliPipeline().executeAndReturnPipeLineArtifact(arguments, Services.EMPTY, messageCollector)
     }
+
+    /**
+     * The specification API (`certikotlin.spec`: `preconditions`, `postconditions`,
+     * `@ArendDefinitions`), bundled as a resource and added to every compilation unless the sources
+     * already contain it.
+     */
+    val specSource: File by lazy {
+        val dir = Files.createTempDirectory("kt2ard-spec").toFile().apply { deleteOnExit() }
+        val text = Kt2Ard::class.java.getResource("/certikotlin/spec/Spec.kt")!!.readText()
+        File(dir, "Spec.kt").apply { writeText(text); deleteOnExit() }
+    }
+
+    private fun declaresSpecApi(path: String): Boolean =
+        File(path).let { it.isFile && it.name == "Spec.kt" && "package certikotlin.spec" in it.readText() }
 
     private val stdlibJar: File
         get() = File(KotlinVersion::class.java.protectionDomain.codeSource.location.toURI())

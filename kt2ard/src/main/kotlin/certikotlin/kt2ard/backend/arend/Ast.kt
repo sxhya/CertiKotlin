@@ -47,7 +47,13 @@ sealed interface AExpr {
     }
 }
 
-/** A top-level `\func` defined by elimination on its first parameter, as every generated function is. */
+/** A declaration in a generated module. */
+sealed interface ADecl
+
+/** Arend text copied as is: specifications and their obligations, which kt2ard does not parse. */
+data class ARaw(val lines: List<String>) : ADecl
+
+/** A `\func`, either defined by elimination on [elimParam] (as every translated function is) or by [body]. */
 data class AFunc(
     val name: String,
     val params: List<Pair<String, AExpr>>,
@@ -56,10 +62,10 @@ data class AFunc(
     val clauses: List<Pair<String, AExpr>>,
     val body: AExpr? = null,
     val comment: List<String> = emptyList(),
-)
+) : ADecl
 
 /** A `\module Name \where { ... }` block, used for each Kotlin class. */
-data class AModuleBlock(val name: String, val funcs: List<AFunc>, val comment: List<String> = emptyList())
+data class AModuleBlock(val name: String, val decls: List<ADecl>, val comment: List<String> = emptyList())
 
 class ArendPrinter {
     private val out = StringBuilder()
@@ -88,12 +94,17 @@ class ArendPrinter {
         }
     }
 
+    fun decl(d: ADecl, indent: Int = 0) = when (d) {
+        is AFunc -> func(d, indent)
+        is ARaw -> d.lines.forEach { line(it, indent) }
+    }
+
     fun module(m: AModuleBlock) {
         for (c in m.comment) line("-- $c")
         line("\\module ${m.name} \\where {")
-        m.funcs.forEachIndexed { i, f ->
+        m.decls.forEachIndexed { i, d ->
             if (i > 0) line()
-            func(f, 1)
+            decl(d, 1)
         }
         line("}")
     }

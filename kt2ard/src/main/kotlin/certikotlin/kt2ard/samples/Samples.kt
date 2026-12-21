@@ -60,8 +60,9 @@ private fun runArend(library: File, repoRoot: File, cases: Int): Boolean {
     val output = process.inputStream.bufferedReader().readLines()
     process.waitFor()
     val errors = output.filter { "[ERROR]" in it }
+    val goals = output.count { "[GOAL]" in it }
     if (errors.isEmpty() && output.any { it.startsWith("--- Done") }) {
-        println("Arend: all $cases test cases hold")
+        println("Arend: all $cases test cases hold" + if (goals > 0) "; $goals contract obligations are open goals" else "")
         return true
     }
     println("Arend reported ${errors.size} error(s):")
@@ -109,7 +110,7 @@ private class SampleRun(val dir: File, val out: File) {
         val stdlib = File(KotlinVersion::class.java.protectionDomain.codeSource.location.toURI())
         val code = K2JVMCompiler().exec(
             PrintStream(System.err), "-no-stdlib", "-no-reflect", "-cp", stdlib.path, "-d", classes.path,
-            File(dir, "Solution.kt").path, harnessFile.path,
+            File(dir, "Solution.kt").path, harnessFile.path, Kt2Ard.specSource.path,
         )
         check(code == ExitCode.OK) { "kotlinc failed on $name" }
         URLClassLoader(arrayOf(classes.toURI().toURL()), javaClass.classLoader).use { loader ->

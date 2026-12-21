@@ -51,8 +51,12 @@ and a few worked Examples (input -> output, with brief explanation).
 
 ### `Solution.kt`
 
-The adapted Kotlin solution. Starts with `package problems.pNNN_slug`, is self-contained (only
-Kotlin stdlib), and compiles as a standalone file conceptually (no project-specific dependencies).
+The adapted Kotlin solution. Starts with `package problems.pNNN_slug` and uses only the Kotlin
+stdlib. The seven solutions kt2ard can translate (004, 005, 009, 016, 017, 019, 030) also carry
+specifications, written from `problem.md` alone: `preconditions`/`postconditions` calls and an
+`@file:ArendDefinitions` annotation (see `kt2ard/README.md`). These import `certikotlin.spec`, so a
+plain kotlinc build needs `kt2ard/spec/certikotlin/spec/Spec.kt` among its sources; kt2ard adds it
+automatically.
 Keep the function/class signature close to the idiomatic LeetCode signature for that problem
 (e.g. `class Solution { fun threeSum(nums: IntArray): List<List<Int>> }`).
 

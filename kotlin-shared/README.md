@@ -14,6 +14,10 @@ arend-lib, `Bool` and `Maybe`, are copied into `Kt.Base`.
 | `Kt.Control` | `loop` (`while`), `forProgression` (`for` over `Int` ranges), `notNull` (`!!`), `smartCast`, `idiv`/`imod` |
 | `Kt.Stdlib` | models of stdlib functions that are more than one primitive operation |
 | `Kt.Run` | `run` from the empty heap, `Result`, `sameResult` for tests |
+| `Kt.Spec` | the vocabulary of specifications: reading arrays and fields from a heap, unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, `productBelow`), binary trees in the heap (`TreeAt`, `Reach`, `Child`), `Empty` and `Or` (from arend-lib) |
+
+`Kt.Base` also makes a `Bool` usable as a type, meaning "is `true`" (a `\use \coerce`), so that
+specifications can be boolean expressions.
 
 ## Meaning of a translated program
 

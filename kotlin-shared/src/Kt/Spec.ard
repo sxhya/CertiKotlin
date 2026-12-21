@@ -1,0 +1,151 @@
+-- | Vocabulary for specifications: the Arend side of Kotlin's `preconditions`/`postconditions`.
+--
+-- Specifications describe what a function computes, so they read the heap as plain Arend values
+-- and do arithmetic in the unbounded integers `Int`, not in `Int32`: a specification taken from a
+-- problem statement should not inherit Kotlin's wraparound. `Empty` and `Or` are copied from
+-- arend-lib (`Logic.ard`, `Data/Or.ard`).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Trie
+\import Kt.Heap
+
+\data Empty
+
+\data Or (A B : \Type) | inl A | inr B
+
+-- Integers
+
+-- | The signed value of an `Int32`.
+\func toZ (x : Int32) : Int => if (isNeg x) (neg (natSub 4294967296 x)) (pos x)
+
+\func absZ (a : Int) : Nat \elim a
+  | pos n => n
+  | neg n => n
+
+\func isNegZ (a : Int) : Bool \elim a
+  | pos _ => false
+  | neg (suc _) => true
+
+\func negZ (a : Int) : Int => if (isNegZ a) (pos (absZ a)) (neg (absZ a))
+
+\func \infixl 6 +Z (a b : Int) : Int =>
+  \case isNegZ a, isNegZ b \with {
+    | false, false => pos (absZ a Nat.+ absZ b)
+    | true, true => neg (absZ a Nat.+ absZ b)
+    | false, true => absZ a Nat.- absZ b
+    | true, false => absZ b Nat.- absZ a
+  }
+
+\func \infixl 6 -Z (a b : Int) : Int => a +Z negZ b
+
+\func \infixl 7 *Z (a b : Int) : Int =>
+  if (isNegZ a xor isNegZ b) (neg (absZ a Nat.* absZ b)) (pos (absZ a Nat.* absZ b))
+
+\func \infix 4 <=Z (a b : Int) : Bool => not (isNegZ (b -Z a))
+\func \infix 4 <Z (a b : Int) : Bool => isNegZ (a -Z b)
+
+\func maxZ (a b : Int) : Int => if (a <=Z b) b a
+\func minZ (a b : Int) : Int => if (a <=Z b) a b
+
+-- | `lo <= x <= hi` for the signed value of `x`.
+\func between (lo hi : Int) (x : Int32) : Bool => (lo <=Z toZ x) and (toZ x <=Z hi)
+
+-- | The sum and the product of `f i` over `i < n`.
+\func sumBelow (n : Nat) (f : Nat -> Int) : Int \elim n
+  | 0 => pos 0
+  | suc n => sumBelow n f +Z f n
+
+\func productBelow (n : Nat) (f : Nat -> Int) : Int \elim n
+  | 0 => pos 1
+  | suc n => productBelow n f *Z f n
+
+-- Arrays
+
+\func arrLength (h : Heap) (r : Ref) : Nat => \case getObj h r \with {
+  | just (oArr _ n _) => n
+  | _ => 0
+}
+
+-- | Element `i` of an `IntArray` (0 outside it).
+\func intAt (h : Heap) (r : Ref) (i : Nat) : Int32 => \case getObj h r \with {
+  | just (oArr _ _ es) => \case tget es (suc i) \with {
+    | just (vInt x) => x
+    | _ => 0
+  }
+  | _ => 0
+}
+
+\func arrKindCode (k : ArrKind) : Nat \elim k
+  | kInt => 0
+  | kChar => 1
+  | kBool => 2
+  | kRef => 3
+
+\func isArrayOf (h : Heap) (r : Ref) (k : ArrKind) : Bool => \case getObj h r \with {
+  | just (oArr k' _ _) => eqN (arrKindCode k) (arrKindCode k')
+  | _ => false
+}
+
+-- Objects
+
+\func isInstanceOf (h : Heap) (r : Ref) (cls : Nat) : Bool => \case getObj h r \with {
+  | just (oInst c _) => eqN c cls
+  | _ => false
+}
+
+\func intField (h : Heap) (r : Ref) (i : Nat) : Int32 => \case getObj h r \with {
+  | just (oInst _ fs) => \case tget fs (suc i) \with {
+    | just (vInt x) => x
+    | _ => 0
+  }
+  | _ => 0
+}
+
+\func refField (h : Heap) (r : Ref) (i : Nat) : Maybe Ref => \case getObj h r \with {
+  | just (oInst _ fs) => \case tget fs (suc i) \with {
+    | just (vRef x) => just x
+    | _ => nothing
+  }
+  | _ => nothing
+}
+
+-- Binary trees: objects with an `Int` value field and two nullable child fields, given by their
+-- field indices `vf`, `lf`, `rf` (generated code defines them as `C.<name>-field`).
+
+\data Tree | tip | bin (l : Tree) (v : Int32) (r : Tree)
+
+\func size (t : Tree) : Nat \elim t
+  | tip => 0
+  | bin l _ r => suc (size l Nat.+ size r)
+
+\func contains (t : Tree) (x : Int32) : Bool \elim t
+  | tip => false
+  | bin l v r => ieq v x or contains l x or contains r x
+
+-- | Every value of `t` satisfies `p`.
+\func allValues (t : Tree) (p : Int32 -> Bool) : Bool \elim t
+  | tip => true
+  | bin l v r => p v and allValues l p and allValues r p
+
+-- | No value occurs twice in `t`.
+\func distinctValues (t : Tree) : Bool \elim t
+  | tip => true
+  | bin l v r => not (contains l v) and not (contains r v)
+      and allValues l (\lam x => not (contains r x)) and distinctValues l and distinctValues r
+
+-- | The heap holds the tree `t` at `r`: finite, acyclic, without sharing.
+\data TreeAt (h : Heap) (vf lf rf : Nat) (r : Maybe Ref) (t : Tree) \elim r, t
+  | nothing, tip => tipAt
+  | just p, bin l v rr => binAt (intField h p vf = v)
+                                (TreeAt h vf lf rf (refField h p lf) l)
+                                (TreeAt h vf lf rf (refField h p rf) rr)
+
+-- | `c` is a child of `a`.
+\func Child (h : Heap) (lf rf : Nat) (a c : Ref) : \Type =>
+  Or (refField h a lf = just c) (refField h a rf = just c)
+
+-- | `x` can be reached from `r` by following child links (zero or more).
+\data Reach (h : Heap) (lf rf : Nat) (r : Maybe Ref) (x : Ref)
+  | here (r = just x)
+  | viaLeft {p : Ref} (r = just p) (Reach h lf rf (refField h p lf) x)
+  | viaRight {p : Ref} (r = just p) (Reach h lf rf (refField h p rf) x)

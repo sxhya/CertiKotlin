@@ -28,9 +28,15 @@ object Names {
         "alloc", "newInst", "getField", "setField", "newArray", "arrayOf", "arrGet", "arrSet", "arrSize",
         // Kt.Control, Kt.Run
         "loop", "forProgression", "notNull", "smartCast", "idiv", "imod", "run", "result", "Result",
-        // generated
-        "fuel", "this", "new",
+        // generated, and the names specifications use
+        "fuel", "this", "new", "result",
     )
+
+    /** [name] as an Arend identifier, without the shadowing check: for names that get a suffix (`left-field`). */
+    fun plain(name: String): String {
+        val cleaned = name.filter { it.isLetterOrDigit() || it == '_' }.ifEmpty { "x" }
+        return if (cleaned.first().isDigit()) "_$cleaned" else cleaned
+    }
 
     fun sanitize(name: String): String {
         val cleaned = name.filter { it.isLetterOrDigit() || it == '_' }.ifEmpty { "x" }

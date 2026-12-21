@@ -65,6 +65,63 @@ class Kt2ArdTest {
     }
 
     @Test
+    fun `turns preconditions and postconditions into a contract obligation`() {
+        val source = kotlinFile(
+            "Double.kt",
+            """
+            @file:ArendDefinitions(${"\"\"\""}\func twiceZ (x : Int) : Int => x +Z x${"\"\"\""})
+            package demo
+
+            import certikotlin.spec.*
+
+            fun double(x: Int): Int {
+                preconditions(${"\"\"\""}between (-1000) 1000 x${"\"\"\""})
+                postconditions(${"\"\"\""}toZ result = twiceZ (toZ x)${"\"\"\""}, "heap' = heap")
+                return x + x
+            }
+            """,
+        )
+
+        val (result, messages) = compile(source)
+
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
+        for (expected in listOf(
+            "\\import Kt.Spec",
+            "\\func twiceZ (x : Int) : Int => x +Z x",
+            "\\func double (fuel : Nat) (x : Int32) : KM Int32 \\elim fuel",
+            "| suc fuel => pure {Int32} (iadd x x)",
+            "\\func double-contract (fuel : Nat) (x : Int32) (heap : Heap)",
+            "(pre1 : (between (-1000) 1000 x))",
+            "(returns : double fuel x heap = ok result heap')",
+            ": \\Sigma (toZ result = twiceZ (toZ x)) (heap' = heap)",
+            "=> {?}",
+        )) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+    }
+
+    @Test
+    fun `rejects a specification that is not at the start of the function body`() {
+        val source = kotlinFile(
+            "Late.kt",
+            """
+            import certikotlin.spec.*
+
+            fun f(x: Int): Int {
+                val y = x + 1
+                postconditions("true")
+                return y
+            }
+            """,
+        )
+
+        val (result, messages) = compile(source)
+
+        assertEquals(ExitCode.COMPILATION_ERROR, result.exitCode)
+        assertTrue(messages.any { "must be the first statements of a function body" in it }, messages.joinToString("\n"))
+    }
+
+    @Test
     fun `stops with a compilation error and writes nothing when the Kotlin code does not compile`() {
         val (result, messages) = compile(kotlinFile("Broken.kt", "fun f(): Int = \"not an int\""))
 
