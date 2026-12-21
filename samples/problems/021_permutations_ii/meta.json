@@ -1,0 +1,11 @@
+{
+  "id": 21,
+  "slug": "permutations_ii",
+  "title": "Permutations II",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/permutations-ii/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Backtracking"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0047-permutations-ii.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; added the java.util.LinkedList import and wrapped in a package so the file is standalone. Algorithm (frequency-map backtracking) unchanged."
+}

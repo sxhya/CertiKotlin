@@ -1,0 +1,47 @@
+-- | Control flow for translated code, which is in continuation-passing style: every construct
+-- receives the code that follows it as a function, and `return` is the one that ignores it.
+--
+-- Loops take fuel (AREND_PLAN §3.5). Each loop gets the fuel of the function it is in, and a run
+-- that needs more iterations ends in `outOfFuel`.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Heap
+
+-- | A loop: `body s again` runs one iteration from state `s` and calls `again s'` to go on.
+-- Whatever it does instead (exit the loop, return, throw) ends the loop.
+\func loop {S R : \Type} (fuel : Nat) (\strict s : S) (body : S -> (S -> KM R) -> KM R) : KM R \elim fuel
+  | 0 => noFuel
+  | suc f => body s (\lam s' => loop f s' body)
+
+-- | `for (i in first..last step step)` over an `Int` progression, with Kotlin's iterator: the
+-- next value is produced while `more` holds, and `more` turns false once `last` is produced, so
+-- `last = Int.MAX_VALUE` does not overflow. `body i s again` runs one iteration; `exit s` is the
+-- code after the loop.
+\func forProgression {S R : \Type} (fuel : Nat) (\strict i : Int32) (\strict more : Bool) (last step : Int32)
+                     (\strict s : S) (body : Int32 -> S -> (S -> KM R) -> KM R) (exit : S -> KM R) : KM R \elim fuel
+  | 0 => noFuel
+  | suc f => \case more \with {
+    | false => exit s
+    | true => body i s (\lam s' => forProgression f (iadd i step) (not (ieq i last)) last step s' body exit)
+  }
+
+-- | `!!`, and the implicit check on a platform-typed value (SUBSET.md 13.3).
+\func notNull {A : \Type} (m : Maybe A) : KM A \elim m
+  | nothing => throw NullPointerException
+  | just a => pure a
+
+-- | A smart cast from `T?` to `T`, which Kotlin's type checker has proved safe.
+\func smartCast {A : \Type} (m : Maybe A) : KM A \elim m
+  | nothing => fail unreachable
+  | just a => pure a
+
+-- | `/` and `%` on `Int`, which throw on a zero divisor.
+\func idiv (a b : Int32) : KM Int32 => \case ieq b 0 \with {
+  | true => throw ArithmeticException
+  | false => pure (iquot a b)
+}
+
+\func imod (a b : Int32) : KM Int32 => \case ieq b 0 \with {
+  | true => throw ArithmeticException
+  | false => pure (irem a b)
+}

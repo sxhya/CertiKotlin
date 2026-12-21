@@ -1,0 +1,11 @@
+{
+  "id": 10,
+  "slug": "word_break",
+  "title": "Word Break",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/word-break/",
+  "difficulty": "Medium",
+  "topics": ["String", "Dynamic Programming", "Trie"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0139-word-break.kt",
+  "solution_source_note": "Adapted the bottom-up DP variant from neetcode-gh/leetcode; the file's two other variants (memoized recursion and trie-based, each redeclaring `class Solution`) were dropped to keep this file self-contained and compilable on its own. Replaced `if (cache[i + word.length] == true)` with the idiomatic boolean check `if (cache[i + word.length])`."
+}

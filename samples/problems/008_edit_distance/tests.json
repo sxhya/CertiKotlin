@@ -1,0 +1,9 @@
+[
+  { "name": "example-1", "input": { "word1": "horse", "word2": "ros" }, "expected": 3 },
+  { "name": "example-2", "input": { "word1": "intention", "word2": "execution" }, "expected": 5 },
+  { "name": "both-empty", "input": { "word1": "", "word2": "" }, "expected": 0 },
+  { "name": "insert-only", "input": { "word1": "", "word2": "abc" }, "expected": 3 },
+  { "name": "delete-only", "input": { "word1": "abc", "word2": "" }, "expected": 3 },
+  { "name": "identical", "input": { "word1": "same", "word2": "same" }, "expected": 0 },
+  { "name": "single-replace", "input": { "word1": "a", "word2": "b" }, "expected": 1 }
+]

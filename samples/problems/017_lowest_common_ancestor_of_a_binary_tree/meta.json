@@ -1,0 +1,11 @@
+{
+  "id": 17,
+  "slug": "lowest_common_ancestor_of_a_binary_tree",
+  "title": "Lowest Common Ancestor of a Binary Tree",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/lowest-common-ancestor-of-a-binary-tree/",
+  "difficulty": "Medium",
+  "topics": ["Tree", "DFS", "Binary Tree"],
+  "solution_source_url": "https://github.com/javadev/LeetCode-in-Kotlin/blob/main/src/main/kotlin/g0201_0300/s0236_lowest_common_ancestor_of_a_binary_tree/Solution.kt",
+  "solution_source_note": "Adapted from javadev/LeetCode-in-Kotlin; stripped the repo-specific package/import (com_github_leetcode.TreeNode) and tag comments, added a standalone TreeNode definition. Logic unchanged."
+}

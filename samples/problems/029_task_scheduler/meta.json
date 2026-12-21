@@ -1,0 +1,11 @@
+{
+  "id": 29,
+  "slug": "task_scheduler",
+  "title": "Task Scheduler",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/task-scheduler/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Hash Table", "Greedy", "Heap", "Counting"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/4a5605ebd27d78485bdadbcdf0c2d180237d05c0/kotlin/0621-task-scheduler.kt",
+  "solution_source_note": "From neetcode-gh/leetcode. BUG FIX: the original used an unqualified `ArrayDeque` with `.peek()`/`.poll()`, but had no import; unqualified `ArrayDeque` resolves to `kotlin.collections.ArrayDeque`, which has no `peek`/`poll` methods, so the file as published would not compile. Added `import java.util.ArrayDeque` (plus `import java.util.PriorityQueue`) to fix this. Algorithm logic itself is unchanged, and was hand-traced against tasks=[A,A,A,B,B,B], n=2 -> 8."
+}

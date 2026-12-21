@@ -1,0 +1,11 @@
+{
+  "id": 8,
+  "slug": "edit_distance",
+  "title": "Edit Distance",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/edit-distance/",
+  "difficulty": "Hard",
+  "topics": ["String", "Dynamic Programming"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0072-edit-distance.kt",
+  "solution_source_note": "Adapted the first (full O(m*n) matrix) DP variant from neetcode-gh/leetcode; the file's two other variants (space-optimized and memoized-recursion, each redeclaring `class Solution`) were dropped to keep this file self-contained and compilable on its own."
+}

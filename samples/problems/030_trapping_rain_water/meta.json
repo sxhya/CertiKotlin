@@ -1,0 +1,11 @@
+{
+  "id": 30,
+  "slug": "trapping_rain_water",
+  "title": "Trapping Rain Water",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/trapping-rain-water/",
+  "difficulty": "Hard",
+  "topics": ["Array", "Two Pointers", "Dynamic Programming", "Stack"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/55561bc4f5e106f40b62765286e45d325dba3f1f/kotlin/0042-trapping-rain-water.kt",
+  "solution_source_note": "From neetcode-gh/leetcode, unmodified (two-pointer approach)."
+}

@@ -1,0 +1,29 @@
+-- | Spot checks of `Int32`/`Char16` against Kotlin/JVM results (AREND_PLAN §2.2 #9).
+\import Kt.Base
+\import Kt.Int32
+
+-- Wraparound
+\func add-wraps : iadd MAX_VALUE 1 = MIN_VALUE => idp
+\func sub-wraps : isub MIN_VALUE 1 = MAX_VALUE => idp
+\func mul-wraps : imul 65536 65536 = 0 => idp
+\func neg-min : ineg MIN_VALUE = MIN_VALUE => idp
+
+-- Division truncates toward zero; the remainder has the dividend's sign.
+\func div-pos-neg : iquot 7 (neg32 2) = neg32 3 => idp
+\func div-neg-pos : iquot (neg32 7) 2 = neg32 3 => idp
+\func div-neg-neg : iquot (neg32 7) (neg32 2) = 3 => idp
+\func rem-neg-pos : irem (neg32 7) 2 = neg32 1 => idp
+\func rem-pos-neg : irem 7 (neg32 2) = 1 => idp
+\func min-div-minus-one : iquot MIN_VALUE (neg32 1) = MIN_VALUE => idp
+\func min-rem-minus-one : irem MIN_VALUE (neg32 1) = 0 => idp
+
+-- Signed comparisons
+\func lt-neg : ilt (neg32 1) 0 = true => idp
+\func lt-min-max : ilt MIN_VALUE MAX_VALUE = true => idp
+\func ge-max : ige MAX_VALUE (neg32 5) = true => idp
+
+-- Char arithmetic: 'a' = 97, 'z' = 122, '0' = 48
+\func char-minus-char : csub 122 97 = 25 => idp
+\func char-minus-char-neg : csub 97 122 = neg32 25 => idp
+\func char-plus-int : cplus 48 7 = 55 => idp
+\func char-minus-int-wraps : cminus 0 1 = 65535 => idp

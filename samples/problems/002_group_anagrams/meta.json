@@ -1,0 +1,11 @@
+{
+  "id": 2,
+  "slug": "group_anagrams",
+  "title": "Group Anagrams",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/group-anagrams/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Hash Table", "String", "Sorting"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0049-group-anagrams.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; wrapped in `class Solution`, dropped the `main`/package, no logic changes."
+}

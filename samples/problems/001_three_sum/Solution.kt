@@ -1,0 +1,42 @@
+package problems.p001_three_sum
+
+// Source: https://github.com/bddesai/LeetCode-Kotlin/blob/56275ae8179f832b2f0b0c70035bb20c42329778/src/two_pointer/ThreeSum.kt
+
+class Solution {
+    fun threeSum(nums: IntArray): List<List<Int>> {
+        nums.sort()
+
+        val resList = ArrayList<List<Int>>()
+
+        for (i in 0 until nums.size) {
+
+            if (i > 0 && nums[i] == nums[i - 1]) {
+                continue
+            }
+
+            var j = i + 1
+            var k = nums.size - 1
+
+            while (j < k) {
+
+                if (k < nums.size - 1 && nums[k] == nums[k + 1]) {
+                    k--
+                    continue
+                }
+
+                val sum = nums[i] + nums[j] + nums[k]
+                when {
+                    sum > 0 -> k--
+                    sum < 0 -> j++
+                    else -> {
+                        resList.add(arrayListOf(nums[i], nums[j], nums[k]))
+                        j++
+                        k--
+                    }
+                }
+            }
+        }
+
+        return resList
+    }
+}

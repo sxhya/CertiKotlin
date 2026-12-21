@@ -1,0 +1,11 @@
+{
+  "id": 28,
+  "slug": "top_k_frequent_elements",
+  "title": "Top K Frequent Elements",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/top-k-frequent-elements/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Hash Table", "Bucket Sort", "Heap"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/55561bc4f5e106f40b62765286e45d325dba3f1f/kotlin/0347-top-k-frequent-elements.kt",
+  "solution_source_note": "From neetcode-gh/leetcode. The original file had a stray `package kotlin` declaration and a dead `fun main()` left over from a scratch run, with the real logic as loose top-level functions; wrapped the unchanged bucket-sort algorithm into `class Solution` with the standard LeetCode method signature and dropped the dead code."
+}

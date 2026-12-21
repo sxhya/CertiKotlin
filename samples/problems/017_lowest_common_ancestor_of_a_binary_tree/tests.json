@@ -1,0 +1,8 @@
+[
+  { "name": "example-1", "input": { "root": [3, 5, 1, 6, 2, 0, 8, null, null, 7, 4], "p": 5, "q": 1 }, "expected": 3 },
+  { "name": "example-2", "input": { "root": [3, 5, 1, 6, 2, 0, 8, null, null, 7, 4], "p": 5, "q": 4 }, "expected": 5 },
+  { "name": "example-3", "input": { "root": [1, 2], "p": 1, "q": 2 }, "expected": 1 },
+  { "name": "one-is-ancestor", "input": { "root": [6, 2, 8, 0, 4, 7, 9, null, null, 3, 5], "p": 2, "q": 4 }, "expected": 2 },
+  { "name": "same-subtree-different-depths", "input": { "root": [6, 2, 8, 0, 4, 7, 9, null, null, 3, 5], "p": 0, "q": 5 }, "expected": 2 },
+  { "name": "across-root", "input": { "root": [6, 2, 8, 0, 4, 7, 9, null, null, 3, 5], "p": 3, "q": 9 }, "expected": 6 }
+]

@@ -1,0 +1,32 @@
+[
+  {
+    "name": "example-1-single-island",
+    "input": { "grid": ["11110", "11010", "11000", "00000"] },
+    "expected": 1
+  },
+  {
+    "name": "example-2-three-islands",
+    "input": { "grid": ["11000", "11000", "00100", "00011"] },
+    "expected": 3
+  },
+  {
+    "name": "single-land-cell",
+    "input": { "grid": ["1"] },
+    "expected": 1
+  },
+  {
+    "name": "single-water-cell",
+    "input": { "grid": ["0"] },
+    "expected": 0
+  },
+  {
+    "name": "diagonal-not-connected",
+    "input": { "grid": ["10", "01"] },
+    "expected": 2
+  },
+  {
+    "name": "all-water",
+    "input": { "grid": ["000", "000"] },
+    "expected": 0
+  }
+]

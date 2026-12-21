@@ -1,0 +1,11 @@
+{
+  "id": 11,
+  "slug": "course_schedule",
+  "title": "Course Schedule",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/course-schedule/",
+  "difficulty": "Medium",
+  "topics": ["Graph", "Topological Sort", "BFS"],
+  "solution_source_url": "https://github.com/JustAnotherSoftwareDeveloper/leetcode-solutions/blob/master/solutions/src/CourseSchedule.kt",
+  "solution_source_note": "Renamed class to Solution and tidied variable names; Kahn's-algorithm (BFS topological sort / in-degree reduction) logic is unchanged."
+}

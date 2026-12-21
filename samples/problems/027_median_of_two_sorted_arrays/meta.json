@@ -1,0 +1,11 @@
+{
+  "id": 27,
+  "slug": "median_of_two_sorted_arrays",
+  "title": "Median of Two Sorted Arrays",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/median-of-two-sorted-arrays/",
+  "difficulty": "Hard",
+  "topics": ["Array", "Binary Search", "Divide and Conquer"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/55561bc4f5e106f40b62765286e45d325dba3f1f/kotlin/0004-median-of-two-sorted-arrays.kt",
+  "solution_source_note": "From neetcode-gh/leetcode, unmodified. Note: this implementation merges the two arrays in O(m+n) time via a two-pointer walk rather than the optimal O(log(min(m,n))) binary-search partition that the problem's intended difficulty implies; it is correct but not asymptotically optimal."
+}

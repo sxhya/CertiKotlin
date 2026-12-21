@@ -1,0 +1,67 @@
+-- | Kotlin `Int` and `Char` (SUBSET.md, AREND_PLAN §2.2 #9).
+--
+-- `Int32` is `Fin 2^32`, the unsigned two's-complement representation, so every value is in range
+-- by its type and arithmetic wraps by `mod`. `Char16` is `Fin 2^16`, a UTF-16 code unit.
+\import Kt.Base
+
+\func Int32 => Fin 4294967296
+\func Char16 => Fin 65536
+
+-- | The `Int32` with signed value `-n`, for literals.
+\func neg32 (n : Nat) : Int32 => natSub 4294967296 (n Nat.mod 4294967296) Nat.mod 4294967296
+
+\func iadd (a b : Int32) : Int32 => (a Nat.+ b) Nat.mod 4294967296
+\func isub (a b : Int32) : Int32 => (a Nat.+ natSub 4294967296 b) Nat.mod 4294967296
+\func imul (a b : Int32) : Int32 => (a Nat.* b) Nat.mod 4294967296
+\func ineg (a : Int32) : Int32 => natSub 4294967296 a Nat.mod 4294967296
+\func iinc (a : Int32) : Int32 => iadd a 1
+\func idec (a : Int32) : Int32 => isub a 1
+
+\func MIN_VALUE : Int32 => 2147483648
+\func MAX_VALUE : Int32 => 2147483647
+
+-- | Is the signed value negative?
+\func isNeg (a : Int32) : Bool => leN 2147483648 a
+
+-- | Shifts the signed order onto the unsigned one, so comparisons are `Nat` comparisons.
+\func bias (a : Int32) : Nat => (a Nat.+ 2147483648) Nat.mod 4294967296
+
+\func ilt (a b : Int32) : Bool => ltN (bias a) (bias b)
+\func ile (a b : Int32) : Bool => leN (bias a) (bias b)
+\func igt (a b : Int32) : Bool => ilt b a
+\func ige (a b : Int32) : Bool => ile b a
+\func ieq (a b : Int32) : Bool => eqN a b
+
+-- | Magnitude of the signed value; `MIN_VALUE` gives 2^31.
+\func iabs (a : Int32) : Nat => if (isNeg a) (natSub 4294967296 a) a
+
+-- | Signed division truncating toward zero, for a nonzero divisor. `MIN_VALUE / -1` wraps to
+-- `MIN_VALUE`, as on the JVM.
+\func iquot (a b : Int32) : Int32 =>
+  \let q => (iabs a Nat.div iabs b) Nat.mod 4294967296
+  \in if (isNeg a xor isNeg b) (ineg q) q
+
+-- | Remainder with the sign of the dividend, for a nonzero divisor.
+\func irem (a b : Int32) : Int32 =>
+  \let r => (iabs a Nat.mod iabs b) Nat.mod 4294967296
+  \in if (isNeg a) (ineg r) r
+
+\func imax (a b : Int32) : Int32 => if (ige a b) a b
+\func imin (a b : Int32) : Int32 => if (ile a b) a b
+
+-- Char
+
+\func ceq (a b : Char16) : Bool => eqN a b
+\func clt (a b : Char16) : Bool => ltN a b
+\func cle (a b : Char16) : Bool => leN a b
+\func cgt (a b : Char16) : Bool => ltN b a
+\func cge (a b : Char16) : Bool => leN b a
+
+-- | `Char - Char : Int`.
+\func csub (a b : Char16) : Int32 => (a Nat.+ natSub 4294967296 b) Nat.mod 4294967296
+
+-- | `Char + Int` and `Char - Int` wrap modulo 2^16.
+\func cplus (c : Char16) (i : Int32) : Char16 => (c Nat.+ i) Nat.mod 65536
+\func cminus (c : Char16) (i : Int32) : Char16 => (c Nat.+ natSub 65536 (i Nat.mod 65536)) Nat.mod 65536
+
+\func ccode (c : Char16) : Int32 => c Nat.mod 4294967296

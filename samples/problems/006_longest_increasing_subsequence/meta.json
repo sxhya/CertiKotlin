@@ -1,0 +1,11 @@
+{
+  "id": 6,
+  "slug": "longest_increasing_subsequence",
+  "title": "Longest Increasing Subsequence",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/longest-increasing-subsequence/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Binary Search", "Dynamic Programming"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0300-longest-increasing-subsequence.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode (O(n^2) DP variant). Added an empty-array guard and replaced the unnecessary `dp.max()!!` with `dp.max()`."
+}

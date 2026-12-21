@@ -1,0 +1,11 @@
+{
+  "id": 4,
+  "slug": "product_of_array_except_self",
+  "title": "Product of Array Except Self",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/product-of-array-except-self/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Prefix Sum"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0238-product-of-array-except-self.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; wrapped the top-level fun in a `class Solution`, dropped the `main`/package, no logic changes."
+}

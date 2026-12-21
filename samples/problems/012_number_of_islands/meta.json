@@ -1,0 +1,11 @@
+{
+  "id": 12,
+  "slug": "number_of_islands",
+  "title": "Number of Islands",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/number-of-islands/",
+  "difficulty": "Medium",
+  "topics": ["Graph", "DFS", "BFS", "Matrix"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0200-number-of-islands.kt",
+  "solution_source_note": "Only cosmetic changes: 0-based range iteration via .indices, dfs made private."
+}

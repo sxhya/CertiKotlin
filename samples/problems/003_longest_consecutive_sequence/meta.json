@@ -1,0 +1,11 @@
+{
+  "id": 3,
+  "slug": "longest_consecutive_sequence",
+  "title": "Longest Consecutive Sequence",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/longest-consecutive-sequence/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Hash Table", "Union Find"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0128-longest-consecutive-sequence.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; that file actually defines two alternative solutions (a HashSet scan and a Union-Find one) both named `class Solution` in the same file, which doesn't compile as-is. We kept only the first (HashSet) solution, verbatim, no logic changes."
+}

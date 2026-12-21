@@ -1,0 +1,41 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    application
+}
+
+dependencies {
+    implementation(libs.kotlin.compiler.embeddable)
+
+    testImplementation(kotlin("test"))
+    testImplementation(platform(libs.junit.bom))
+    testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+application {
+    mainClass = "certikotlin.kt2ard.MainKt"
+    applicationName = "kt2ard"
+}
+
+val samplesDir = rootProject.layout.projectDirectory.dir("samples/problems")
+
+tasks.test {
+    useJUnitPlatform()
+    systemProperty("certikotlin.samples", samplesDir.asFile.path)
+}
+
+tasks.register<JavaExec>("checkSamples") {
+    group = "certikotlin"
+    description = "Runs sample problems on the JVM and through kt2ard; writes the Arend library build/samples/arend. " +
+        "Select problems with -Pproblems=005,016 (default: all)."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = "certikotlin.kt2ard.samples.SamplesKt"
+    val outputDir = layout.buildDirectory.dir("samples")
+    val problems = providers.gradleProperty("problems").map { it.split(",") }.orElse(emptyList())
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(samplesDir.asFile.path, outputDir.get().asFile.path) + problems.get()
+    })
+}

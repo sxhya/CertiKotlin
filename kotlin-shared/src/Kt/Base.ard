@@ -1,0 +1,72 @@
+-- | Basic data types and natively computed `Nat` helpers.
+--
+-- `Bool` and `Maybe` are copied from arend-lib (`Data/Bool.ard`, `Data/Maybe.ard`), definitions
+-- only, so that kotlin-shared has no dependencies. `just` is strict: it changes evaluation order,
+-- not meaning (see README, "Evaluation").
+
+\data Bool | false | true
+
+\func not (b : Bool) : Bool
+  | true => false
+  | false => true
+
+\func if {A : \Type} (b : Bool) (then else : A) : A \elim b
+  | true => then
+  | false => else
+
+\func \infixl 3 and (x y : Bool) : Bool \elim x
+  | true => y
+  | false => false
+
+\func \infixl 2 or (x y : Bool) : Bool \elim x
+  | true => true
+  | false => y
+
+\func \infixl 2 xor (a b : Bool) : Bool \elim a
+  | false => b
+  | true => not b
+
+\func beq (a b : Bool) : Bool => not (a xor b)
+
+\data Maybe (A : \Type) | nothing | just (\strict a : A)
+  \where {
+    \func map {A B : \Type} (f : A -> B) (m : Maybe A) : Maybe B \elim m
+      | nothing => nothing
+      | just a => just (f a)
+  }
+
+\func maybe {A B : \Type} (b : B) (f : A -> B) (m : Maybe A) : B \elim m
+  | nothing => b
+  | just a => f a
+
+\func isNothing {A : \Type} (m : Maybe A) : Bool \elim m
+  | nothing => true
+  | just _ => false
+
+-- | Equality of two optional values given equality of the values (Kotlin `==` on `T?`).
+\func eqMaybe {A : \Type} (eq : A -> A -> Bool) (a b : Maybe A) : Bool \elim a, b
+  | nothing, nothing => true
+  | just x, just y => eq x y
+  | _, _ => false
+
+-- Comparisons on `Nat` via the Prelude's native subtraction. Never recurse on large numbers in
+-- unary: the values here go up to 2^32.
+
+-- | Truncated subtraction.
+\func natSub (a b : Nat) : Nat => \case a Nat.- b \with {
+  | pos n => n
+  | neg _ => 0
+}
+
+\func ltN (a b : Nat) : Bool => \case a Nat.- b \with {
+  | pos _ => false
+  | neg (suc _) => true
+}
+
+\func leN (a b : Nat) : Bool => not (ltN b a)
+
+\func eqN (a b : Nat) : Bool => \case a Nat.- b \with {
+  | pos 0 => true
+  | pos (suc _) => false
+  | neg (suc _) => false
+}

@@ -1,0 +1,55 @@
+-- | Persistent maps from positive `Nat` keys, the storage behind the heap and every object.
+--
+-- Key 1 is the root; for a key n > 1, `n mod 2` picks the subtree and `n div 2` is the key there.
+--
+-- Evaluation: constructors are lazy, but every node is built from evaluated children. An update
+-- rebuilds the path to the key and forces each rebuilt child with `tnode` before storing it, so
+-- an update costs the path length and stored tries never contain pending computations. Do not
+-- make the fields `\strict`: strictness on a recursive type re-normalises the whole trie on every
+-- update (README, "Evaluation").
+\import Kt.Base
+
+\data Trie (A : \Type) | leaf | branch (Maybe A) (Trie A) (Trie A)
+
+\func tget {A : \Type} (t : Trie A) (n : Nat) : Maybe A \elim t
+  | leaf => nothing
+  | branch v l r => \case n \with {
+    | 0 => nothing
+    | 1 => v
+    | _ => \case n Nat.mod 2 \with {
+      | 0 => tget l (n Nat.div 2)
+      | _ => tget r (n Nat.div 2)
+    }
+  }
+
+-- | `branch v l r` with `l` and `r` forced to weak head normal form.
+\func tnode {A : \Type} (v : Maybe A) (l r : Trie A) : Trie A \elim l, r
+  | leaf, leaf => branch v leaf leaf
+  | leaf, branch a b c => branch v leaf (branch a b c)
+  | branch a b c, leaf => branch v (branch a b c) leaf
+  | branch a b c, branch a' b' c' => branch v (branch a b c) (branch a' b' c')
+
+\func tset {A : \Type} (t : Trie A) (n : Nat) (x : A) : Trie A => tset' 64 t n x
+
+-- | `tset` with an explicit depth bound, which is what the termination checker can see (keys are
+-- below 2^64).
+\func tset' {A : \Type} (d : Nat) (t : Trie A) (n : Nat) (x : A) : Trie A \elim d
+  | 0 => t
+  | suc d => \case t, n \with {
+    | _, 0 => t
+    | leaf, 1 => branch (just x) leaf leaf
+    | branch _ l r, 1 => tnode (just x) l r
+    | leaf, _ => \case n Nat.mod 2 \with {
+      | 0 => tnode nothing (tset' d leaf (n Nat.div 2) x) leaf
+      | _ => tnode nothing leaf (tset' d leaf (n Nat.div 2) x)
+    }
+    | branch v l r, _ => \case n Nat.mod 2 \with {
+      | 0 => tnode v (tset' d l (n Nat.div 2) x) r
+      | _ => tnode v l (tset' d r (n Nat.div 2) x)
+    }
+  }
+
+-- | The trie forced to weak head normal form.
+\func tforce {A : \Type} (t : Trie A) : Trie A \elim t
+  | leaf => leaf
+  | branch v l r => branch v l r

@@ -1,0 +1,11 @@
+{
+  "id": 19,
+  "slug": "binary_tree_maximum_path_sum",
+  "title": "Binary Tree Maximum Path Sum",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/binary-tree-maximum-path-sum/",
+  "difficulty": "Hard",
+  "topics": ["Tree", "DFS", "Dynamic Programming", "Binary Tree"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0124-binary-tree-maximum-path-sum.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; wrapped in package problems.p019_binary_tree_maximum_path_sum with a standalone TreeNode definition, renamed the helper/variables for clarity (maxGain/best). Algorithm unchanged."
+}

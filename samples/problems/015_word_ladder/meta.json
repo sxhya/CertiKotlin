@@ -1,0 +1,11 @@
+{
+  "id": 15,
+  "slug": "word_ladder",
+  "title": "Word Ladder",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/word-ladder/",
+  "difficulty": "Hard",
+  "topics": ["Graph", "BFS", "Hash Table", "String"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0127-word-ladder.kt",
+  "solution_source_note": "Added `import java.util.LinkedList`, renamed the helper to `neighbors`/made it private, and switched its loop bound to `chars.indices`; BFS logic unchanged."
+}

@@ -1,0 +1,37 @@
+[
+  {
+    "name": "n1-trivial",
+    "input": { "n": 1 },
+    "expected": [["Q"]]
+  },
+  {
+    "name": "n2-no-solution",
+    "input": { "n": 2 },
+    "expected": []
+  },
+  {
+    "name": "n3-no-solution",
+    "input": { "n": 3 },
+    "expected": []
+  },
+  {
+    "name": "n4-exact-boards",
+    "input": { "n": 4 },
+    "expected": [
+      [".Q..", "...Q", "Q...", "..Q."],
+      ["..Q.", "Q...", "...Q", ".Q.."]
+    ]
+  },
+  {
+    "name": "n5-solution-count",
+    "mode": "count",
+    "input": { "n": 5 },
+    "expected": 10
+  },
+  {
+    "name": "n8-solution-count",
+    "mode": "count",
+    "input": { "n": 8 },
+    "expected": 92
+  }
+]

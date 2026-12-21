@@ -1,0 +1,11 @@
+{
+  "id": 22,
+  "slug": "combination_sum",
+  "title": "Combination Sum",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/combination-sum/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Backtracking"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0039-combination-sum.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; wrapped in a package, otherwise unchanged."
+}

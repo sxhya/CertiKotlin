@@ -1,0 +1,416 @@
+package certikotlin.kt2ard.samples
+
+import certikotlin.kt2ard.Kt2Ard
+import org.jetbrains.kotlin.cli.common.ExitCode
+import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
+import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
+import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation
+import org.jetbrains.kotlin.cli.common.messages.MessageCollector
+import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
+import java.io.File
+import java.io.PrintStream
+import java.lang.reflect.InvocationTargetException
+import java.net.URLClassLoader
+import kotlin.system.exitProcess
+
+/**
+ * Runs `samples/problems/NNN_slug` problems end to end:
+ *
+ * 1. generates `Harness.kt`, one function per `tests.json` case that builds the input with plain
+ *    Kotlin (constructor calls, array literals) and calls the solution;
+ * 2. compiles `Solution.kt` + `Harness.kt` with kotlinc and runs each case on the JVM, checking
+ *    the result against `tests.json` (the corpus had never been executed before);
+ * 3. translates both files with kt2ard;
+ * 4. writes `Tests.ard`, stating that each translated case evaluates to the JVM's result.
+ *
+ * Output goes to `<out>/arend`, an Arend library that depends on `kotlin-shared`. If the `arend`
+ * CLI is installed, it is run on that library at the end.
+ *
+ * Problems kt2ard cannot translate yet are reported with their first diagnostic; the run fails
+ * only if the JVM disagrees with `tests.json`, or Arend rejects a generated test.
+ *
+ * Usage: `Samples <samples/problems> <out dir> [problem prefixes...]`
+ */
+fun main(args: Array<String>) {
+    val samples = File(args[0])
+    val out = File(args[1])
+    val selected = args.drop(2)
+    val dirs = samples.listFiles()!!.filter { it.isDirectory && (selected.isEmpty() || selected.any { p -> it.name.startsWith(p) }) }.sorted()
+    val report = dirs.map { SampleRun(it, out).run() }
+    println()
+    println("%-48s %s".format("problem", "result"))
+    for (r in report) println("%-48s %s".format(r.problem, r.summary))
+    val library = File(out, "arend")
+    File(library, "arend.yaml").apply { parentFile.mkdirs() }.writeText(
+        "langVersion: 1.13\nversion: 0.1\nsourcesDir: src\ndependencies: [kotlin-shared]\n",
+    )
+    val arendOk = runArend(library, repoRoot = samples.absoluteFile.parentFile.parentFile, cases = report.sumOf { it.cases })
+    if (report.any { it.failed } || !arendOk) exitProcess(1)
+}
+
+/** Typechecks the generated library with the `arend` CLI, if installed. Returns false if Arend reported errors. */
+private fun runArend(library: File, repoRoot: File, cases: Int): Boolean {
+    val arend = listOf("/usr/bin/arend", "/usr/local/bin/arend").map(::File).firstOrNull { it.canExecute() }
+    if (arend == null || cases == 0) {
+        println("\narend CLI not found; typecheck with: arend -L ${repoRoot.path} ${library.path}")
+        return true
+    }
+    println("\nTypechecking ${library.path} with ${arend.path}...")
+    val process = ProcessBuilder(arend.path, "--no-daemon", "-L", repoRoot.path, library.path).redirectErrorStream(true).start()
+    val output = process.inputStream.bufferedReader().readLines()
+    process.waitFor()
+    val errors = output.filter { "[ERROR]" in it }
+    if (errors.isEmpty() && output.any { it.startsWith("--- Done") }) {
+        println("Arend: all $cases test cases hold")
+        return true
+    }
+    println("Arend reported ${errors.size} error(s):")
+    output.dropWhile { "[ERROR]" !in it }.take(40).forEach(::println)
+    return false
+}
+
+private class Report(val problem: String, val summary: String, val cases: Int = 0, val failed: Boolean = false)
+
+private const val FUEL = 1000
+
+private class SampleRun(val dir: File, val out: File) {
+    private val name = dir.name
+    private val source = File(dir, "Solution.kt").readText()
+    private val packageName = Regex("""^package\s+([\w.]+)""", RegexOption.MULTILINE).find(source)!!.groupValues[1]
+
+    fun run(): Report = try {
+        val entry = Entry.find(source) ?: return Report(name, "skipped: no entry point found")
+        @Suppress("UNCHECKED_CAST")
+        val tests = Json.parse(File(dir, "tests.json").readText()) as List<Map<String, Any?>>
+        val harness = Harness(packageName, entry, tests).text()
+        val kotlinDir = File(out, "kotlin/$name").apply { deleteRecursively(); mkdirs() }
+        val harnessFile = File(kotlinDir, "Harness.kt").apply { writeText(harness) }
+
+        val results = runOnJvm(harnessFile, tests.size)
+        val mismatches = tests.indices.filter { i -> !matches(results[i], tests[i]) }
+        val jvmNote = if (mismatches.isEmpty()) "" else "; JVM disagrees with tests.json on " +
+            mismatches.joinToString { i -> "${tests[i]["name"]} (got ${results[i]}, expected ${tests[i]["expected"]})" }
+
+        val arendSrc = File(out, "arend/src")
+        File(arendSrc, packageName.replace('.', '/')).deleteRecursively()
+        val (exit, errors) = translate(File(dir, "Solution.kt"), harnessFile, arendSrc)
+        if (exit != ExitCode.OK) {
+            Report(name, "not translated: ${errors.firstOrNull() ?: exit}$jvmNote", failed = mismatches.isNotEmpty())
+        } else {
+            writeTests(entry, tests, results, arendSrc)
+            Report(name, "ok: ${tests.size} cases translated$jvmNote", cases = tests.size, failed = mismatches.isNotEmpty())
+        }
+    } catch (e: UnsupportedInput) {
+        Report(name, "skipped: ${e.message}")
+    }
+
+    private fun runOnJvm(harnessFile: File, cases: Int): List<JvmResult> {
+        val classes = File(out, "jvm/$name").apply { deleteRecursively(); mkdirs() }
+        val stdlib = File(KotlinVersion::class.java.protectionDomain.codeSource.location.toURI())
+        val code = K2JVMCompiler().exec(
+            PrintStream(System.err), "-no-stdlib", "-no-reflect", "-cp", stdlib.path, "-d", classes.path,
+            File(dir, "Solution.kt").path, harnessFile.path,
+        )
+        check(code == ExitCode.OK) { "kotlinc failed on $name" }
+        URLClassLoader(arrayOf(classes.toURI().toURL()), javaClass.classLoader).use { loader ->
+            val harness = loader.loadClass("$packageName.HarnessKt")
+            return (1..cases).map { i ->
+                try {
+                    JvmResult.Value(harness.getMethod("case$i").invoke(null))
+                } catch (e: InvocationTargetException) {
+                    JvmResult.Threw(e.targetException.javaClass.simpleName)
+                }
+            }
+        }
+    }
+
+    /** Compares a JVM result with `tests.json`, honouring its `comparison` and `mode` annotations. */
+    private fun matches(r: JvmResult, test: Map<String, Any?>): Boolean {
+        if (r !is JvmResult.Value) return false
+        val expected = test["expected"]
+        // Array results are compared inside the harness (see Harness), which returns a Boolean.
+        if (expected is List<*> && r.value is Boolean) return r.value
+        val actual = JsonShape.of(r.value)
+        return when {
+            test["mode"] == "count" -> actual is List<*> && JsonShape.equal(actual.size.toLong(), expected)
+            (test["comparison"] as? String)?.startsWith("unordered") == true ->
+                JsonShape.equal(JsonShape.canonical(actual), JsonShape.canonical(expected))
+            else -> JsonShape.equal(actual, expected)
+        }
+    }
+
+    /** Runs kt2ard on the solution and the harness; returns the exit code and the error messages. */
+    private fun translate(solution: File, harness: File, arendSrc: File): Pair<ExitCode, List<String>> {
+        val arguments = K2JVMCompilerArguments().apply {
+            freeArgs = listOf(solution.path, harness.path)
+            destination = arendSrc.path
+        }
+        val errors = mutableListOf<String>()
+        val collector = object : MessageCollector {
+            override fun report(severity: CompilerMessageSeverity, message: String, location: CompilerMessageSourceLocation?) {
+                if (severity.isError) errors += (location?.let { "${File(it.path).name}:${it.line}: " } ?: "") + message
+            }
+            override fun hasErrors() = errors.isNotEmpty()
+            override fun clear() = errors.clear()
+        }
+        return Kt2Ard.compile(arguments, collector).exitCode to errors
+    }
+
+    private fun writeTests(entry: Entry, tests: List<Map<String, Any?>>, results: List<JvmResult>, arendSrc: File) {
+        val modulePath = packageName.split('.')
+        val text = buildString {
+            appendLine("-- Generated by kt2ard samples from $name/tests.json. Do not edit.")
+            appendLine("-- Each case states that the translated program computes what the JVM computed. They compare")
+            appendLine("-- with `sameResult` rather than `=` so that a failing case reports quickly (see Kt.Run).")
+            appendLine()
+            for (m in listOf("Kt.Base", "Kt.Int32", "Kt.Heap", "Kt.Run")) appendLine("\\import $m")
+            appendLine("\\import ${(modulePath + "Harness").joinToString(".")}")
+            tests.forEachIndexed { i, t ->
+                appendLine()
+                appendLine("-- ${t["name"]}")
+                val eq = arendEquality(entry.resultType())
+                appendLine("\\func case${i + 1}-ok : sameResult $eq (run (case${i + 1} $FUEL)) ${arendResult(entry.resultType(), results[i])} = true => idp")
+            }
+        }
+        File(arendSrc, (modulePath + "Tests").joinToString("/") + ".ard").apply { parentFile.mkdirs() }.writeText(text)
+    }
+
+    private fun arendResult(type: String, r: JvmResult): String = when (r) {
+        is JvmResult.Threw -> "(rThrown ${r.exception})"
+        is JvmResult.Value -> "(rOk ${arendValue(type, r.value)})"
+    }
+
+    private fun arendEquality(type: String): String = when {
+        type.endsWith("?") -> "(eqMaybe ${arendEquality(type.dropLast(1))})"
+        type == "Int" -> "ieq"
+        type == "Boolean" -> "beq"
+        else -> throw UnsupportedInput("result type $type")
+    }
+
+    private fun arendValue(type: String, v: Any?): String = when {
+        type.endsWith("?") -> if (v == null) "nothing" else "(just ${arendValue(type.dropLast(1), v)})"
+        type == "Int" -> (v as Int).let { if (it >= 0) "$it" else "(neg32 ${-it.toLong()})" }
+        type == "Boolean" -> if (v as Boolean) "true" else "false"
+        else -> throw UnsupportedInput("result type $type")
+    }
+}
+
+private sealed interface JvmResult {
+    data class Value(val value: Any?) : JvmResult {
+        override fun toString() = value.toString()
+    }
+    data class Threw(val exception: String) : JvmResult {
+        override fun toString() = "throws $exception"
+    }
+}
+
+private class UnsupportedInput(message: String) : Exception(message)
+
+/** Harness helper for 018: a tree in LeetCode level order, without trailing nulls. */
+private val LEVEL_ORDER = """
+
+fun levelOrder(root: TreeNode?): List<Int?> {
+    val out = ArrayList<Int?>()
+    val queue = ArrayDeque<TreeNode?>()
+    queue.addLast(root)
+    while (queue.isNotEmpty()) {
+        val n = queue.removeFirst()
+        out.add(n?.`val`)
+        if (n != null) { queue.addLast(n.left); queue.addLast(n.right) }
+    }
+    while (out.isNotEmpty() && out.last() == null) out.removeAt(out.size - 1)
+    return out
+}
+"""
+
+/** Harness helper for 013: the adjacency list of the graph reachable from a node, numbered by value. */
+private val ADJACENCY = """
+
+fun adjacency(start: Node?): List<List<Int>> {
+    if (start == null) return emptyList()
+    val byValue = HashMap<Int, Node>()
+    val queue = ArrayDeque<Node>()
+    queue.addLast(start)
+    while (queue.isNotEmpty()) {
+        val n = queue.removeFirst()
+        if (byValue.containsKey(n.`val`)) continue
+        byValue[n.`val`] = n
+        for (m in n.neighbors) if (m != null) queue.addLast(m)
+    }
+    return (1..byValue.size).map { v -> byValue[v]!!.neighbors.map { it!!.`val` } }
+}
+"""
+
+/** JVM values in the shape of parsed JSON, for comparing results with `tests.json`. */
+private object JsonShape {
+    fun of(v: Any?): Any? = when (v) {
+        null, is String, is Boolean -> v
+        is Int -> v.toLong()
+        is Long -> v
+        is Double -> v
+        is Char -> v.toString()
+        is IntArray -> v.map { it.toLong() }
+        is CharArray -> v.map { it.toString() }
+        is BooleanArray -> v.toList()
+        is Array<*> -> v.map(::of)
+        is Iterable<*> -> v.map(::of)
+        else -> v.toString()
+    }
+
+    fun equal(a: Any?, b: Any?): Boolean = when {
+        a is Number && b is Number -> a.toDouble() == b.toDouble()
+        a is List<*> && b is List<*> -> a.size == b.size && a.indices.all { equal(a[it], b[it]) }
+        else -> a == b
+    }
+
+    /** Sorts every list, inner ones first, so that order-insensitive results compare equal. */
+    fun canonical(v: Any?): Any? = if (v is List<*>) v.map(::canonical).sortedBy { it.toString() } else v
+}
+
+/** The function a problem's tests call: the first non-private member function of `class Solution`. */
+private data class Entry(val function: String, val params: List<Pair<String, String>>, val returnType: String) {
+    /**
+     * Tree-node results are reported by their value, as `tests.json` does. Array results are
+     * compared with the expected contents inside the harness, which then returns a `Boolean`.
+     */
+    fun resultType() = when {
+        function == "<codec>" -> "List<Int?>"
+        returnType == "TreeNode?" -> "Int?"
+        returnType == "Node?" -> "List<List<Int>>"
+        returnType == "IntArray" -> "Boolean"
+        // A solution that works in place (025): the case returns its first argument afterwards.
+        returnType == "Unit" -> params.first().second
+        else -> returnType
+    }
+
+    companion object {
+        fun find(source: String): Entry? {
+            // 018: the tests are serialize/deserialize round trips.
+            if ("class Codec" in source) return Entry("<codec>", listOf("root" to "TreeNode?"), "TreeNode?")
+            val body = source.substringAfter("class Solution", "").ifEmpty { return null }
+            val flat = body.replace(Regex("\\s+"), " ")
+            val m = Regex("""(?<!private )fun (\w+)\(([^)]*)\)\s*(?::\s*([^{=]+?))?\s*[{=]""").find(flat) ?: return null
+            val params = m.groupValues[2].split(",").map { it.trim() }.filter { it.isNotEmpty() }.map {
+                val (n, t) = it.split(":").map(String::trim)
+                n to t
+            }
+            return Entry(m.groupValues[1], params, m.groupValues[3].trim().ifEmpty { "Unit" })
+        }
+    }
+}
+
+/** `Harness.kt`: one function `caseN()` per test, building its input with plain Kotlin. */
+private class Harness(val packageName: String, val entry: Entry, val tests: List<Map<String, Any?>>) {
+    fun text(): String = buildString {
+        appendLine("// Generated by kt2ard samples from tests.json. Do not edit.")
+        appendLine("package $packageName")
+        tests.forEachIndexed { i, t ->
+            appendLine()
+            appendLine("// ${t["name"]}")
+            @Suppress("UNCHECKED_CAST")
+            val input = t["input"] as Map<String, Any?>
+            val stmts = mutableListOf<String>()
+            val nodesByValue = mutableMapOf<Long, String>()
+            val args = entry.params.map { (n, type) ->
+                // 013 names its input after the graph, not the parameter.
+                val value = if (type == "Node?" && n !in input) input["adjList"] else input[n]
+                if (value == null && n !in input && type != "Node?") throw UnsupportedInput("tests.json has no input '$n'")
+                encode(type, value, stmts, nodesByValue, "n${n}_")
+            }
+            val call = if (entry.function == "<codec>") "Codec().deserialize(Codec().serialize(${args[0]}))"
+                else "Solution().${entry.function}(${args.joinToString(", ")})"
+            val result = when {
+                entry.function == "<codec>" -> "levelOrder($call)"
+                entry.returnType == "Node?" -> "adjacency($call)"
+                entry.returnType == "Unit" -> {
+                    stmts += "val a0 = ${args[0]}"
+                    stmts += call.replaceFirst("(${args[0]}", "(a0")
+                    "a0"
+                }
+                entry.returnType == "TreeNode?" -> "$call?.`val`"
+                entry.returnType == "IntArray" -> {
+                    val expected = t["expected"] as List<*>
+                    stmts += "val r = $call"
+                    (listOf("r.size == ${expected.size}") + expected.mapIndexed { j, v -> "r[$j] == $v" }).joinToString(" && ")
+                }
+                else -> call
+            }
+            appendLine("fun case${i + 1}(): ${entry.resultType()} {")
+            for (s in stmts) appendLine("    $s")
+            appendLine("    return $result")
+            appendLine("}")
+        }
+        if (entry.function == "<codec>") append(LEVEL_ORDER)
+        if (entry.returnType == "Node?") append(ADJACENCY)
+    }
+
+    private fun encode(type: String, v: Any?, stmts: MutableList<String>, nodes: MutableMap<Long, String>, prefix: String): String = when (type) {
+        "Int" -> (v as Long).toString()
+        "Boolean" -> v.toString()
+        "IntArray" -> (v as List<*>).joinToString(", ", "intArrayOf(", ")") { (it as Long).toString() }
+        "String" -> kotlinString(v as String)
+        "Array<String>" -> (v as List<*>).joinToString(", ", "arrayOf(", ")") { kotlinString(it as String) }
+        "List<String>" -> (v as List<*>).joinToString(", ", "listOf(", ")") { kotlinString(it as String) }
+        "CharArray" -> chars(v)
+        "Array<IntArray>" -> (v as List<*>).joinToString(", ", "arrayOf(", ")") { encode("IntArray", it, stmts, nodes, prefix) }
+        "Array<CharArray>" -> (v as List<*>).joinToString(", ", "arrayOf(", ")") { chars(it) }
+        "Node?" -> graph(v as List<*>, stmts)
+        "TreeNode?" -> when (v) {
+            is List<*> -> tree(v, stmts, nodes, prefix)
+            // A node of the tree built earlier, named by its value (017's `p` and `q`).
+            is Long -> nodes[v] ?: throw UnsupportedInput("no tree node with value $v")
+            null -> "null"
+            else -> throw UnsupportedInput("tree input $v")
+        }
+        else -> throw UnsupportedInput("input type $type")
+    }
+
+    private fun kotlinString(t: String) =
+        "\"" + t.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$") + "\""
+
+    /** A `CharArray` from a string or a list of one-character strings (the grids use both). */
+    private fun chars(v: Any?): String {
+        val cs = when (v) {
+            is String -> v.toList()
+            is List<*> -> v.map { (it as String).single() }
+            else -> throw UnsupportedInput("char array input $v")
+        }
+        return cs.joinToString(", ", "charArrayOf(", ")") { "'" + (if (it == '\'' || it == '\\') "\\$it" else "$it") + "'" }
+    }
+
+    /** 013: nodes numbered from 1, connected as the adjacency list says; the input is node 1. */
+    private fun graph(adj: List<*>, stmts: MutableList<String>): String {
+        if (adj.isEmpty()) return "null"
+        adj.indices.forEach { stmts += "val g${it + 1} = Node(${it + 1})" }
+        adj.forEachIndexed { i, ns -> (ns as List<*>).forEach { stmts += "g${i + 1}.neighbors.add(g$it)" } }
+        return "g1"
+    }
+
+    /** Builds a LeetCode level-order tree with explicit constructor calls and field assignments. */
+    private fun tree(values: List<*>, stmts: MutableList<String>, nodes: MutableMap<Long, String>, prefix: String): String {
+        if (values.isEmpty() || values[0] == null) return "null"
+        var counter = 0
+        fun node(v: Long): String {
+            val n = "$prefix${counter++}"
+            stmts += "val $n = TreeNode($v)"
+            nodes.putIfAbsent(v, n)
+            return n
+        }
+        val root = node(values[0] as Long)
+        val queue = ArrayDeque(listOf(root))
+        var i = 1
+        while (queue.isNotEmpty() && i < values.size) {
+            val parent = queue.removeFirst()
+            for (side in listOf("left", "right")) {
+                if (i >= values.size) break
+                val v = values[i++]
+                if (v != null) {
+                    val child = node(v as Long)
+                    stmts += "$parent.$side = $child"
+                    queue.addLast(child)
+                }
+            }
+        }
+        return root
+    }
+}

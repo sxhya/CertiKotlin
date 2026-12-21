@@ -1,0 +1,41 @@
+[
+  {
+    "name": "example-1-found",
+    "input": {
+      "board": [["A", "B", "C", "E"], ["S", "F", "C", "S"], ["A", "D", "E", "E"]],
+      "word": "ABCCED"
+    },
+    "expected": true
+  },
+  {
+    "name": "example-2-found",
+    "input": {
+      "board": [["A", "B", "C", "E"], ["S", "F", "C", "S"], ["A", "D", "E", "E"]],
+      "word": "SEE"
+    },
+    "expected": true
+  },
+  {
+    "name": "example-3-no-reuse",
+    "input": {
+      "board": [["A", "B", "C", "E"], ["S", "F", "C", "S"], ["A", "D", "E", "E"]],
+      "word": "ABCB"
+    },
+    "expected": false
+  },
+  {
+    "name": "single-cell-match",
+    "input": { "board": [["A"]], "word": "A" },
+    "expected": true
+  },
+  {
+    "name": "single-cell-mismatch",
+    "input": { "board": [["A"]], "word": "B" },
+    "expected": false
+  },
+  {
+    "name": "word-longer-than-board",
+    "input": { "board": [["A", "A"]], "word": "AAA" },
+    "expected": false
+  }
+]

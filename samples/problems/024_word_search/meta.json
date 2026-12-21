@@ -1,0 +1,11 @@
+{
+  "id": 24,
+  "slug": "word_search",
+  "title": "Word Search",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/word-search/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Backtracking", "Matrix"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0079-word-search.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; wrapped in a package, otherwise unchanged (in-place '#' marking during DFS, restored on backtrack)."
+}

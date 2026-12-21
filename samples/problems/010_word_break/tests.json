@@ -1,0 +1,9 @@
+[
+  { "name": "example-1", "input": { "s": "leetcode", "wordDict": ["leet", "code"] }, "expected": true },
+  { "name": "example-2", "input": { "s": "applepenapple", "wordDict": ["apple", "pen"] }, "expected": true },
+  { "name": "example-3", "input": { "s": "catsandog", "wordDict": ["cats", "dog", "sand", "and", "cat"] }, "expected": false },
+  { "name": "single-char", "input": { "s": "a", "wordDict": ["a"] }, "expected": true },
+  { "name": "ambiguous-boundary", "input": { "s": "cars", "wordDict": ["car", "ca", "rs"] }, "expected": true },
+  { "name": "reused-word-pure-repeat", "input": { "s": "aaaaaaa", "wordDict": ["a", "aa", "aaa"] }, "expected": true },
+  { "name": "reused-word-no-single-char", "input": { "s": "aaaaaaa", "wordDict": ["aa", "aaa"] }, "expected": true }
+]

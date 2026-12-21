@@ -1,0 +1,210 @@
+package certikotlin.kt2ard.backend.arend
+
+/**
+ * The fragment of Arend's expression syntax that generated code uses, and its printer.
+ *
+ * Generated code is in continuation-passing style, so expressions nest deeply to the right
+ * (`m >>= \lam x => ...`, `\let ... \in ...`, `\case`). The printer lays those out one step per
+ * line at a constant indentation, and keeps everything else on one line.
+ */
+sealed interface AExpr {
+    /** An identifier, a literal, or any other atom printed as is. */
+    data class Id(val text: String) : AExpr
+
+    data class App(val head: AExpr, val args: List<AExpr>) : AExpr
+
+    /** `{e}`: an explicit argument for an implicit parameter. */
+    data class Implicit(val arg: AExpr) : AExpr
+
+    data class Lam(val params: List<String>, val body: AExpr) : AExpr
+
+    /** `\let name (p : T)... : type => value \in body`, or `\let!` when [strict]. */
+    data class Let(
+        val strict: Boolean,
+        val name: String,
+        val params: List<Pair<String, AExpr>>,
+        val type: AExpr?,
+        val value: AExpr,
+        val body: AExpr,
+    ) : AExpr
+
+    data class Case(val scrutinee: AExpr, val clauses: List<Pair<String, AExpr>>) : AExpr
+
+    data class Tuple(val items: List<AExpr>) : AExpr
+
+    /** `e.i`, 1-based as in Arend. */
+    data class Proj(val tuple: AExpr, val index: Int) : AExpr
+
+    /** `m >>= \lam x => k`. */
+    data class Bind(val m: AExpr, val x: String, val k: AExpr) : AExpr
+
+    data class Sigma(val types: List<AExpr>) : AExpr
+
+    companion object {
+        fun id(text: String) = Id(text)
+        fun app(head: String, vararg args: AExpr) = App(Id(head), args.toList())
+        val unit = Id("()")
+    }
+}
+
+/** A top-level `\func` defined by elimination on its first parameter, as every generated function is. */
+data class AFunc(
+    val name: String,
+    val params: List<Pair<String, AExpr>>,
+    val resultType: AExpr,
+    val elimParam: String?,
+    val clauses: List<Pair<String, AExpr>>,
+    val body: AExpr? = null,
+    val comment: List<String> = emptyList(),
+)
+
+/** A `\module Name \where { ... }` block, used for each Kotlin class. */
+data class AModuleBlock(val name: String, val funcs: List<AFunc>, val comment: List<String> = emptyList())
+
+class ArendPrinter {
+    private val out = StringBuilder()
+
+    fun line(text: String = "", indent: Int = 0) {
+        if (text.isNotEmpty()) out.append("  ".repeat(indent)).append(text)
+        out.append('\n')
+    }
+
+    fun func(f: AFunc, indent: Int = 0) {
+        for (c in f.comment) line("-- $c", indent)
+        val params = f.params.joinToString("") { (n, t) -> " ($n : ${inline(t)})" }
+        if (f.body != null) {
+            line("\\func ${f.name}$params : ${inline(f.resultType)} =>", indent)
+            block(f.body, indent + 1)
+            return
+        }
+        line("\\func ${f.name}$params : ${inline(f.resultType)} \\elim ${f.elimParam}", indent)
+        for ((pattern, body) in f.clauses) {
+            if (isFlat(body)) {
+                line("| $pattern => ${inline(body)}", indent + 1)
+            } else {
+                line("| $pattern =>", indent + 1)
+                block(body, indent + 2)
+            }
+        }
+    }
+
+    fun module(m: AModuleBlock) {
+        for (c in m.comment) line("-- $c")
+        line("\\module ${m.name} \\where {")
+        m.funcs.forEachIndexed { i, f ->
+            if (i > 0) line()
+            func(f, 1)
+        }
+        line("}")
+    }
+
+    override fun toString(): String = out.toString()
+
+    /** Prints [e] starting on a fresh line at [indent]. */
+    private fun block(e: AExpr, indent: Int) {
+        val lines = render(e)
+        for (l in lines) line(l.text, indent + l.indent)
+    }
+
+    private data class Line(val indent: Int, val text: String)
+
+    /** Renders [e] into lines relative to indentation 0. */
+    private fun render(e: AExpr): List<Line> {
+        if (isFlat(e)) return listOf(Line(0, inline(e)))
+        return when (e) {
+            is AExpr.Bind -> {
+                // The lambda is parenthesised: Arend's ANTLR parser takes exponential time on
+                // unparenthesised `m >>= \lam x => ...` chains (over 60 s at depth 20).
+                val head = render(e.m)
+                appendTail(head, " >>= (\\lam ${e.x} =>") + appendTail(render(e.k), ")")
+            }
+            is AExpr.Let -> {
+                val kw = if (e.strict) "\\let!" else "\\let"
+                val params = e.params.joinToString("") { (n, t) -> " ($n : ${inline(t)})" }
+                val type = e.type?.let { " : ${inline(it)}" } ?: ""
+                val value = render(e.value)
+                val header = "$kw ${e.name}$params$type =>"
+                val valueLines = if (value.size == 1 && isFlat(e.value)) {
+                    listOf(Line(0, "$header ${value[0].text}"))
+                } else {
+                    listOf(Line(0, header)) + value.map { it.copy(indent = it.indent + 1) }
+                }
+                appendTail(valueLines, " \\in") + render(e.body)
+            }
+            is AExpr.Case -> {
+                val result = mutableListOf(Line(0, "\\case ${inline(e.scrutinee)} \\with {"))
+                for ((pattern, body) in e.clauses) {
+                    val b = render(body)
+                    if (b.size == 1) {
+                        result += Line(1, "| $pattern => ${b[0].text}")
+                    } else {
+                        result += Line(1, "| $pattern =>")
+                        result += b.map { it.copy(indent = it.indent + 2) }
+                    }
+                }
+                result += Line(0, "}")
+                result
+            }
+            is AExpr.Lam -> {
+                val body = render(e.body)
+                listOf(Line(0, "\\lam ${e.params.joinToString(" ")} =>")) + body.map { it.copy(indent = it.indent + 1) }
+            }
+            is AExpr.App -> {
+                // Flat arguments stay on the head line; each complex argument is parenthesised on
+                // its own lines.
+                val result = mutableListOf<Line>()
+                var current = atom(e.head)
+                for (arg in e.args) {
+                    if (isFlat(arg)) {
+                        current += " " + atom(arg)
+                    } else {
+                        val argLines = render(arg)
+                        result += Line(0, "$current (")
+                        result += argLines.map { it.copy(indent = it.indent + 1) }
+                        current = ")"
+                    }
+                }
+                result += Line(0, current)
+                result
+            }
+            else -> listOf(Line(0, inline(e)))
+        }
+    }
+
+    private fun appendTail(lines: List<Line>, tail: String): List<Line> =
+        lines.dropLast(1) + lines.last().let { it.copy(text = it.text + tail) }
+
+    companion object {
+        fun isFlat(e: AExpr): Boolean = when (e) {
+            is AExpr.Id -> true
+            is AExpr.Implicit -> isFlat(e.arg)
+            is AExpr.App -> isFlat(e.head) && e.args.all(::isFlat)
+            is AExpr.Tuple -> e.items.all(::isFlat)
+            is AExpr.Proj -> isFlat(e.tuple)
+            is AExpr.Sigma -> e.types.all(::isFlat)
+            is AExpr.Lam, is AExpr.Let, is AExpr.Case, is AExpr.Bind -> false
+        }
+
+        /** One-line rendering of a flat expression. */
+        fun inline(e: AExpr): String = when (e) {
+            is AExpr.Id -> e.text
+            is AExpr.Implicit -> "{${inline(e.arg)}}"
+            is AExpr.App -> if (e.args.isEmpty()) inline(e.head) else (listOf(atom(e.head)) + e.args.map(::atom)).joinToString(" ")
+            is AExpr.Tuple -> e.items.joinToString(", ", "(", ")") { inline(it) }
+            is AExpr.Proj -> "${atom(e.tuple)}.${e.index}"
+            is AExpr.Sigma -> if (e.types.isEmpty()) "\\Sigma" else "\\Sigma " + e.types.joinToString(" ") { atom(it) }
+            is AExpr.Lam -> "\\lam ${e.params.joinToString(" ")} => ${inline(e.body)}"
+            is AExpr.Bind -> "${inline(e.m)} >>= (\\lam ${e.x} => ${inline(e.k)})"
+            is AExpr.Let -> error("not flat")
+            is AExpr.Case -> error("not flat")
+        }
+
+        private fun atom(e: AExpr): String = when (e) {
+            is AExpr.Id, is AExpr.Tuple, is AExpr.Implicit -> inline(e)
+            is AExpr.Sigma -> if (e.types.isEmpty()) "\\Sigma" else "(${inline(e)})"
+            is AExpr.App -> if (e.args.isEmpty()) atom(e.head) else "(${inline(e)})"
+            is AExpr.Proj -> inline(e)
+            else -> "(${inline(e)})"
+        }
+    }
+}

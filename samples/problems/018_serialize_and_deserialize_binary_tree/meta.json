@@ -1,0 +1,11 @@
+{
+  "id": 18,
+  "slug": "serialize_and_deserialize_binary_tree",
+  "title": "Serialize and Deserialize Binary Tree",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/serialize-and-deserialize-binary-tree/",
+  "difficulty": "Hard",
+  "topics": ["Tree", "DFS", "BFS", "Design", "Binary Tree", "String"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0297-serialize-and-deserialize-binary-tree.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; wrapped in package problems.p018_serialize_and_deserialize_binary_tree, added a standalone TreeNode definition and the missing java.util.LinkedList/Queue imports, and removed a stray leftover 'Encodes a URL to a shortened URL' comment (copy-paste artifact from a TinyURL-style template in the original file). Algorithm unchanged."
+}

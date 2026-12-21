@@ -1,0 +1,9 @@
+[
+  { "name": "example-1", "input": { "nums": [2, 3, 2] }, "expected": 3 },
+  { "name": "example-2", "input": { "nums": [1, 2, 3, 1] }, "expected": 4 },
+  { "name": "example-3", "input": { "nums": [1, 2, 3] }, "expected": 3 },
+  { "name": "singleton", "input": { "nums": [5] }, "expected": 5 },
+  { "name": "all-zero", "input": { "nums": [0, 0, 0, 0] }, "expected": 0 },
+  { "name": "pair", "input": { "nums": [1, 2] }, "expected": 2 },
+  { "name": "larger", "input": { "nums": [200, 3, 140, 20, 10] }, "expected": 340 }
+]

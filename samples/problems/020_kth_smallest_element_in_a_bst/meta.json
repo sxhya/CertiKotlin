@@ -1,0 +1,11 @@
+{
+  "id": 20,
+  "slug": "kth_smallest_element_in_a_bst",
+  "title": "Kth Smallest Element in a BST",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/kth-smallest-element-in-a-bst/",
+  "difficulty": "Medium",
+  "topics": ["Tree", "Binary Search Tree", "DFS", "Binary Tree", "Design"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0230-kth-smallest-element-in-a-bst.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; wrapped in package problems.p020_kth_smallest_element_in_a_bst with a standalone TreeNode definition, replaced the legacy java.util.Stack with kotlin.collections.ArrayDeque, and made root nullable to match the official LeetCode signature. Algorithm (iterative in-order traversal) unchanged."
+}

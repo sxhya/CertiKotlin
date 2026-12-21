@@ -1,0 +1,8 @@
+[
+  { "name": "example-1", "input": { "root": [1, 2, 3, null, null, 4, 5] }, "expected": [1, 2, 3, null, null, 4, 5] },
+  { "name": "empty-tree", "input": { "root": [] }, "expected": [] },
+  { "name": "single-node", "input": { "root": [1] }, "expected": [1] },
+  { "name": "negative-values", "input": { "root": [-1, -2, -3] }, "expected": [-1, -2, -3] },
+  { "name": "left-chain", "input": { "root": [1, 2, null, 3] }, "expected": [1, 2, null, 3] },
+  { "name": "right-chain", "input": { "root": [1, null, 2, null, 3] }, "expected": [1, null, 2, null, 3] }
+]

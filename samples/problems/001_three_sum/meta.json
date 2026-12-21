@@ -1,0 +1,11 @@
+{
+  "id": 1,
+  "slug": "three_sum",
+  "title": "3Sum",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/3sum/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Two Pointers", "Sorting"],
+  "solution_source_url": "https://github.com/bddesai/LeetCode-Kotlin/blob/56275ae8179f832b2f0b0c70035bb20c42329778/src/two_pointer/ThreeSum.kt",
+  "solution_source_note": "Adapted from bddesai/LeetCode-Kotlin; wrapped the top-level fun in a `class Solution`, dropped the `main`/package, no logic changes."
+}

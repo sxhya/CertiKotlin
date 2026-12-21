@@ -1,0 +1,32 @@
+[
+  {
+    "name": "example-1-reachable",
+    "input": { "beginWord": "hit", "endWord": "cog", "wordList": ["hot", "dot", "dog", "lot", "log", "cog"] },
+    "expected": 5
+  },
+  {
+    "name": "example-2-end-not-in-list",
+    "input": { "beginWord": "hit", "endWord": "cog", "wordList": ["hot", "dot", "dog", "lot", "log"] },
+    "expected": 0
+  },
+  {
+    "name": "example-3-no-bridge-word",
+    "input": { "beginWord": "hot", "endWord": "dog", "wordList": ["hot", "dog"] },
+    "expected": 0
+  },
+  {
+    "name": "direct-single-letter-swap",
+    "input": { "beginWord": "a", "endWord": "z", "wordList": ["a", "z"] },
+    "expected": 2
+  },
+  {
+    "name": "three-letter-words",
+    "input": { "beginWord": "a", "endWord": "c", "wordList": ["a", "b", "c"] },
+    "expected": 2
+  },
+  {
+    "name": "longer-chain",
+    "input": { "beginWord": "cold", "endWord": "warm", "wordList": ["cold", "cord", "card", "ward", "warm"] },
+    "expected": 5
+  }
+]

@@ -1,0 +1,8 @@
+[
+  { "name": "example-1", "input": { "coins": [1, 2, 5], "amount": 11 }, "expected": 3 },
+  { "name": "impossible", "input": { "coins": [2], "amount": 3 }, "expected": -1 },
+  { "name": "zero-amount", "input": { "coins": [1], "amount": 0 }, "expected": 0 },
+  { "name": "single-coin-exact", "input": { "coins": [3], "amount": 9 }, "expected": 3 },
+  { "name": "many-denominations", "input": { "coins": [1, 3, 4, 5], "amount": 7 }, "expected": 2 },
+  { "name": "large-coin-values", "input": { "coins": [186, 419, 83, 408], "amount": 6249 }, "expected": 20 }
+]

@@ -1,0 +1,11 @@
+{
+  "id": 26,
+  "slug": "merge_intervals",
+  "title": "Merge Intervals",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/merge-intervals/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Sorting"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/55561bc4f5e106f40b62765286e45d325dba3f1f/kotlin/0056-merge-intervals.kt",
+  "solution_source_note": "From neetcode-gh/leetcode; added `import java.util.LinkedList` for standalone compilation (the original relied on a project-wide import), algorithm unchanged."
+}

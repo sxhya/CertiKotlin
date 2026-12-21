@@ -1,0 +1,11 @@
+{
+  "id": 5,
+  "slug": "container_with_most_water",
+  "title": "Container With Most Water",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/container-with-most-water/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Two Pointers", "Greedy"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0011-container-with-most-water.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode verbatim (already a `class Solution`), no logic changes."
+}

@@ -1,0 +1,38 @@
+[
+  {
+    "name": "example-1",
+    "input": { "strs": ["eat", "tea", "tan", "ate", "nat", "bat"] },
+    "expected": [["ate", "eat", "tea"], ["bat"], ["nat", "tan"]],
+    "comparison": "unordered: sort each inner group and sort the outer list (e.g. by first element) before comparing, since both the group order and element order within a group are unconstrained by the problem"
+  },
+  {
+    "name": "single-empty-string",
+    "input": { "strs": [""] },
+    "expected": [[""]],
+    "comparison": "unordered"
+  },
+  {
+    "name": "single-char",
+    "input": { "strs": ["a"] },
+    "expected": [["a"]],
+    "comparison": "unordered"
+  },
+  {
+    "name": "all-distinct",
+    "input": { "strs": ["abc", "def"] },
+    "expected": [["abc"], ["def"]],
+    "comparison": "unordered"
+  },
+  {
+    "name": "all-anagrams-of-each-other",
+    "input": { "strs": ["abc", "bca", "cab"] },
+    "expected": [["abc", "bca", "cab"]],
+    "comparison": "unordered"
+  },
+  {
+    "name": "duplicate-strings",
+    "input": { "strs": ["ab", "ba", "ab"] },
+    "expected": [["ab", "ab", "ba"]],
+    "comparison": "unordered"
+  }
+]

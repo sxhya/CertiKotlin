@@ -1,0 +1,8 @@
+[
+  { "name": "example-1", "input": { "root": [1, 2, 3] }, "expected": 6 },
+  { "name": "example-2", "input": { "root": [-10, 9, 20, null, null, 15, 7] }, "expected": 42 },
+  { "name": "example-3", "input": { "root": [-3] }, "expected": -3 },
+  { "name": "all-negative", "input": { "root": [-2, -1] }, "expected": -1 },
+  { "name": "positive-chain", "input": { "root": [1, 2, null, 3] }, "expected": 6 },
+  { "name": "skip-negative-child", "input": { "root": [2, -1] }, "expected": 2 }
+]

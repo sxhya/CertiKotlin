@@ -1,0 +1,11 @@
+{
+  "id": 13,
+  "slug": "clone_graph",
+  "title": "Clone Graph",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/clone-graph/",
+  "difficulty": "Medium",
+  "topics": ["Graph", "DFS", "BFS", "Hash Table"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0133-clone-graph.kt",
+  "solution_source_note": "Used the recursive DFS variant from this file (it also contains BFS alternatives). Tightened nullability: the recursive helper now takes a non-null Node and filters null neighbors explicitly, instead of force-unwrapping an already-non-null value."
+}

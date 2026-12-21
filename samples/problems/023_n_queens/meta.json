@@ -1,0 +1,11 @@
+{
+  "id": 23,
+  "slug": "n_queens",
+  "title": "N-Queens",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/n-queens/",
+  "difficulty": "Hard",
+  "topics": ["Backtracking"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0051-n-queens.kt",
+  "solution_source_note": "Keeps the source's column/positive-diagonal/negative-diagonal HashSet pruning idea, but rewrites the board bookkeeping. The original called `board.add(temp)` (appending a brand-new row) on every column attempt at a given row, without removing that row again when backtracking out of the attempt. Across sibling branches this piles up stale, never-cleaned-up rows in the shared `board` list, so `board[row]` no longer reliably refers to the row currently being decided at that recursion depth, and the final `board[i]` read-back at a complete placement can read the wrong (stale) row objects for deeper rows. Rewritten to mutate a single fixed-size Array<CharArray> board in place (set '.'/'Q'), which is the standard correct form of this backtracking."
+}

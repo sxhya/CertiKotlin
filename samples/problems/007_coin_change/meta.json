@@ -1,0 +1,11 @@
+{
+  "id": 7,
+  "slug": "coin_change",
+  "title": "Coin Change",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/coin-change/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Dynamic Programming", "Breadth-First Search"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0322-coin-change.kt",
+  "solution_source_note": "Adapted the bottom-up DP variant from neetcode-gh/leetcode as-is; the file's second memoized-recursion variant (same class name) was dropped to keep this file self-contained and compilable on its own."
+}

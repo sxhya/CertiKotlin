@@ -1,0 +1,8 @@
+[
+  { "name": "example-1", "input": { "numCourses": 2, "prerequisites": [[1, 0]] }, "expected": true },
+  { "name": "example-2-two-cycle", "input": { "numCourses": 2, "prerequisites": [[1, 0], [0, 1]] }, "expected": false },
+  { "name": "example-3-dag", "input": { "numCourses": 5, "prerequisites": [[1, 0], [2, 0], [3, 1], [3, 2], [4, 3]] }, "expected": true },
+  { "name": "no-prerequisites", "input": { "numCourses": 1, "prerequisites": [] }, "expected": true },
+  { "name": "three-cycle", "input": { "numCourses": 3, "prerequisites": [[0, 1], [1, 2], [2, 0]] }, "expected": false },
+  { "name": "diamond-dag", "input": { "numCourses": 4, "prerequisites": [[1, 0], [2, 0], [3, 1], [3, 2]] }, "expected": true }
+]

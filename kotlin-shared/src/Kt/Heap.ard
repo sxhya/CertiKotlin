@@ -1,0 +1,192 @@
+-- | Values, objects, the heap, outcomes and the `KM` monad (AREND_PLAN §3.3–§3.5).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Trie
+
+-- | An object reference: an index into the heap.
+\func Ref => Nat
+
+-- | What the heap stores in fields and array slots. Translated code works with typed Arend
+-- values and goes through a `Codec` at every heap access.
+\data Val
+  | vInt (\strict i : Int32)
+  | vChar (\strict c : Char16)
+  | vBool (\strict b : Bool)
+  | vRef (\strict r : Ref)
+  | vNull
+  | vUnit
+
+\record Codec (A : \Type) (enc : A -> Val) (dec : Val -> Maybe A)
+
+\func decInt (v : Val) : Maybe Int32 \elim v | vInt x => just x | _ => nothing
+\func decChar (v : Val) : Maybe Char16 \elim v | vChar x => just x | _ => nothing
+\func decBool (v : Val) : Maybe Bool \elim v | vBool x => just x | _ => nothing
+\func decRef (v : Val) : Maybe Ref \elim v | vRef x => just x | _ => nothing
+\func decUnit (v : Val) : Maybe (\Sigma) \elim v | vUnit => just () | _ => nothing
+
+\func cInt : Codec Int32 => \new Codec Int32 vInt decInt
+\func cChar : Codec Char16 => \new Codec Char16 vChar decChar
+\func cBool : Codec Bool => \new Codec Bool vBool decBool
+\func cRef : Codec Ref => \new Codec Ref vRef decRef
+\func cUnit : Codec (\Sigma) => \new Codec (\Sigma) (\lam _ => vUnit) decUnit
+
+-- | `T?` is `Maybe T`, stored as `vNull` or as the stored form of `T`.
+\func cNull {A : \Type} (c : Codec A) : Codec (Maybe A) => \new Codec (Maybe A) (encNull c) (decNull c)
+\func encNull {A : \Type} (c : Codec A) (m : Maybe A) : Val \elim m
+  | nothing => vNull
+  | just a => c.enc a
+\func decNull {A : \Type} (c : Codec A) (v : Val) : Maybe (Maybe A) \elim v
+  | vNull => just nothing
+  | v => Maybe.map just (c.dec v)
+
+-- | The JVM default contents of a new array slot.
+\data ArrKind | kInt | kChar | kBool | kRef
+
+\func defaultVal (k : ArrKind) : Val \elim k
+  | kInt => vInt 0
+  | kChar => vChar 0
+  | kBool => vBool false
+  | kRef => vNull
+
+\data Obj
+  | oInst (cls : Nat) (fields : Trie Val)
+  | oArr (kind : ArrKind) (len : Nat) (elems : Trie Val)
+
+-- | The object with its trie forced (see Kt.Trie on evaluation).
+\func forceObj (o : Obj) : Obj \elim o
+  | oInst c t => mkInst c (tforce t)
+  | oArr k n t => mkArr k n (tforce t)
+\func mkInst (c : Nat) (t : Trie Val) : Obj \elim t
+  | leaf => oInst c leaf
+  | branch a b d => oInst c (branch a b d)
+\func mkArr (k : ArrKind) (n : Nat) (t : Trie Val) : Obj \elim t
+  | leaf => oArr k n leaf
+  | branch a b d => oArr k n (branch a b d)
+
+-- | The next free reference and the objects, object `r` at trie key `suc r`.
+\data Heap | heap (next : Nat) (objs : Trie Obj)
+
+\func emptyHeap : Heap => heap 0 leaf
+
+\func mkHeap (n : Nat) (t : Trie Obj) : Heap \elim t
+  | leaf => heap n leaf
+  | branch a b c => heap n (branch a b c)
+
+\func getObj (h : Heap) (r : Ref) : Maybe Obj \elim h
+  | heap _ t => tget t (suc r)
+
+\func putObj (h : Heap) (r : Ref) (o : Obj) : Heap \elim h
+  | heap n t => mkHeap n (tset t (suc r) (forceObj o))
+
+-- | The exceptions the subset can throw (AREND_PLAN §3.3). An exception is only its class.
+\data Exn
+  | ArithmeticException
+  | ArrayIndexOutOfBoundsException
+  | IndexOutOfBoundsException
+  | StringIndexOutOfBoundsException
+  | NullPointerException
+  | NoSuchElementException
+  | IllegalArgumentException
+  | IllegalStateException
+  | NumberFormatException
+  | NegativeArraySizeException
+
+-- | Why a run left the modelled semantics. None of these are Kotlin behaviours: each is a state
+-- that a well-typed translation can be shown never to reach.
+\data Reason
+  | badTag       -- a heap slot held a value of the wrong kind
+  | dangling     -- a reference to no object, or to an object of the wrong kind
+  | badField     -- an instance without the requested field
+  | unreachable  -- control reached a point Kotlin's type checker rules out
+
+\data Outcome (A : \Type)
+  | ok (\strict a : A) (h : Heap)
+  | thrown (e : Exn) (h : Heap)
+  | unsupported (r : Reason)
+  | outOfFuel
+
+\func KM (A : \Type) => Heap -> Outcome A
+
+\func pure {A : \Type} (\strict a : A) : KM A => \lam h => ok a h
+
+\func \infixl 1 >>= {A B : \Type} (m : KM A) (f : A -> KM B) : KM B => \lam h => bind (m h) f
+
+\func bind {A B : \Type} (o : Outcome A) (f : A -> KM B) : Outcome B \elim o
+  | ok a h => f a h
+  | thrown e h => thrown e h
+  | unsupported r => unsupported r
+  | outOfFuel => outOfFuel
+
+\func throw {A : \Type} (e : Exn) : KM A => \lam h => thrown e h
+\func fail {A : \Type} (r : Reason) : KM A => \lam _ => unsupported r
+\func noFuel {A : \Type} : KM A => \lam _ => outOfFuel
+
+-- | `ok a h` with the heap forced, so that stored heaps never contain pending updates.
+\func okH {A : \Type} (\strict a : A) (h : Heap) : Outcome A \elim h
+  | heap n t => ok a (heap n t)
+
+-- Objects
+
+\func alloc (o : Obj) : KM Ref => \lam h => \case h \with {
+  | heap n t => okH n (mkHeap (suc n) (tset t (suc n) (forceObj o)))
+}
+
+-- | A new instance of class `cls`. Its fields are filled by the constructor.
+\func newInst (cls : Nat) : KM Ref => alloc (oInst cls leaf)
+
+\func getField {A : \Type} (c : Codec A) (r : Ref) (i : Nat) : KM A => \lam h => \case getObj h r \with {
+  | just (oInst _ fs) => \case tget fs (suc i) \with {
+    | just v => \case c.dec v \with {
+      | just a => ok a h
+      | nothing => unsupported badTag
+    }
+    | nothing => unsupported badField
+  }
+  | _ => unsupported dangling
+}
+
+\func setField {A : \Type} (c : Codec A) (r : Ref) (i : Nat) (a : A) : KM (\Sigma) => \lam h => \case getObj h r \with {
+  | just (oInst k fs) => okH () (putObj h r (oInst k (tset fs (suc i) (c.enc a))))
+  | _ => unsupported dangling
+}
+
+-- Arrays
+
+\func newArray (k : ArrKind) (n : Int32) : KM Ref =>
+  \case isNeg n \with {
+    | true => throw NegativeArraySizeException
+    | false => alloc (oArr k n leaf)
+  }
+
+-- | `intArrayOf(...)` and friends: a new array with the given contents.
+\func arrayOf (k : ArrKind) (xs : Array Val) : KM Ref => alloc (oArr k xs.len (fill xs 1 leaf))
+  \where
+    \func fill (xs : Array Val) (\strict i : Nat) (t : Trie Val) : Trie Val \elim xs
+      | nil => t
+      | x :: xs => fill xs (suc i) (tforce (tset t i x))
+
+-- | Bounds check: the unsigned representation of a negative index is at least 2^31, above every
+-- array length.
+\func arrGet {A : \Type} (c : Codec A) (r : Ref) (i : Int32) : KM A => \lam h => \case getObj h r \with {
+  | just (oArr k n es) => \case ltN i n \with {
+    | true => \case c.dec (maybe (defaultVal k) (\lam v => v) (tget es (suc i))) \with {
+      | just a => ok a h
+      | nothing => unsupported badTag
+    }
+    | false => thrown ArrayIndexOutOfBoundsException h
+  }
+  | _ => unsupported dangling
+}
+
+\func arrSet {A : \Type} (c : Codec A) (r : Ref) (i : Int32) (a : A) : KM (\Sigma) => \lam h => \case getObj h r \with {
+  | just (oArr k n es) => \case ltN i n \with {
+    | true => okH () (putObj h r (oArr k n (tset es (suc i) (c.enc a))))
+    | false => thrown ArrayIndexOutOfBoundsException h
+  }
+  | _ => unsupported dangling
+}
+
+\func arrSize (r : Ref) : KM Int32 => \lam h => \case getObj h r \with {
+  | just (oArr _ n _) => ok (n Nat.mod 4294967296) h
+  | _ => unsupported dangling
+}

@@ -1,0 +1,11 @@
+{
+  "id": 14,
+  "slug": "network_delay_time",
+  "title": "Network Delay Time",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/network-delay-time/",
+  "difficulty": "Medium",
+  "topics": ["Graph", "Dijkstra", "Shortest Path", "Heap/Priority Queue"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0743-network-delay-time.kt",
+  "solution_source_note": "Added the missing `import java.util.PriorityQueue` so the file compiles standalone; algorithm (Dijkstra with a min-heap) unchanged."
+}

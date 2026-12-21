@@ -1,0 +1,11 @@
+{
+  "id": 9,
+  "slug": "house_robber_ii",
+  "title": "House Robber II",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/house-robber-ii/",
+  "difficulty": "Medium",
+  "topics": ["Array", "Dynamic Programming"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0213-house-robber-ii.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; logic unchanged, only renamed the helper `rob_dp` to idiomatic `robRange` and made it private."
+}

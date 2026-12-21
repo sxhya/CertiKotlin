@@ -1,0 +1,11 @@
+{
+  "id": 16,
+  "slug": "validate_binary_search_tree",
+  "title": "Validate Binary Search Tree",
+  "platform": "LeetCode",
+  "problem_url": "https://leetcode.com/problems/validate-binary-search-tree/",
+  "difficulty": "Medium",
+  "topics": ["Tree", "Binary Search Tree", "DFS", "Binary Tree"],
+  "solution_source_url": "https://github.com/neetcode-gh/leetcode/blob/main/kotlin/0098-validate-binary-search-tree.kt",
+  "solution_source_note": "Adapted from neetcode-gh/leetcode; wrapped in package problems.p016_validate_binary_search_tree with a standalone TreeNode definition and split the original compound boolean condition into two guard clauses. Logic unchanged."
+}

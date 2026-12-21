@@ -1,0 +1,4 @@
+# Keep LF in the working tree whatever core.autocrlf says: gradlew and Arend sources need it.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary
