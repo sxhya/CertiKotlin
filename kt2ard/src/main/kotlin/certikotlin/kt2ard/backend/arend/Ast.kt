@@ -46,11 +46,49 @@ sealed interface AExpr {
      */
     data class At(val line: Int, val e: AExpr) : AExpr
 
+    /**
+     * A call of a translated function, `function fuel args`, or of a class's constructor `C.new`
+     * when [constructor]. It prints as an application; proof-goal generation follows the calls.
+     */
+    data class Call(val function: String, val fuel: AExpr, val args: List<AExpr>, val constructor: Boolean = false) : AExpr
+
+    /** A jump to the join point [join] (bound by a non-strict [Let]), `join args`. */
+    data class Jump(val join: String, val args: List<AExpr>) : AExpr
+
+    /**
+     * An application of the kotlin-shared combinator [op], named [name] in the mode of the code
+     * (`pure` or `pureR`, ...). It prints as an application; proof-goal generation steps through it.
+     */
+    data class Prim(val op: PrimOp, val name: String, val args: List<AExpr>) : AExpr
+
+    /** The path type `lhs = rhs`, in goals and proofs. */
+    data class Eq(val lhs: AExpr, val rhs: AExpr) : AExpr
+
     companion object {
         fun id(text: String) = Id(text)
         fun app(head: String, vararg args: AExpr) = App(Id(head), args.toList())
         val unit = Id("()")
     }
+}
+
+/** The kotlin-shared combinators that proof-goal generation recognises in generated code. */
+enum class PrimOp {
+    /** `if c t e` (kotlin-shared's `if`, not `\case`), in both modes. */
+    IF,
+    /** `pure {R} v`, `pureR {R} v`: a normal return. */
+    PURE,
+    /** `fail r`, `failR r`: the run leaves the subset. */
+    FAIL,
+    /** `throw e`, `throwR e`. */
+    THROW,
+    /** `noFuel`, `noFuelR`. */
+    NO_FUEL,
+    /** `smartCast m`, `smartCastR m`: a smart cast that the compiler has checked. */
+    SMART_CAST,
+    /** `notNull m`, `notNullR m`: `!!`. */
+    NOT_NULL,
+    /** `getField codec ref index`, a field read in heap code. */
+    GET_FIELD,
 }
 
 /** A declaration in a generated module. */
@@ -140,7 +178,8 @@ class ArendPrinter {
     private data class Line(val indent: Int, val text: String)
 
     /** Renders [e] into lines relative to indentation 0. */
-    private fun render(e: AExpr): List<Line> {
+    private fun render(e0: AExpr): List<Line> {
+        val e = lower(e0)
         if (isFlat(e)) return listOf(Line(0, inline(e)))
         return when (e) {
             is AExpr.At -> render(e.e)
@@ -207,6 +246,14 @@ class ArendPrinter {
         lines.dropLast(1) + lines.last().let { it.copy(text = it.text + tail) }
 
     companion object {
+        /** The application a [AExpr.Call], [AExpr.Jump] or [AExpr.Prim] prints as; other expressions as they are. */
+        fun lower(e: AExpr): AExpr = when (e) {
+            is AExpr.Call -> AExpr.App(AExpr.Id(e.function), listOf(e.fuel) + e.args)
+            is AExpr.Jump -> if (e.args.isEmpty()) AExpr.Id(e.join) else AExpr.App(AExpr.Id(e.join), e.args)
+            is AExpr.Prim -> if (e.args.isEmpty()) AExpr.Id(e.name) else AExpr.App(AExpr.Id(e.name), e.args)
+            else -> e
+        }
+
         fun isFlat(e: AExpr): Boolean = when (e) {
             is AExpr.Id -> true
             is AExpr.Implicit -> isFlat(e.arg)
@@ -216,6 +263,8 @@ class ArendPrinter {
             is AExpr.Sigma -> e.types.all(::isFlat)
             is AExpr.At -> isFlat(e.e)
             is AExpr.Lam, is AExpr.Let, is AExpr.Case, is AExpr.Bind -> false
+            is AExpr.Call, is AExpr.Jump, is AExpr.Prim -> isFlat(lower(e))
+            is AExpr.Eq -> isFlat(e.lhs) && isFlat(e.rhs)
         }
 
         /** One-line rendering of a flat expression. */
@@ -231,6 +280,8 @@ class ArendPrinter {
             is AExpr.At -> inline(e.e)
             is AExpr.Let -> error("not flat")
             is AExpr.Case -> error("not flat")
+            is AExpr.Call, is AExpr.Jump, is AExpr.Prim -> inline(lower(e))
+            is AExpr.Eq -> "${inline(e.lhs)} = ${inline(e.rhs)}"
         }
 
         private fun atom(e: AExpr): String = when (e) {
@@ -240,6 +291,7 @@ class ArendPrinter {
             is AExpr.App -> if (e.args.isEmpty()) atom(e.head) else "(${inline(e)})"
             is AExpr.Proj -> inline(e)
             is AExpr.At -> atom(e.e)
+            is AExpr.Call, is AExpr.Jump, is AExpr.Prim -> atom(lower(e))
             else -> "(${inline(e)})"
         }
     }

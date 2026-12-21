@@ -1,6 +1,7 @@
 package certikotlin.kt2ard.backend
 
 import certikotlin.kt2ard.backend.arend.AExpr
+import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrConstructor
 import org.jetbrains.kotlin.ir.declarations.IrDeclaration
@@ -10,11 +11,17 @@ import org.jetbrains.kotlin.ir.declarations.IrFunction
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
+import org.jetbrains.kotlin.ir.declarations.IrValueDeclaration
+import org.jetbrains.kotlin.ir.expressions.IrExpression
+import org.jetbrains.kotlin.ir.expressions.IrMemberAccessExpression
 import org.jetbrains.kotlin.ir.declarations.name
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.util.fileOrNull
 import org.jetbrains.kotlin.ir.util.isFakeOverride
 import org.jetbrains.kotlin.ir.util.parentClassOrNull
+import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
+import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
+import org.jetbrains.kotlin.ir.visitors.acceptVoid
 
 /** The position of a property's backing field in its object, and how its value is stored. */
 class FieldInfo(val index: Int, val rep: Rep)
@@ -62,7 +69,6 @@ class ProgramInfo(module: IrModuleFragment) {
     fun accessorRef(property: IrProperty): AExpr? {
         val owner = property.parentClassOrNull ?: return null
         if (owner !in valueClasses || property.backingField == null) return null
-        owner.fileOrNull?.let(referencedFiles::add)
         return AExpr.Id("${dataName(owner)}.${Names.plain(property.name.asString())}")
     }
 
@@ -97,30 +103,62 @@ class ProgramInfo(module: IrModuleFragment) {
 
     fun tierOf(f: IrFunction): Int = effects[f]?.tier ?: 2
 
-    /** Files referenced by the file being translated, for its imports. */
-    val referencedFiles = mutableSetOf<IrFile>()
+    /**
+     * The names the program's own definitions take in a generated module's scope: top-level
+     * functions (of every file, since a file imports the others it uses), the modules and data
+     * types of classes, and the constructors of value classes. Locals must not shadow them.
+     */
+    val globalNames: Set<String> = buildSet {
+        for (f in files) for (fn in functionsOf(f.declarations)) add(arendName(fn))
+        for (c in userClasses) {
+            add(Names.sanitize(c.name.asString()))
+            if (c in valueClasses) add(constructorName(c))
+        }
+    }
 
-    fun functionRef(f: IrSimpleFunction): AExpr? {
+    /** The name generated code calls [f] by: `C.f` for a member of `C`, `f` at top level. */
+    fun functionRef(f: IrSimpleFunction): String? {
         val name = arendNames[f] ?: return null
-        f.fileOrNull?.let(referencedFiles::add)
         val owner = f.parentClassOrNull
-        return AExpr.Id(if (owner != null) "${Names.sanitize(owner.name.asString())}.$name" else name)
+        return if (owner != null) "${Names.sanitize(owner.name.asString())}.$name" else name
     }
 
     /** `C.new`, the constructor of a class whose instances live in the heap. */
-    fun constructorRef(c: IrConstructor): AExpr? {
+    fun constructorRef(c: IrConstructor): String? {
         val owner = c.parentClassOrNull ?: return null
         if (owner !in classIds) return null
-        c.fileOrNull?.let(referencedFiles::add)
-        return AExpr.Id("${Names.sanitize(owner.name.asString())}.new")
+        return "${Names.sanitize(owner.name.asString())}.new"
     }
 
     /** The data constructor of a value class, `mkC`. */
     fun valueConstructorRef(c: IrConstructor): AExpr? {
         val owner = c.parentClassOrNull ?: return null
         if (owner !in valueClasses) return null
-        c.fileOrNull?.let(referencedFiles::add)
         return AExpr.Id(constructorName(owner))
+    }
+
+    /**
+     * The other files of the program whose generated modules [file]'s module must import: those
+     * declaring a function or constructor it calls, a property it reads, or a class it uses as a
+     * type. In the order of [files].
+     */
+    fun referencedFiles(file: IrFile): List<IrFile> {
+        val found = mutableSetOf<IrFile>()
+        fun type(t: org.jetbrains.kotlin.ir.types.IrType) {
+            types.userClass(t)?.fileOrNull?.let(found::add)
+        }
+        file.acceptVoid(object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) {
+                when (element) {
+                    is IrExpression -> type(element.type)
+                    is IrValueDeclaration -> type(element.type)
+                }
+                if (element is IrFunction) type(element.returnType)
+                if (element is IrMemberAccessExpression<*>) (element.symbol.owner as? IrDeclaration)?.fileOrNull?.let(found::add)
+                element.acceptChildrenVoid(this)
+            }
+        })
+        return files.filter { it in found && it != file }
     }
 
     fun modulePath(file: IrFile): List<String> =

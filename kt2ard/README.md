@@ -34,7 +34,8 @@ ArendBackendPipelinePhase       IR → one Arend module per Kotlin file   (ours)
 | `backend/Contracts.kt` | specification files: which contracts they define; the views `-returns` and the statements `-contract` |
 | `backend/Goals.kt` | proof goals for contracts, inlining callees without contracts, and the generated proofs of the contracts from the goals |
 | `backend/Types.kt` | Kotlin types → Arend types and heap codecs, per mode |
-| `backend/arend/Ast.kt` | the Arend syntax that is generated, and its printer |
+| `backend/arend/Ast.kt` | the Arend syntax that is generated, and its printer; calls, jumps to join points and the combinators goal generation steps through are nodes of their own (`Call`, `Jump`, `Prim`), so `Goals.kt` reads the structure of the code, not its text |
+| `backend/ArendSource.kt` | a lexer for Arend sources: the imports, definitions and global names of specifications, proofs and kotlin-shared |
 | `samples/` | the `checkSamples` harness |
 
 ## Translation
@@ -71,6 +72,9 @@ becomes (abridged)
   checker needs. Calls and loops receive the decremented value.
 - **Nothing unmodelled.** A call to a library function without an entry in `Models.kt`, or a type
   outside `Types.kt`, is a compile error at its source position, and then nothing is written.
+- **No shadowing.** Locals get a `'` suffix when they would shadow a name of the Prelude, of
+  kotlin-shared (read from its sources, which the build bundles) or of the program's own top-level
+  functions and data types.
 
 ## Effect tiers
 
@@ -236,7 +240,10 @@ The rest of what goes in a specification:
   a specification or a proof declares an `\axiom`.
 - **Errors.** A specification must import the generated module of exactly one of the Kotlin files,
   and a Kotlin file can have one specification. A `-post` that names no function, or a `-pre`
-  without a `-post`, is a warning.
+  without a `-post`, is a warning. Contracts and measures are top-level definitions of any kind
+  (`\func`, `\data`, ...); kt2ard finds them with a lexer that knows Arend's comments and blocks
+  (`ArendSource`), and warns about a `-pre`, `-post` or `-measure` inside a `\where` block, which
+  generated code does not see.
 
 Each translatable sample's `statement` was written from its `problem.md` alone, without looking at
 the code. That surfaced a gap in 004's statement: the constraints bound prefix and suffix products,
@@ -276,10 +283,13 @@ helper with a loop, 019's entry point is of tier 1, and 004, 005 and 030 use loo
 ./gradlew :kt2ard:installDist
 kt2ard/build/install/kt2ard/bin/kt2ard -d out/src path/to/Foo.kt [FooSpec.ard]   # kotlinc's options; -d = output dir
 
+./gradlew check                                   # everything below
+./gradlew :kt2ard:test                            # unit tests; those that typecheck generated code need arend
 ./gradlew :kt2ard:checkSamples                    # all of samples/problems; -Pproblems=005,016 for a subset
-./gradlew :kt2ard:test
+./gradlew :kt2ard:updateSamples                   # the same, after bringing samples/kt2ard-samples up to date
+./gradlew :kt2ard:testKotlinShared                # kotlin-shared's own Arend tests
 
-# after checkSamples, by hand (-L: where kotlin-shared and kt2ard-samples are)
+# by hand (-L: where kotlin-shared and kt2ard-samples are)
 arend -L . samples/kt2ard-samples                 # tests, specifications, goals, generated proofs, open obligations
 arend -L . -L samples samples/proofs              # the proofs
 ```
@@ -290,14 +300,25 @@ arend -L . -L samples samples/proofs              # the proofs
 3. translates `Solution.kt` and `Harness.kt`, with the problem's `Spec.ard`;
 4. writes `Tests.ard`, one theorem per case stating that the translation computes the JVM's result,
    and `Obligations.ard`, the statements and contracts without a proof in `samples/proofs`;
-5. if the `arend` CLI is installed, typechecks the generated library `samples/kt2ard-samples`, then
-   the proof modules of the translated problems, and then a generated library
-   (`kt2ard/build/samples/check`) that checks each claimed proof against its obligation; and it fails
-   on any `\axiom` in kotlin-shared, the specifications or the proofs.
+5. checks that the repository's copy of the generated library, `samples/kt2ard-samples`, is what
+   kt2ard generates now (into `kt2ard/build/samples/kt2ard-samples`), and fails with the list of
+   files that differ if not;
+6. typechecks `samples/kt2ard-samples` with the `arend` CLI, then the proof modules of the
+   translated problems, and then a generated library (`kt2ard/build/samples/check`) that checks each
+   claimed proof against its obligation; and it fails on any `\axiom` in kotlin-shared, the
+   specifications or the proofs.
 
-The generated library is written into the repository and the run lists the modules that changed,
-so a change in kt2ard's output, and in the goals proofs depend on, shows up in `git diff`. The
-Kotlin harnesses and JVM classes go to `kt2ard/build/samples`.
+`checkSamples` writes nothing into the repository. When kt2ard's output changes, `updateSamples`
+copies the new output into `samples/kt2ard-samples` and then runs the same checks, so the change,
+and any change in the goals proofs depend on, shows up in `git diff`. The Kotlin harnesses and JVM
+classes go to `kt2ard/build/samples`.
+
+**The `arend` CLI.** The tests, `checkSamples` and `testKotlinShared` use `arend` from the `PATH`,
+or the one `-Parend=<path>` names, and fail if there is none: generated code and proofs mean nothing
+until Arend has checked them. `-PskipArend` runs without it, skipping those checks explicitly. kt2ard
+needs Arend 1.13 (`langVersion` in the `arend.yaml` files), which is not released yet; CI builds the
+CLI from [arend-lang/Arend](https://github.com/arend-lang/Arend) at the commit pinned in
+`.github/workflows/ci.yml`.
 
 The JVM run covers all 30 problems, and every `tests.json` expectation holds.
 

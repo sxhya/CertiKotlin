@@ -1,8 +1,12 @@
 -- | Basic data types and natively computed `Nat` helpers.
 --
--- `Bool` and `Maybe` are copied from arend-lib (`Data/Bool.ard`, `Data/Maybe.ard`), definitions
--- only, so that kotlin-shared has no dependencies. `just` is strict: it changes evaluation order,
+-- `Bool`, `Maybe` and `Empty` are copied from arend-lib (`Data/Bool.ard`, `Data/Maybe.ard`,
+-- `Logic.ard`), definitions only, so that kotlin-shared has no dependencies. `just` is strict: it changes evaluation order,
 -- not meaning (see README, "Evaluation").
+
+-- | The type without values: the meaning of Kotlin's `Nothing` (generated code types `null` alone,
+-- `Nothing?`, as `Maybe Empty`), and the type of impossible proof goals.
+\data Empty
 
 \data Bool | false | true
   \where {

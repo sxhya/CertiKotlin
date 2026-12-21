@@ -1,12 +1,26 @@
 package certikotlin.kt2ard.samples
 
+import certikotlin.kt2ard.ArendCli
 import certikotlin.kt2ard.Kt2Ard
+import certikotlin.kt2ard.backend.ArendSource
+import certikotlin.kt2ard.pipeline.ArendBackendPipelineArtifact
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
+import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
+import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
+import org.jetbrains.kotlin.cli.jvm.compiler.setupIdeaStandaloneExecution
+import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
+import org.jetbrains.kotlin.config.CompilerConfiguration
+import org.jetbrains.kotlin.config.messageCollector
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtPsiFactory
 import java.io.File
 import java.io.PrintStream
 import java.lang.reflect.InvocationTargetException
@@ -24,39 +38,59 @@ import kotlin.system.exitProcess
  * 4. writes `Tests.ard`, stating that each translated case evaluates to the JVM's result, and
  *    `Obligations.ard`, the statements and contracts that no proof in `samples/proofs` claims.
  *
- * The Arend output is `samples/kt2ard-samples`, an Arend library that depends on `kotlin-shared`.
- * It is kept in the repository: proofs are written against it (the goals kt2ard generates are in
- * it), and a change in kt2ard's output shows up in `git diff`; the run lists the modules that
- * changed. The hand-written proofs are the library `samples/proofs`, which depends on both. The
- * Kotlin harnesses and JVM classes go to `<out>`. If the `arend` CLI is installed, it checks the
- * generated library and then the proofs of the translated problems.
+ * The Arend output is an Arend library that depends on `kotlin-shared`, generated into
+ * `<out>/kt2ard-samples`. A copy is kept in the repository, `samples/kt2ard-samples`: proofs are
+ * written against it (the goals kt2ard generates are in it), and a change in kt2ard's output shows
+ * up in `git diff`. Without `--update` the run only checks that the copy is what kt2ard generates
+ * now and fails if not; with `--update` it brings the copy up to date. Either way it never writes
+ * anything else into the repository. The hand-written proofs are the library `samples/proofs`,
+ * which depends on both. Then the `arend` CLI ([ArendCli]) checks the library and the proofs of the
+ * translated problems; without the CLI the run fails, unless skipping Arend was asked for.
  *
  * Problems kt2ard cannot translate yet are reported with their first diagnostic; the run fails
- * only if the JVM disagrees with `tests.json`, Arend rejects a generated test, or a proof has an
- * error or an open goal.
+ * if the JVM disagrees with `tests.json`, the repository's copy of the generated library is out of
+ * date, Arend rejects a generated test, or a proof has an error or an open goal.
  *
- * Usage: `Samples <samples/problems> <out dir> [problem prefixes...]`
+ * Usage: `Samples <samples/problems> <out dir> [--update] [problem prefixes...]`
  */
 fun main(args: Array<String>) {
-    val samples = File(args[0])
-    val out = File(args[1])
-    val selected = args.drop(2)
+    // Parsing Kotlin with PSI, as kotlinc's own main does: never start a UI thread.
+    if (System.getProperty("java.awt.headless") == null) System.setProperty("java.awt.headless", "true")
+    setupIdeaStandaloneExecution()
+
+    val update = "--update" in args
+    val positional = args.filter { it != "--update" }
+    val samples = File(positional[0])
+    val out = File(positional[1])
+    val selected = positional.drop(2)
     val dirs = samples.listFiles()!!.filter { it.isDirectory && (selected.isEmpty() || selected.any { p -> it.name.startsWith(p) }) }.sorted()
     val proofs = File(samples.absoluteFile.parentFile, "proofs")
     val library = File(samples.absoluteFile.parentFile, GENERATED_LIBRARY)
-    File(library, "arend.yaml").apply { parentFile.mkdirs() }.writeText(
-        "langVersion: 1.13\nversion: 0.1\nsourcesDir: src\ndependencies: [kotlin-shared]\n",
-    )
-    val before = snapshot(library)
-    val report = dirs.map { SampleRun(it, out, File(library, "src"), proofs).run() }
+    val generated = File(out, GENERATED_LIBRARY).apply { deleteRecursively() }
+    File(generated, "arend.yaml").apply { parentFile.mkdirs() }.writeText(LIBRARY_YAML)
+    val report = dirs.map { SampleRun(it, out, File(generated, "src"), proofs).run() }
     println()
     println("%-48s %s".format("problem", "result"))
     for (r in report) println("%-48s %s".format(r.problem, r.summary))
-    val after = snapshot(library)
-    val changed = (before.keys + after.keys).filter { before[it] != after[it] }.sorted()
+
+    // The paths of the library that this run generated: problems skipped before translation keep
+    // whatever the repository has for them.
+    val owned = listOf("arend.yaml") + report.mapNotNull { it.packageDir }.map { "src/$it" }
+    val changed = compare(generated, library, owned)
     println()
-    if (changed.isEmpty()) println("Generated Arend in ${library.path}: unchanged")
-    else println("Generated Arend in ${library.path}: ${changed.size} module(s) changed: ${changed.joinToString()}")
+    val stale = changed.isNotEmpty() && !update
+    when {
+        changed.isEmpty() -> println("${library.path} is up to date with kt2ard's output.")
+        update -> {
+            sync(generated, library, owned)
+            println("Updated ${library.path}: ${changed.size} file(s) changed: ${changed.joinToString()}")
+        }
+        else -> {
+            println("${library.path} is not what kt2ard generates now: ${changed.size} file(s) differ: ${changed.joinToString()}")
+            println("The new output is in ${generated.path}. Review it, then bring the repository up to date with")
+            println("  ./gradlew :kt2ard:updateSamples" + (if (selected.isEmpty()) "" else " -Pproblems=${selected.joinToString(",")}"))
+        }
+    }
     val repoRoot = samples.absoluteFile.parentFile.parentFile
     val axioms = axioms(repoRoot)
     if (axioms.isNotEmpty()) {
@@ -64,21 +98,43 @@ fun main(args: Array<String>) {
         println("Axioms are not allowed in kotlin-shared, specifications or proofs, since they could make anything provable:")
         axioms.forEach { println("  $it") }
     }
-    val checks = writeChecks(File(out, "check"), report.flatMap { it.claims })
-    val arendOk = runArend(
+    // Arend checks the repository's copy, which proofs resolve; if it is stale there is nothing to check yet.
+    val arendOk = !stale && runArend(
         library, proofs, report.mapNotNull { it.proofModule },
-        repoRoot = repoRoot, cases = report.sumOf { it.cases }, checks = checks,
+        repoRoot = repoRoot, cases = report.sumOf { it.cases }, checks = writeChecks(File(out, "check"), report.flatMap { it.claims }),
     )
     if (report.any { it.failed } || !arendOk || axioms.isNotEmpty()) exitProcess(1)
+}
+
+private const val LIBRARY_YAML = "langVersion: 1.13\nversion: 0.1\nsourcesDir: src\ndependencies: [kotlin-shared]\n"
+
+/** The files under [paths] of a directory, by path relative to it. */
+private fun contents(root: File, paths: List<String>): Map<String, String> = paths.flatMap { p ->
+    File(root, p).walk().filter { it.isFile }.map { it.relativeTo(root).invariantSeparatorsPath to it.readText() }.toList()
+}.toMap()
+
+/** The files under [paths] that differ between [generated] and [library], added and removed ones included. */
+private fun compare(generated: File, library: File, paths: List<String>): List<String> {
+    val a = contents(generated, paths)
+    val b = contents(library, paths)
+    return (a.keys + b.keys).filter { a[it] != b[it] }.sorted()
+}
+
+/** Makes [paths] of [library] what they are in [generated]. */
+private fun sync(generated: File, library: File, paths: List<String>) {
+    for (p in paths) {
+        val target = File(library, p)
+        target.deleteRecursively()
+        val source = File(generated, p)
+        if (source.exists()) source.copyRecursively(target)
+    }
 }
 
 /** `\axiom` declarations in kotlin-shared, the specifications and the proofs, as `file:line`. */
 private fun axioms(repoRoot: File): List<String> {
     val roots = listOf(File(repoRoot, "kotlin-shared/src"), File(repoRoot, "samples/proofs/src"), File(repoRoot, "samples/problems"))
     return roots.flatMap { root -> root.walk().filter { it.isFile && it.extension == "ard" }.toList() }.flatMap { file ->
-        file.readLines().withIndex()
-            .filter { (_, line) -> Regex("""\\axiom\b""").containsMatchIn(line.substringBefore("--")) }
-            .map { (i, _) -> "${file.relativeTo(repoRoot).path}:${i + 1}" }
+        ArendSource(file.readText()).axiomLines.map { "${file.relativeTo(repoRoot).path}:$it" }
     }
 }
 
@@ -127,12 +183,21 @@ private fun snapshot(library: File): Map<String, String> =
  * `arend` CLI, if installed. Returns false if Arend reported errors, or a goal in a proof.
  */
 private fun runArend(library: File, proofs: File, proofModules: List<String>, repoRoot: File, cases: Int, checks: File?): Boolean {
-    val cli = listOf("/usr/bin/arend", "/usr/local/bin/arend").map(::File).firstOrNull { it.canExecute() }
     val proofsCommand = "arend -L ${repoRoot.path} -L ${library.parentFile.path} ${proofs.path}"
-    if (cli == null || cases == 0) {
-        println("\narend CLI not found; typecheck with: arend -L ${repoRoot.path} ${library.path}")
+    if (cases == 0) {
+        println("\nNo problem was translated, so there is no Arend output to check.")
+        return true
+    }
+    if (ArendCli.skipRequested) {
+        println("\nWARNING: skipping Arend as asked: neither the $cases test cases nor any proof was checked.")
+        println("Typecheck with: arend -L ${repoRoot.path} ${library.path}")
         if (proofModules.isNotEmpty()) println("and the proofs with: $proofsCommand")
         return true
+    }
+    val cli = ArendCli.find()
+    if (cli == null) {
+        println("\nThe arend CLI was not found, so the generated library and the proofs cannot be checked. ${ArendCli.HOW_TO_FIX}")
+        return false
     }
     println("\nTypechecking ${library.path} with ${cli.path}...")
     val generated = arend(cli, "-L", repoRoot.path, library.path)
@@ -174,6 +239,7 @@ private class ArendOutput(val lines: List<String>) {
 
 private fun arend(cli: File, vararg args: String): ArendOutput {
     val process = ProcessBuilder(listOf(cli.path, "--no-daemon") + args).redirectErrorStream(true).start()
+    process.outputStream.close()
     val output = process.inputStream.bufferedReader().readLines()
     process.waitFor()
     return ArendOutput(output)
@@ -188,14 +254,17 @@ private class Report(
     val proofModule: String? = null,
     /** The proofs that module claims. */
     val claims: List<Claim> = emptyList(),
+    /** The problem's directory in the generated library's sources, if the run got as far as translating it. */
+    val packageDir: String? = null,
 )
 
 private const val FUEL = 1000
 
 private class SampleRun(val dir: File, val out: File, val arendSrc: File, val proofs: File) {
     private val name = dir.name
-    private val source = File(dir, "Solution.kt").readText()
-    private val packageName = Regex("""^package\s+([\w.]+)""", RegexOption.MULTILINE).find(source)!!.groupValues[1]
+    private val source = KotlinSource.parse(File(dir, "Solution.kt"))
+    private val packageName = source.packageFqName.asString()
+    private val packageDir = packageName.replace('.', '/')
 
     fun run(): Report = try {
         val entry = Entry.find(source) ?: return Report(name, "skipped: no entry point found")
@@ -210,17 +279,16 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
         val jvmNote = if (mismatches.isEmpty()) "" else "; JVM disagrees with tests.json on " +
             mismatches.joinToString { i -> "${tests[i]["name"]} (got ${results[i]}, expected ${tests[i]["expected"]})" }
 
-        File(arendSrc, packageName.replace('.', '/')).deleteRecursively()
         val spec = File(dir, "Spec.ard").takeIf { it.isFile }
-        val (exit, errors) = translate(listOfNotNull(File(dir, "Solution.kt"), harnessFile, spec), arendSrc)
-        if (exit != ExitCode.OK) {
-            Report(name, "not translated: ${errors.firstOrNull() ?: exit}$jvmNote", failed = mismatches.isNotEmpty())
+        val (result, errors) = translate(listOfNotNull(File(dir, "Solution.kt"), harnessFile, spec), arendSrc)
+        if (result !is ArendBackendPipelineArtifact) {
+            Report(name, "not translated: ${errors.firstOrNull() ?: result.exitCode}$jvmNote", failed = mismatches.isNotEmpty(), packageDir = packageDir)
         } else {
-            writeTests(entry, tests, results, arendSrc)
+            writeTests(entry, tests, results, result, arendSrc)
             val o = writeObligations(arendSrc)
             Report(
                 name, "ok: ${tests.size} cases translated${o.summary()}$jvmNote", cases = tests.size,
-                failed = mismatches.isNotEmpty(), proofModule = o.proofModule, claims = o.claims,
+                failed = mismatches.isNotEmpty(), proofModule = o.proofModule, claims = o.claims, packageDir = packageDir,
             )
         }
     } catch (e: UnsupportedInput) {
@@ -262,8 +330,8 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
         }
     }
 
-    /** Runs kt2ard on the solution, the harness and the specification; returns the exit code and the error messages. */
-    private fun translate(inputs: List<File>, arendSrc: File): Pair<ExitCode, List<String>> {
+    /** Runs kt2ard on the solution, the harness and the specification; returns its result and the error messages. */
+    private fun translate(inputs: List<File>, arendSrc: File): Pair<org.jetbrains.kotlin.cli.pipeline.PipelineArtifactWithExitCode, List<String>> {
         val arguments = K2JVMCompilerArguments().apply {
             freeArgs = inputs.map { it.path }
             destination = arendSrc.path
@@ -276,10 +344,10 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
             override fun hasErrors() = errors.isNotEmpty()
             override fun clear() = errors.clear()
         }
-        return Kt2Ard.compile(arguments, collector).exitCode to errors
+        return Kt2Ard.compile(arguments, collector) to errors
     }
 
-    private fun writeTests(entry: Entry, tests: List<Map<String, Any?>>, results: List<JvmResult>, arendSrc: File) {
+    private fun writeTests(entry: Entry, tests: List<Map<String, Any?>>, results: List<JvmResult>, translated: ArendBackendPipelineArtifact, arendSrc: File) {
         val modulePath = packageName.split('.')
         val text = buildString {
             appendLine("-- Generated by kt2ard samples from $name/tests.json. Do not edit.")
@@ -290,13 +358,14 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
             appendLine("\\import ${(modulePath + "Harness").joinToString(".")}")
             // A case builds its input and calls the solution, so it is of tier 0 or 1 (a `Result`)
             // unless it works on heap objects, and then it is run from the empty heap.
-            val harness = File(arendSrc, (modulePath + "Harness").joinToString("/") + ".ard").readText()
+            val harness = translated.modules.single { it.path == modulePath + "Harness" }
             tests.forEachIndexed { i, t ->
                 appendLine()
                 appendLine("-- ${t["name"]}")
                 val eq = arendEquality(entry.resultType())
                 val call = "case${i + 1} $FUEL"
-                val result = if (Regex("""\\func case${i + 1} \(fuel : Nat\) : Result """).containsMatchIn(harness)) "($call)" else "(run ($call))"
+                val tier = harness.tiers.getValue("case${i + 1}")
+                val result = if (tier < 2) "($call)" else "(run ($call))"
                 appendLine("\\func case${i + 1}-ok : sameResult $eq $result ${arendResult(entry.resultType(), results[i])} = true => idp")
             }
         }
@@ -326,18 +395,21 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
      */
     private fun writeObligations(arendSrc: File): Obligations {
         val modulePath = packageName.split('.')
-        fun module(name: String) = File(arendSrc, (modulePath + name).joinToString("/") + ".ard").takeIf { it.isFile }?.readLines().orEmpty()
-        val closedType = Regex("""^\\func (\S+) : \\Type =>""")
-        val statements = module("Spec").mapNotNull { closedType.find(it)?.groupValues?.get(1) }
+        fun module(name: String) = File(arendSrc, (modulePath + name).joinToString("/") + ".ard").takeIf { it.isFile }?.let { ArendSource(it.readText()) }
+        // A statement is a closed type: a top-level `\func name : \Type => ...`.
+        fun closedTypes(source: ArendSource?) = source?.definitions.orEmpty()
+            .filter { it.topLevel && it.keyword in setOf("\\func", "\\sfunc") && it.signature == listOf(":", "\\Type") }.map { it.name }
+        val statements = closedTypes(module("Spec"))
         val goalsModule = module("SolutionGoals")
-        val contracts = goalsModule.mapNotNull { closedType.find(it)?.groupValues?.get(1) }.filter { it.endsWith("-contract") || it.endsWith("-terminates") }
-        val withGoals = goalsModule.count { Regex("""^\\record \S+-goals$""").containsMatchIn(it) }
+        val contracts = closedTypes(goalsModule).filter { it.endsWith("-contract") || it.endsWith("-terminates") }
+        val withGoals = goalsModule?.definitions.orEmpty().count { it.topLevel && it.keyword == "\\record" && it.name.endsWith("-goals") }
         val proofModule = modulePath + "Proof"
-        val proof = File(proofs, "src/" + proofModule.joinToString("/") + ".ard").takeIf { it.isFile }?.readText()
-        // A claim is a top-level definition whose type is the obligation, by its name.
-        fun claim(name: String) = proof?.let {
-            Regex("""^\\(?:func|lemma|sfunc)\s+(\S+)\s*:\s*(?:\S+\.)?${Regex.escape(name)}\s""", RegexOption.MULTILINE).find(it)?.groupValues?.get(1)
-        }
+        val proof = File(proofs, "src/" + proofModule.joinToString("/") + ".ard").takeIf { it.isFile }?.let { ArendSource(it.readText()) }
+        // A claim is a top-level definition without parameters whose type is the obligation, by its name.
+        fun claim(name: String) = proof?.definitions?.firstOrNull { d ->
+            d.topLevel && d.keyword in setOf("\\func", "\\lemma", "\\sfunc") && d.signature.size == 2 && d.signature[0] == ":" &&
+                (d.signature[1] == name || d.signature[1].endsWith(".$name"))
+        }?.name
         fun proved(name: String) = claim(name) != null
         val open = (statements.map { "Spec" to it } + contracts.map { "SolutionGoals" to it }).filter { !proved(it.second) }
         val file = File(arendSrc, (modulePath + "Obligations").joinToString("/") + ".ard")
@@ -473,19 +545,42 @@ private data class Entry(val function: String, val params: List<Pair<String, Str
     }
 
     companion object {
-        fun find(source: String): Entry? {
+        fun find(source: KtFile): Entry? {
+            val classes = source.declarations.filterIsInstance<KtClass>()
             // 018: the tests are serialize/deserialize round trips.
-            if ("class Codec" in source) return Entry("<codec>", listOf("root" to "TreeNode?"), "TreeNode?")
-            val body = source.substringAfter("class Solution", "").ifEmpty { return null }
-            val flat = body.replace(Regex("\\s+"), " ")
-            val m = Regex("""(?<!private )fun (\w+)\(([^)]*)\)\s*(?::\s*([^{=]+?))?\s*[{=]""").find(flat) ?: return null
-            val params = m.groupValues[2].split(",").map { it.trim() }.filter { it.isNotEmpty() }.map {
-                val (n, t) = it.split(":").map(String::trim)
-                n to t
+            if (classes.any { it.name == "Codec" }) return Entry("<codec>", listOf("root" to "TreeNode?"), "TreeNode?")
+            val solution = classes.firstOrNull { it.name == "Solution" } ?: return null
+            val f = solution.declarations.filterIsInstance<KtNamedFunction>().firstOrNull { !it.hasModifier(KtTokens.PRIVATE_KEYWORD) } ?: return null
+            fun type(t: String) = t.replace(Regex("\\s+"), "")
+            val params = f.valueParameters.map { p ->
+                val t = p.typeReference ?: throw UnsupportedInput("parameter ${p.name} of ${f.name} has no type")
+                p.name!! to type(t.text)
             }
-            return Entry(m.groupValues[1], params, m.groupValues[3].trim().ifEmpty { "Unit" })
+            val returnType = when {
+                f.typeReference != null -> type(f.typeReference!!.text)
+                f.hasBlockBody() -> "Unit"
+                else -> throw UnsupportedInput("${f.name} has an expression body without a declared return type")
+            }
+            return Entry(f.name!!, params, returnType)
         }
     }
+}
+
+/**
+ * Kotlin sources parsed with the compiler's PSI, for reading declarations rather than matching text.
+ * Only the parser is needed, which the K1 environment sets up most simply; nothing is analysed.
+ */
+@OptIn(CompilerConfiguration.Internals::class, org.jetbrains.kotlin.K1Deprecation::class)
+private object KotlinSource {
+    private val psi: KtPsiFactory by lazy {
+        val configuration = CompilerConfiguration().apply { messageCollector = MessageCollector.NONE }
+        val environment = KotlinCoreEnvironment.createForProduction(
+            Disposer.newDisposable("samples"), configuration, EnvironmentConfigFiles.JVM_CONFIG_FILES,
+        )
+        KtPsiFactory(environment.project, markGenerated = false)
+    }
+
+    fun parse(file: File): KtFile = psi.createFile(file.name, file.readText())
 }
 
 /** `Harness.kt`: one function `caseN()` per test, building its input with plain Kotlin. */

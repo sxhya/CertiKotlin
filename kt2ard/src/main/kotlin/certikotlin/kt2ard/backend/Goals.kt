@@ -2,10 +2,13 @@ package certikotlin.kt2ard.backend
 
 import certikotlin.kt2ard.backend.arend.AExpr
 import certikotlin.kt2ard.backend.arend.AExpr.App
+import certikotlin.kt2ard.backend.arend.AExpr.Eq
 import certikotlin.kt2ard.backend.arend.AExpr.Id
 import certikotlin.kt2ard.backend.arend.AExpr.Implicit
+import certikotlin.kt2ard.backend.arend.AExpr.Prim
 import certikotlin.kt2ard.backend.arend.ARaw
 import certikotlin.kt2ard.backend.arend.ArendPrinter
+import certikotlin.kt2ard.backend.arend.PrimOp
 
 /** A construct that goal generation does not handle yet. */
 class GoalsUnsupported(message: String) : Exception(message)
@@ -54,6 +57,10 @@ sealed interface GoalResult {
  * the callee's precondition (`tpreL`); a smart cast or `!!` that no condition on the path justifies
  * needs a reason (`castL`, `nullL`), and so does a path that throws (`throwL`).
  *
+ * The walk reads the structure of the generated code: calls of translated functions are
+ * [AExpr.Call]s, jumps to join points [AExpr.Jump]s, and the combinators it steps through
+ * [AExpr.Prim]s, so it does not depend on how the code is printed.
+ *
  * Each step of a generated proof is bound to a name (`\let e => ifR-true returns c \in`), so that
  * Arend reads its type off the code rather than guessing the code from where the step is used.
  *
@@ -66,14 +73,18 @@ sealed interface GoalResult {
 class Goals(functions: List<CodeFunction>) {
     private val byName = functions.associateBy { it.function }
 
-    /** Functions proved not to change the heap, with their `-frame` lemmas. */
-    val frames: Map<String, ARaw>
+    /**
+     * Functions proved not to change the heap, with their `-frame` lemmas. A function is a
+     * candidate if it is of tier 2 and reachable from a function with a contract; it keeps its
+     * frame lemma if the walk proves it, which fails at any write or allocation, and if all the
+     * functions it calls keep theirs.
+     */
+    val frames: Map<String, ARaw> by lazy { computeFrames(functions) }
 
-    init {
-        // Frames are needed for the tier 2 functions reachable from functions with contracts.
+    private fun computeFrames(functions: List<CodeFunction>): Map<String, ARaw> {
         val contracted = functions.filter { it.contract != null }
         val needed = contracted.map { it.function }.toSet() + contracted.flatMap { reachable(it) }
-        var readOnly = functions.filter { it.function in needed && !it.pure && !writes(it.code) }.map { it.function }.toSet()
+        var readOnly = functions.filter { it.function in needed && !it.pure }.map { it.function }.toSet()
         var proofs: Map<String, ARaw>
         while (true) {
             val current = readOnly
@@ -90,7 +101,7 @@ class Goals(functions: List<CodeFunction>) {
             if (proofs.keys == current) break
             readOnly = proofs.keys
         }
-        frames = proofs
+        return proofs
     }
 
     fun generate(f: CodeFunction): GoalResult = try {
@@ -300,8 +311,8 @@ class Goals(functions: List<CodeFunction>) {
         val joins: Map<String, Join>,
         val heap: AExpr,
         val ctx: List<Binder>,
-        /** Smart casts done on this path: the cast value's text -> (variable, fact). */
-        val casts: Map<String, Pair<String, String>>,
+        /** Smart casts done on this path: the cast value -> (variable, fact). */
+        val casts: Map<AExpr, Pair<String, String>>,
         val used: Set<String>,
         val e: AExpr,
         val line: Int?,
@@ -395,21 +406,15 @@ class Goals(functions: List<CodeFunction>) {
                     walk(code.body, st.copy(joins = st.joins + (code.name to Join(code.params, code.value, st.vars, st.types))))
                 }
             is AExpr.Bind -> bind(code, st)
-            is App -> {
-                val head = (code.head as? Id)?.text
-                when {
-                    head == "if" && code.args.size == 3 -> branch(code.args[0], code.args[1], code.args[2], st)
-                    head == lemma("pure") -> leaf(code.args.last(), st)
-                    head == lemma("fail") || head == lemma("throw") -> fail(st)
-                    head != null && head in st.joins -> jump(head, code.args, st)
-                    else -> throw GoalsUnsupported("`${head ?: ArendPrinter.inline(code.head)}` is not supported yet")
-                }
+            is Prim -> when (code.op) {
+                PrimOp.IF -> branch(code.args[0], code.args[1], code.args[2], st)
+                PrimOp.PURE -> leaf(code.args.last(), st)
+                PrimOp.FAIL, PrimOp.THROW, PrimOp.NO_FUEL -> fail(st)
+                else -> throw GoalsUnsupported("`${code.name}` is not supported yet")
             }
-            is Id -> when {
-                code.text in st.joins -> jump(code.text, emptyList(), st)
-                code.text == lemma("noFuel") -> fail(st)
-                else -> throw GoalsUnsupported("`${code.text}` is not supported yet")
-            }
+            is AExpr.Jump -> jump(code.join, code.args, st)
+            is App -> throw GoalsUnsupported("`${ArendPrinter.inline(code.head)}` is not supported yet")
+            is Id -> throw GoalsUnsupported("`${code.text}` is not supported yet")
             else -> throw GoalsUnsupported("${code::class.simpleName} is not supported yet")
         }
 
@@ -419,7 +424,7 @@ class Goals(functions: List<CodeFunction>) {
             if (cond == FALSE) return walk(e, st)
             val (fact, st1) = st.fresh("c${st.line ?: ""}")
             fun side(value: AExpr, step: String) = st1.copy(
-                ctx = st1.ctx + Binder(fact, Id("${ArendPrinter.inline(cond)} = ${ArendPrinter.inline(value)}"), false),
+                ctx = st1.ctx + Binder(fact, Eq(cond, value), false),
                 e = App(Id(step), listOf(st.e, Id(fact))),
             )
             return Proof.CaseBool(cond, fact, walk(t, side(TRUE, if (pure) "ifR-true" else "if-true")), walk(e, side(FALSE, if (pure) "ifR-false" else "if-false")))
@@ -432,21 +437,20 @@ class Goals(functions: List<CodeFunction>) {
                 st = st.copy(line = m.line)
                 m = m.e
             }
-            val head = ((m as? App)?.head as? Id)?.text
-            val args = (m as? App)?.args.orEmpty()
             return when {
-                head == "getField" && args.size == 3 && !pure -> read(args, code, st)
-                (head == lemma("smartCast") || head == lemma("notNull")) && args.size == 1 -> cast(head, args[0], code, st)
-                head == lemma("pure") -> walk(code.k, st.copy(vars = st.vars + (code.x to subst(args.last(), st))))
-                head != null && isUserCall(m) -> call(head, args.drop(1), code, st)
-                else -> throw GoalsUnsupported("`${head ?: ArendPrinter.inline(m)}` is not supported yet")
+                m is Prim && m.op == PrimOp.GET_FIELD && !pure -> read(m.args, code, st)
+                m is Prim && (m.op == PrimOp.SMART_CAST || m.op == PrimOp.NOT_NULL) -> cast(m, m.args.single(), code, st)
+                m is Prim && m.op == PrimOp.PURE -> walk(code.k, st.copy(vars = st.vars + (code.x to subst(m.args.last(), st))))
+                m is AExpr.Call -> call(m, code, st)
+                m is Prim -> throw GoalsUnsupported("`${m.name}` is not supported yet")
+                else -> throw GoalsUnsupported("`${ArendPrinter.inline((m as? App)?.head ?: m)}` is not supported yet")
             }
         }
 
         private fun read(args: List<AExpr>, code: AExpr.Bind, st: State): Proof {
-            val (lemma, spec, type) = when (ArendPrinter.inline(args[0])) {
-                "cInt" -> Triple("getInt-step", "intField", Id("Int32"))
-                "cNull cRef" -> Triple("getRef-step", "refField", App(Id("Maybe"), listOf(Id("Ref"))))
+            val (lemma, spec, type) = when (args[0]) {
+                Rep.IntRep.codec -> Triple("getInt-step", "intField", Id("Int32"))
+                Rep.NULLABLE_REF_CODEC -> Triple("getRef-step", "refField", App(Id("Maybe"), listOf(Id("Ref"))))
                 else -> throw GoalsUnsupported("reading a field with codec `${ArendPrinter.inline(args[0])}` is not supported yet")
             }
             val value = App(Id(spec), listOf(st.heap, subst(args[1], st), subst(args[2], st)))
@@ -456,7 +460,9 @@ class Goals(functions: List<CodeFunction>) {
             ))
         }
 
-        private fun cast(kind: String, arg: AExpr, code: AExpr.Bind, st: State): Proof {
+        /** A smart cast or `!!` ([prim]) of [arg]; the lemmas are named after the combinator, `smartCastR-step`. */
+        private fun cast(prim: Prim, arg: AExpr, code: AExpr.Bind, st: State): Proof {
+            val kind = prim.name
             val value = subst(arg, st)
             val payload = typeOf(arg, st)?.let(::payload)
             fun continueWith(x: AExpr, st1: State) = walk(code.k, st1.copy(
@@ -464,27 +470,27 @@ class Goals(functions: List<CodeFunction>) {
                 types = if (payload != null) st1.types + (code.x to payload) else st1.types,
             ))
             if (value is App && value.head == Id("just") && value.args.size == 1) return continueWith(value.args[0], st)
-            if (mode == Mode.TOTAL) return castTotal(kind, value, payload, ::continueWith, st)
-            val key = ArendPrinter.inline(value)
-            st.casts[key]?.let { (x, fact) -> return continueWith(Id(x), st.copy(e = App(Id("$kind-known"), listOf(Id(fact), st.e)))) }
-            val type = payload ?: throw GoalsUnsupported("a smart cast of `$key`, whose type is unknown")
+            if (mode == Mode.TOTAL) return castTotal(prim, value, payload, ::continueWith, st)
+            st.casts[value]?.let { (x, fact) -> return continueWith(Id(x), st.copy(e = App(Id("$kind-known"), listOf(Id(fact), st.e)))) }
+            val type = payload ?: throw GoalsUnsupported("a smart cast of `${ArendPrinter.inline(value)}`, whose type is unknown")
             val (x, st1) = st.fresh(if (value is Id) "${value.text}!" else "v!")
             val (fact, st2) = st1.fresh("$x-is")
             val (e, st3) = st2.fresh("e")
             val st4 = st3.copy(
-                ctx = st3.ctx + Binder(x, type, true) + Binder(fact, Id("$key = just $x"), false),
-                casts = st3.casts + (key to (x to fact)),
+                ctx = st3.ctx + Binder(x, type, true) + Binder(fact, Eq(value, App(Id("just"), listOf(Id(x)))), false),
+                casts = st3.casts + (value to (x to fact)),
                 e = Id(e),
             )
             return Proof.CaseTuple(App(Id("$kind-step"), listOf(st.e)), listOf(x, fact, e), continueWith(Id(x), st4))
         }
 
-        private fun call(name: String, args: List<AExpr>, code: AExpr.Bind, st: State): Proof {
-            if (name.endsWith(".new")) throw GoalsUnsupported("constructor calls are not supported yet")
+        private fun call(m: AExpr.Call, code: AExpr.Bind, st: State): Proof {
+            val name = m.function
+            if (m.constructor) throw GoalsUnsupported("constructor calls are not supported yet")
             val g = byName[name] ?: throw GoalsUnsupported("it calls ${name.substringAfterLast('.')}, which kt2ard did not translate")
             if (g.pure != pure) throw GoalsUnsupported("calls between tiers are not supported yet")
-            val fuel = subst(Id("fuel"), st)
-            val argValues = args.map { subst(it, st) }
+            val fuel = subst(m.fuel, st)
+            val argValues = m.args.map { subst(it, st) }
             if (mode == Mode.TOTAL) return callTotal(g, fuel, argValues, code, st)
             if (mode == Mode.SOUND && g.contract == null) return inline(g, fuel, argValues, code, st)
             val gReadOnly = name in readOnly
@@ -560,7 +566,7 @@ class Goals(functions: List<CodeFunction>) {
             val (pred, s6) = st.fresh("fuel"); st = s6
             val (e, s7) = st.fresh("e"); st = s7
             val outcome = if (pure) App(Id("rOk"), listOf(Id(r))) else App(Id("ok"), listOf(Id(r), Id(h1)))
-            val callType = Id("${ArendPrinter.inline(App(Id(g.function), listOf(Id(alias)) + argValues + heapArgs(st.heap)))} = ${ArendPrinter.inline(outcome)}")
+            val callType = Eq(App(Id(g.function), listOf(Id(alias)) + argValues + heapArgs(st.heap)), outcome)
             val ret = Return { value, end, stEnd ->
                 val proceed = App(Id(if (pure) "bindR-inline" else "bind-inline"), listOf(st0.e, Id(callName), end))
                 walk(code.k, stEnd.copy(
@@ -617,29 +623,30 @@ class Goals(functions: List<CodeFunction>) {
          * A smart cast or `!!` of [value] when proving that the code returns. If nothing on the path
          * shows that [value] is not null, the goal `castL` (or `nullL` for `!!`) asks why.
          */
-        private fun castTotal(kind: String, value: AExpr, payload: AExpr?, continueWith: (AExpr, State) -> Proof, st: State): Proof {
-            val key = ArendPrinter.inline(value)
-            st.casts[key]?.let { (x, fact) -> return continueWith(Id(x), st.copy(e = App(Id("$kind-known"), listOf(Id(fact), st.e)))) }
-            val type = payload ?: throw GoalsUnsupported("a smart cast of `$key`, whose type is unknown")
+        private fun castTotal(prim: Prim, value: AExpr, payload: AExpr?, continueWith: (AExpr, State) -> Proof, st: State): Proof {
+            val kind = prim.name
+            st.casts[value]?.let { (x, fact) -> return continueWith(Id(x), st.copy(e = App(Id("$kind-known"), listOf(Id(fact), st.e)))) }
+            val type = payload ?: throw GoalsUnsupported("a smart cast of `${ArendPrinter.inline(value)}`, whose type is unknown")
             val (x, st1) = st.fresh(if (value is Id) "${value.text}!" else "v!")
             val (fact, st2) = st1.fresh("$x-is")
             // The cast fails: impossible, by a condition on the path or by a goal.
+            val isNothing = App(Id("isNothing"), listOf(value))
             val known = st2.ctx.firstNotNullOfOrNull { b ->
                 when (b.type) {
-                    Id("isNothing $key = false") -> Id(b.name)
-                    Id("not (isNothing $key) = true") -> App(Id("not-true"), listOf(Id(b.name)))
+                    Eq(isNothing, FALSE) -> Id(b.name)
+                    Eq(App(Id("not"), listOf(isNothing)), TRUE) -> App(Id("not-true"), listOf(Id(b.name)))
                     else -> null
                 }
             }
             val onNothing = if (known != null) {
                 Proof.Term(App(Id("absurd"), listOf(Id("(false/=true (inv (${ArendPrinter.inline(known)}) *> pmap isNothing $fact))"))))
             } else {
-                val failing = st2.copy(ctx = st2.ctx + Binder(fact, Id("$key = nothing"), false))
-                Proof.Term(App(Id("absurd"), listOf(goal((if (kind.startsWith("notNull")) "null" else "cast") + (st.line ?: ""), failing, Id("Empty")))))
+                val failing = st2.copy(ctx = st2.ctx + Binder(fact, Eq(value, Id("nothing")), false))
+                Proof.Term(App(Id("absurd"), listOf(goal((if (prim.op == PrimOp.NOT_NULL) "null" else "cast") + (st.line ?: ""), failing, Id("Empty")))))
             }
             val st3 = st2.copy(
-                ctx = st2.ctx + Binder(x, type, true) + Binder(fact, Id("$key = just $x"), false),
-                casts = st2.casts + (key to (x to fact)),
+                ctx = st2.ctx + Binder(x, type, true) + Binder(fact, Eq(value, App(Id("just"), listOf(Id(x)))), false),
+                casts = st2.casts + (value to (x to fact)),
                 e = App(Id("$kind-known"), listOf(Id(fact), st.e)),
             )
             return Proof.CaseMaybe(value, fact, x, onNothing, continueWith(Id(x), st3))
@@ -659,7 +666,7 @@ class Goals(functions: List<CodeFunction>) {
             val pre = if (g.contract!!.hasPre) goal("tpre$line", st, App(Id("${g.name}-pre"), specValues)) else null
             val calleeMeasure = App(Id("${g.name}-measure"), specValues)
             val measure = App(Id("${f.name}-measure"), f.specParams.map { Id(it.name) })
-            val dec = goal("dec$line", st, Id("ltN (${ArendPrinter.inline(calleeMeasure)}) (${ArendPrinter.inline(measure)}) = true"))
+            val dec = goal("dec$line", st, Eq(App(Id("ltN"), listOf(calleeMeasure, measure)), TRUE))
             // The measures are given, so that Arend does not unfold `ltN` while guessing them.
             val enough = App(Id("ltN-below"), listOf(Implicit(calleeMeasure), Implicit(measure), Implicit(fuel), dec, Id("enough")))
             val viewValues = g.viewArgs(argValues)
@@ -709,6 +716,9 @@ class Goals(functions: List<CodeFunction>) {
         is AExpr.Proj -> AExpr.Proj(subst(e.tuple, st), e.index)
         is AExpr.At -> subst(e.e, st)
         is AExpr.Sigma -> e
+        is Prim -> Prim(e.op, e.name, e.args.map { subst(it, st) })
+        is AExpr.Call -> AExpr.Call(e.function, subst(e.fuel, st), e.args.map { subst(it, st) }, e.constructor)
+        is Eq -> Eq(subst(e.lhs, st), subst(e.rhs, st))
         else -> throw GoalsUnsupported("a ${e::class.simpleName} inside a value")
     }
 
@@ -779,7 +789,12 @@ class Goals(functions: List<CodeFunction>) {
 
     private fun payload(t: AExpr): AExpr? = if (t is App && t.head == Id("Maybe") && t.args.size == 1) t.args[0] else null
 
-    private fun tokens(e: AExpr): List<String> = ArendPrinter.inline(e).split(Regex("[\\s(){},.]+"))
+    /**
+     * The identifiers [e] mentions, which decide the binders a goal keeps. An identifier node can be
+     * a qualified name (`TreeNode.left`) or a literal, so its text is split into names.
+     */
+    private fun tokens(e: AExpr): Set<String> =
+        all(e).filterIsInstance<Id>().flatMap { it.text.split(NAME_SEPARATORS) }.toSet()
 
     // Rendering
 
@@ -859,12 +874,7 @@ class Goals(functions: List<CodeFunction>) {
     companion object {
         private val TRUE = Id("true")
         private val FALSE = Id("false")
-        private val WRITES = setOf("setField", "arrSet", "newArray", "arrayOf", "newInst", "thaw")
-        private val COMBINATORS = setOf("loop", "forProgression", "loopR", "forProgressionR")
-
-        /** A call of a user function or constructor: generated code passes them `fuel` first. */
-        private fun isUserCall(e: AExpr): Boolean =
-            e is App && e.head is Id && (e.head as Id).text !in COMBINATORS && e.args.firstOrNull() == Id("fuel")
+        private val NAME_SEPARATORS = Regex("[\\s(){},.]+")
 
         private fun children(e: AExpr): List<AExpr> = when (e) {
             is App -> listOf(e.head) + e.args
@@ -877,6 +887,10 @@ class Goals(functions: List<CodeFunction>) {
             is AExpr.Bind -> listOf(e.m, e.k)
             is AExpr.Sigma -> e.types
             is AExpr.At -> listOf(e.e)
+            is AExpr.Call -> listOf(e.fuel) + e.args
+            is AExpr.Jump -> e.args
+            is Prim -> e.args
+            is Eq -> listOf(e.lhs, e.rhs)
             is Id -> emptyList()
         }
 
@@ -885,13 +899,8 @@ class Goals(functions: List<CodeFunction>) {
             for (c in children(e)) yieldAll(all(c))
         }
 
-        /** The user functions [code] calls, by their qualified Arend names, in order. */
+        /** The translated functions [code] calls, by their qualified Arend names, in order; constructors excluded. */
         fun userCalls(code: AExpr): List<String> =
-            all(code).filter(::isUserCall).map { ((it as App).head as Id).text }.filter { !it.endsWith(".new") }.toList()
-
-        /** Whether [code] may change the heap by itself: writes, allocation, constructors. */
-        fun writes(code: AExpr): Boolean = all(code).any { e ->
-            (e is Id && e.text in WRITES) || (isUserCall(e) && ((e as App).head as Id).text.endsWith(".new"))
-        }
+            all(code).filterIsInstance<AExpr.Call>().filter { !it.constructor }.map { it.function }.toList()
     }
 }

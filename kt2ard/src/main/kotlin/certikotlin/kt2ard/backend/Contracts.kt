@@ -30,12 +30,15 @@ class CodeFunction(
      * contracts and goals pass it themselves rather than quantify over it.
      */
     val receiverConstant: String?,
+    /** The contract the file's specification gives this function, if any. */
+    val contract: Contract? = null,
 ) {
+    /** This function with the contract [c]. */
+    fun withContract(c: Contract) =
+        CodeFunction(function, name, kotlinName, fileName, line, params, resultType, code, tier, receiverConstant, c)
+
     /** The Kotlin name, with the Arend name of an overload: `Solution.isValidBST (isValidBST'2)`. */
     val displayName get() = if (name == Names.sanitize(kotlinName.substringAfterLast('.'))) kotlinName else "$kotlinName ($name)"
-
-    /** Set when the file's specification gives this function a contract. */
-    var contract: Contract? = null
 
     val pure get() = tier < 2
 
@@ -71,33 +74,39 @@ class Contract(val hasPre: Boolean, val specModule: String, val hasMeasure: Bool
  * A specification file: an Arend module, written by hand, that imports the generated module of one
  * Kotlin file and states what its functions should do.
  *
- * kt2ard reads only which contracts it defines: a function `f` of that Kotlin file has a contract
- * when the specification defines `\func f-post` at top level, and its precondition is `\func f-pre`
- * if there is one. With `\func f-measure` too, `f` must also be shown to return. Everything else in
- * it (definitions, statements to prove) is left to Arend.
- * kt2ard copies the file into the output next to the generated module, so that the generated goals
- * can import it.
+ * kt2ard reads only which contracts it defines ([ArendSource]): a function `f` of that Kotlin file
+ * has a contract when the specification defines `f-post` at top level (by `\func`, `\data` or any
+ * other kind of definition), and its precondition is `f-pre` if there is one. With `f-measure` too,
+ * `f` must also be shown to return. Everything else in it (definitions, statements to prove) is
+ * left to Arend. kt2ard copies the file into the output next to the generated module, so that the
+ * generated goals can import it.
  */
 class SpecFile(val file: File) {
     val text: String = file.readText()
+
+    private val source = ArendSource(text)
 
     /** The name of its module: the file name without `.ard`. */
     val moduleName: String = file.nameWithoutExtension
 
     /** The modules it imports, in order. */
-    val imports: List<String> = Regex("""^\\import\s+([^\s()]+)""", RegexOption.MULTILINE).findAll(text).map { it.groupValues[1] }.toList()
+    val imports: List<String> = source.imports
 
-    private val conditions = Regex("""^\\func\s+([^\s(){}]+)-(pre|post|measure)(?=[\s(:{]|$)""", RegexOption.MULTILINE).findAll(text)
-        .map { it.groupValues[1] to it.groupValues[2] }.toList()
+    private fun conditions(kind: String, topLevel: Boolean) = source.definitions
+        .filter { it.topLevel == topLevel && it.keyword != "\\module" && it.keyword != "\\use" && it.name.endsWith("-$kind") }
 
     /** Functions with a precondition, by their Arend names. */
-    val pres: Set<String> = conditions.filter { it.second == "pre" }.map { it.first }.toSet()
+    val pres: Set<String> = conditions("pre", true).map { it.name.removeSuffix("-pre") }.toSet()
 
     /** Functions with a postcondition, by their Arend names. */
-    val posts: Set<String> = conditions.filter { it.second == "post" }.map { it.first }.toSet()
+    val posts: Set<String> = conditions("post", true).map { it.name.removeSuffix("-post") }.toSet()
 
     /** Functions with a measure (`f-measure`), whose termination is then to be proved. */
-    val measures: Set<String> = conditions.filter { it.second == "measure" }.map { it.first }.toSet()
+    val measures: Set<String> = conditions("measure", true).map { it.name.removeSuffix("-measure") }.toSet()
+
+    /** Conditions defined inside other definitions (in `\where` blocks), which generated code does not see. */
+    val nestedConditions: List<ArendSource.Definition> =
+        listOf("pre", "post", "measure").flatMap { conditions(it, false) }.sortedBy { it.line }
 }
 
 /**

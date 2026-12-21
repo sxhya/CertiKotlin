@@ -93,8 +93,8 @@ A JSON array of test cases:
 
 ## Proofs
 
-`kt2ard-samples/` is the Arend library that `./gradlew :kt2ard:checkSamples` generates from the
-translatable problems: the translated code with its views (`Solution`), a copy of the specification
+`kt2ard-samples/` is the Arend library that kt2ard generates from the translatable problems
+(`./gradlew :kt2ard:updateSamples` writes it; `checkSamples` fails if it is out of date): the translated code with its views (`Solution`), a copy of the specification
 (`Spec`), and for each function with a contract the statement of the contract (`-contract`), its
 proof goals (`-goals`) and the generated proof of the contract from them (`-sound`), in
 `SolutionGoals`; also the test theorems (`Tests`) and the obligations no proof claims yet

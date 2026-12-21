@@ -47,6 +47,12 @@ sealed class Rep(val type: AExpr, val codec: AExpr, val default: AExpr) {
     data object BoolRep : Rep(AExpr.id("Bool"), AExpr.id("cBool"), AExpr.id("false"))
     data object UnitRep : Rep(AExpr.Sigma(emptyList()), AExpr.id("cUnit"), AExpr.unit)
 
+    /**
+     * `Nothing`, which has no values: kotlin-shared's `Empty`. It only occurs as `Nothing?`, the
+     * type of `null` alone, which is `Maybe Empty`.
+     */
+    data object EmptyRep : Rep(AExpr.id("Empty"), NO_CODEC, NO_DEFAULT)
+
     /** An object reference. [kind] says what the object is, for choosing models. */
     data class RefRep(val kind: RefKind) : Rep(AExpr.id("Ref"), AExpr.id("cRef"), AExpr.id("0"))
 
@@ -62,11 +68,14 @@ sealed class Rep(val type: AExpr, val codec: AExpr, val default: AExpr) {
 
     companion object {
         val NO_CODEC = AExpr.id("noCodec")
+
+        /** The codec of a nullable reference, `cNull cRef`, which every `NullableRep(RefRep(_))` has. */
+        val NULLABLE_REF_CODEC: AExpr = AExpr.app("cNull", AExpr.id("cRef"))
         val NO_DEFAULT = AExpr.id("noDefault")
 
         fun storable(rep: Rep): Boolean = when (rep) {
             is NullableRep -> storable(rep.base)
-            is ArrRep, is ValueRep -> false
+            is ArrRep, is ValueRep, EmptyRep -> false
             else -> true
         }
     }
@@ -96,7 +105,7 @@ class TypeMapper(private val isUserClass: (IrClass) -> Boolean, private val valu
     fun rep(type: IrType, mode: Mode = Mode.HEAP): Rep {
         if (type.isMarkedNullable()) {
             val base = type.makeNotNull()
-            if (base.classFqName?.asString() == "kotlin.Nothing") return Rep.NullableRep(Rep.UnitRep)
+            if (base.classFqName?.asString() == "kotlin.Nothing") return Rep.NullableRep(Rep.EmptyRep)
             return Rep.NullableRep(rep(base, mode))
         }
         arrayElement(type)?.let { return if (mode == Mode.PURE) Rep.ArrRep(it) else Rep.RefRep(RefKind.Array(it)) }
@@ -105,7 +114,8 @@ class TypeMapper(private val isUserClass: (IrClass) -> Boolean, private val valu
             "kotlin.Char" -> Rep.CharRep
             "kotlin.Boolean" -> Rep.BoolRep
             "kotlin.Unit" -> Rep.UnitRep
-            "kotlin.Nothing" -> Rep.UnitRep
+            // An expression of type `Nothing` never produces a value, so nothing needs to hold one.
+            "kotlin.Nothing" -> throw UnsupportedType(type)
             else -> {
                 val irClass = userClass(type) ?: throw UnsupportedType(type)
                 valueClass(irClass)?.let { Rep.ValueRep(irClass, it) } ?: Rep.RefRep(RefKind.UserClass(irClass))
@@ -126,4 +136,6 @@ class TypeMapper(private val isUserClass: (IrClass) -> Boolean, private val valu
         (type.makeNotNull() as? IrSimpleType)?.classOrNull?.owner?.takeIf(isUserClass)
 
     fun isNothing(type: IrType) = !type.isMarkedNullable() && type.classFqName?.asString() == "kotlin.Nothing"
+
+    fun isNullableNothing(type: IrType) = type.isMarkedNullable() && type.classFqName?.asString() == "kotlin.Nothing"
 }

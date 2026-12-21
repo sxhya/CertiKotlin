@@ -8,6 +8,7 @@ import certikotlin.kt2ard.backend.arend.AFunc
 import certikotlin.kt2ard.backend.arend.ARaw
 import certikotlin.kt2ard.backend.arend.AModuleBlock
 import certikotlin.kt2ard.backend.arend.ArendPrinter
+import certikotlin.kt2ard.backend.arend.PrimOp
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageLocation
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
@@ -63,21 +64,31 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
     /** A translated function and what views, contracts and goals need to know of it. */
     private class TranslatedFunction(val func: AFunc, val code: CodeFunction)
 
+    private companion object {
+        fun mapSlot(slot: Slot, f: (CodeFunction) -> CodeFunction): Slot =
+            if (slot is Slot.Function) Slot.Function(TranslatedFunction(slot.fn.func, f(slot.fn.code))) else slot
+    }
+
     /** A declaration of a module, or a translated function whose view and frame lemma come later. */
     private sealed interface Slot {
         class Decl(val decl: ADecl) : Slot
         class Function(val fn: TranslatedFunction) : Slot
     }
 
-    private class ClassParts(val name: String, val slots: List<Slot>, val comment: List<String>, val data: String? = null)
+    private class ClassParts(val name: String, val slots: List<Slot>, val comment: List<String>, val data: String? = null) {
+        fun mapFunctions(f: (CodeFunction) -> CodeFunction) = ClassParts(name, slots.map { mapSlot(it, f) }, comment, data)
+    }
 
     private class FileParts(
         val file: IrFile,
         val top: List<Slot>,
         val classes: List<ClassParts>,
-        val referenced: Set<IrFile>,
+        val referenced: List<IrFile>,
     ) {
         val functions get() = (top + classes.flatMap { it.slots }).filterIsInstance<Slot.Function>().map { it.fn }
+
+        fun mapFunctions(f: (CodeFunction) -> CodeFunction) =
+            FileParts(file, top.map { mapSlot(it, f) }, classes.map { it.mapFunctions(f) }, referenced)
     }
 
     /** A specification, attached to the Kotlin file whose module it imports. */
@@ -85,9 +96,9 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
 
     fun generate(module: IrModuleFragment): List<ArendModule> {
         val program = ProgramInfo(module)
-        val parts = program.files.map { collectFile(program, it) }
-        val specs = attachSpecs(program, parts)
-        for (p in parts) specs[p.file]?.let { attachContracts(p, it) }
+        val collected = program.files.map { collectFile(program, it) }
+        val specs = attachSpecs(program, collected)
+        val parts = collected.map { p -> specs[p.file]?.let { attachContracts(p, it) } ?: p }
         val goals = Goals(parts.flatMap { it.functions }.map { it.code })
         val modules = parts.flatMap { printFile(program, it, goals, specs) }
         for ((name, clashing) in modules.groupBy { it.name }) {
@@ -125,10 +136,17 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
     private fun specError(file: File, message: String) =
         messageCollector.report(CompilerMessageSeverity.ERROR, "kt2ard: $message", CompilerMessageLocation.create(file.path, 1, 1, null))
 
-    /** Gives the functions of a file the contracts its specification defines. */
-    private fun attachContracts(parts: FileParts, attached: AttachedSpec) {
+    /** The functions of a file, with the contracts its specification defines. */
+    private fun attachContracts(parts: FileParts, attached: AttachedSpec): FileParts {
         val spec = attached.spec
         val byName = parts.functions.groupBy { it.code.name }
+        val contracts = mutableMapOf<CodeFunction, Contract>()
+        for (d in spec.nestedConditions) {
+            messageCollector.report(
+                CompilerMessageSeverity.WARNING,
+                "kt2ard: ${spec.file.name}:${d.line} defines ${d.name} inside another definition, where generated code does not see it, so it is not a contract",
+            )
+        }
         for (name in spec.posts) {
             val fns = byName[name]
             when {
@@ -137,7 +155,7 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
                     "kt2ard: ${spec.file.name} defines $name-post, but ${parts.file.name} has no function $name (Arend names: ${byName.keys.joinToString()})",
                 )
                 fns.size > 1 -> specError(spec.file, "$name-post is ambiguous: ${fns.joinToString { it.code.kotlinName }} are all named $name")
-                else -> fns.single().code.contract = Contract(name in spec.pres, attached.module.joinToString("."), name in spec.measures)
+                else -> contracts[fns.single().code] = Contract(name in spec.pres, attached.module.joinToString("."), name in spec.measures)
             }
         }
         for (name in spec.pres - spec.posts) {
@@ -146,10 +164,10 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         for (name in spec.measures - spec.posts) {
             messageCollector.report(CompilerMessageSeverity.WARNING, "kt2ard: ${spec.file.name} defines $name-measure but no $name-post, so no termination statement")
         }
+        return parts.mapFunctions { f -> contracts[f]?.let(f::withContract) ?: f }
     }
 
     private fun collectFile(program: ProgramInfo, file: IrFile): FileParts {
-        program.referencedFiles.clear()
         val funcs = program.functionsOf(file.declarations).mapNotNull { f ->
             guarded(file, f) { translateFunction(program, file, f, null) }?.let { Slot.Function(it) }
         }
@@ -157,7 +175,7 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         for (d in file.declarations) {
             if (d !is IrSimpleFunction && d !is IrClass) report(file, d, "top-level ${d::class.simpleName} is not supported yet")
         }
-        return FileParts(file, funcs, classes, program.referencedFiles.toSet())
+        return FileParts(file, funcs, classes, program.referencedFiles(file))
     }
 
     /** The declarations a slot stands for: a function is followed by its view and frame lemma. */
@@ -174,15 +192,14 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         val attached = specs[file]
         val top = parts.top.flatMap { expand(it, goals, attached != null) }
         val classes = parts.classes.map { c -> AModuleBlock(c.name, c.slots.flatMap { expand(it, goals, attached != null) }, c.comment, c.data) }
-        val all = top + classes.flatMap { it.decls }
-        val hasFrames = all.any { it is ARaw && it.lines.any { l -> Regex("""^\\func \S+-frame """).containsMatchIn(l) } }
+        val hasFrames = parts.functions.any { it.code.function in goals.frames }
 
         val printer = ArendPrinter()
         printer.line("-- Generated by kt2ard from ${file.name} in package ${file.packageFqName.asString().ifEmpty { "<root>" }}. Do not edit.")
         printer.line()
         val imports = libraryImports + listOfNotNull("Kt.Lemmas".takeIf { hasFrames })
         for (import in imports) printer.line("\\import $import")
-        for (other in parts.referenced - file) printer.line("\\import ${program.modulePath(other).joinToString(".")}")
+        for (other in parts.referenced) printer.line("\\import ${program.modulePath(other).joinToString(".")}")
         for (d in top) {
             printer.line()
             printer.decl(d)
@@ -191,7 +208,8 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
             printer.line()
             printer.module(c)
         }
-        val modules = mutableListOf(ArendModule(program.modulePath(file), printer.toString()))
+        val tiers = parts.functions.associate { it.code.function to it.code.tier }
+        val modules = mutableListOf(ArendModule(program.modulePath(file), printer.toString(), tiers))
         if (attached != null) {
             modules += ArendModule(attached.module, attached.spec.text)
             goalsModule(program, parts, goals, attached, specs)?.let { modules += it }
@@ -255,7 +273,7 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         printer.line()
         for (import in libraryImports + listOf("Kt.Spec", "Kt.Lemmas")) printer.line("\\import $import")
         printer.line("\\import ${program.modulePath(file).joinToString(".")}")
-        for (other in parts.referenced - file) printer.line("\\import ${program.modulePath(other).joinToString(".")}")
+        for (other in parts.referenced) printer.line("\\import ${program.modulePath(other).joinToString(".")}")
         printer.line("\\import ${attached.module.joinToString(".")}")
         for (m in otherModules) printer.line("\\import $m")
         for (d in decls) {
@@ -273,7 +291,7 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         // Tiers 0 and 1 take and return values; tier 1 runs its body on a private heap.
         val signatureMode = if (tier == 2) Mode.HEAP else Mode.PURE
         val bodyMode = if (tier == 0) Mode.PURE else Mode.HEAP
-        val names = NameSupply()
+        val names = NameSupply(program.globalNames)
         val params = mutableListOf<Pair<String, AExpr>>("fuel" to Id("Nat"))
         val codeParams = mutableListOf<Param>()
         val thawed = mutableListOf<Triple<String, String, ArrayElement>>()
@@ -307,7 +325,7 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         env = env.copy(returns = mapOf(f.symbol to { v, t, envAtReturn ->
             tr.coerceK(v, t, f.returnType, envAtReturn) { cv, _ ->
                 if (frozenResult != null) Crossing.freeze(frozenResult, cv)
-                else AExpr.App(Id(bodyMode.pure), listOf(AExpr.Implicit(resultType), cv))
+                else AExpr.Prim(PrimOp.PURE, bodyMode.pure, listOf(AExpr.Implicit(resultType), cv))
             }
         }))
         val body = when (val body = f.body) {
@@ -318,7 +336,8 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         val statements = body
         val isUnit = f.returnType.classFqName?.asString() == "kotlin.Unit"
         val bodyCode = tr.stmts(statements, env) { _ ->
-            if (isUnit) AExpr.app(bodyMode.pure, AExpr.unit) else AExpr.app(bodyMode.fail, Id("unreachable"))
+            if (isUnit) AExpr.Prim(PrimOp.PURE, bodyMode.pure, listOf(AExpr.unit))
+            else AExpr.Prim(PrimOp.FAIL, bodyMode.fail, listOf(Id("unreachable")))
         }
         val code = if (tier != 1) bodyCode else {
             AExpr.app("runLocal", thawed.foldRight(bodyCode) { (outer, inner, element), acc -> Bind(Crossing.thaw(element, Id(outer)), inner, acc) })
@@ -411,7 +430,7 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
     private fun translateConstructor(program: ProgramInfo, c: IrClass): AFunc {
         if (c.declarations.count { it is IrConstructor } > 1) throw Unsupported(c, "secondary constructors are not supported yet")
         val ctor = c.primaryConstructor ?: throw Unsupported(c, "class without a primary constructor")
-        val names = NameSupply()
+        val names = NameSupply(program.globalNames)
         val params = mutableListOf<Pair<String, AExpr>>("fuel" to Id("Nat"))
         var env = Env(mapOf(c.thisReceiver!!.symbol to Id("this")))
         for (p in ctor.parameters) {
@@ -423,7 +442,7 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         val steps = c.declarations.filter { it is IrAnonymousInitializer || (it is IrProperty && it.backingField?.initializer != null) }
 
         fun init(i: Int, env1: Env): AExpr {
-            if (i == steps.size) return AExpr.app("pure", Id("this"))
+            if (i == steps.size) return AExpr.Prim(PrimOp.PURE, Mode.HEAP.pure, listOf(Id("this")))
             return when (val d = steps[i]) {
                 is IrProperty -> {
                     val field = program.fieldOf(d)!!

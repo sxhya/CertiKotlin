@@ -15,9 +15,9 @@
       | 0 => noFuelR
       | suc fuel =>
         if (aIsEmpty heights) (pureR {Int32} 0) (
-          \let! size : Int32 => aSize heights \in
+          \let! size' : Int32 => aSize heights \in
           \let! lo : Int32 => 0 \in
-          \let! hi : Int32 => isub size 1 \in
+          \let! hi : Int32 => isub size' 1 \in
           \let! maxArea : Int32 => 0 \in
           loopR {\Sigma Int32 Int32 Int32} {Int32} fuel (maxArea, lo, hi) (
             \lam s again =>

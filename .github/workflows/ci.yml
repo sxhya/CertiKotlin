@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      # kt2ard needs Arend 1.13 (langVersion in the arend.yaml files), which has no release yet, so
+      # the CLI is built from source at this commit. Bump it together with langVersion.
+      AREND_COMMIT: 93c3a52fb5000f6e52d68c1cb717d3dd95694247
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore the Arend CLI
+        id: arend-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/arend-cli/arend.jar
+          key: arend-cli-${{ env.AREND_COMMIT }}
+
+      - name: Build the Arend CLI
+        if: steps.arend-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --filter=blob:none https://github.com/arend-lang/Arend.git "$RUNNER_TEMP/arend"
+          git -C "$RUNNER_TEMP/arend" checkout "$AREND_COMMIT"
+          (cd "$RUNNER_TEMP/arend" && ./gradlew --no-daemon :cli:jarDep)
+          mkdir -p ~/arend-cli
+          cp "$RUNNER_TEMP"/arend/cli/build/libs/cli-*-full.jar ~/arend-cli/arend.jar
+
+      - name: Put arend on the PATH
+        run: |
+          printf '#!/bin/sh\nexec java -Xmx8g -jar %s "$@"\n' "$HOME/arend-cli/arend.jar" > ~/arend-cli/arend
+          chmod +x ~/arend-cli/arend
+          echo "$HOME/arend-cli" >> "$GITHUB_PATH"
+
+      # Unit tests, kotlin-shared's Arend tests, and the samples: JVM runs, translation, the check
+      # that samples/kt2ard-samples is current, and Arend on the generated code and the proofs.
+      - run: ./gradlew check

@@ -7,14 +7,17 @@ import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.pipeline.PipelineArtifactWithExitCode
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class Kt2ArdTest {
     @TempDir
@@ -124,8 +127,7 @@ class Kt2ArdTest {
             assertTrue(expected in goals, "missing `$expected` in:\n$goals")
         }
         val arend = arendCli()
-        assumeTrue(arend != null, "the arend CLI is not installed")
-        assertArendAccepts(arend!!)
+        assertArendAccepts(arend)
     }
 
     @Test
@@ -184,7 +186,6 @@ class Kt2ArdTest {
     @Test
     fun `generated goals prove the contract of a recursive function over the heap, inlining a helper`() {
         val arend = arendCli()
-        assumeTrue(arend != null, "the arend CLI is not installed")
         val source = kotlinFile(
             "src/List.kt",
             """
@@ -243,13 +244,12 @@ class Kt2ArdTest {
             \func proof : length-contract => length-sound goals
             """.trimIndent(),
         )
-        assertArendAccepts(arend!!)
+        assertArendAccepts(arend)
     }
 
     @Test
     fun `inlines a call to a function without a contract into the goals of its caller`() {
         val arend = arendCli()
-        assumeTrue(arend != null, "the arend CLI is not installed")
         val source = kotlinFile(
             "src/Inline.kt",
             """
@@ -320,7 +320,7 @@ class Kt2ArdTest {
             \func proof : last-contract => last-sound goals
             """.trimIndent(),
         )
-        assertArendAccepts(arend!!)
+        assertArendAccepts(arend)
     }
 
     @Test
@@ -418,7 +418,6 @@ class Kt2ArdTest {
             assertTrue(expected in text, "missing `$expected` in:\n$text")
         }
         val arend = arendCli()
-        assumeTrue(arend != null, "the arend CLI is not installed")
         // The tiers call each other: main0 (0) -> filled (1) -> fill (2), total (0); useCounter (1) -> bump (2).
         out.resolve("demo/Check.ard").writeText(
             """
@@ -433,13 +432,12 @@ class Kt2ArdTest {
             \func out-of-bounds : sameResult ieq (filled 100 3 4 >>=R (\lam a => aGet a 3)) (rThrown ArrayIndexOutOfBoundsException) = true => idp
             """.trimIndent(),
         )
-        assertArendAccepts(arend!!)
+        assertArendAccepts(arend)
     }
 
     @Test
     fun `generated goals prove the contract of a recursive function over a value class, and a statement follows`() {
         val arend = arendCli()
-        assumeTrue(arend != null, "the arend CLI is not installed")
         val source = kotlinFile(
             "src/Size.kt",
             """
@@ -505,13 +503,12 @@ class Kt2ArdTest {
             \func statement-proof : statement => proof
             """.trimIndent(),
         )
-        assertArendAccepts(arend!!)
+        assertArendAccepts(arend)
     }
 
     @Test
     fun `a measure gives a function termination goals, and a statement that it returns follows`() {
         val arend = arendCli()
-        assumeTrue(arend != null, "the arend CLI is not installed")
         val source = kotlinFile(
             "src/Count.kt",
             """
@@ -576,13 +573,12 @@ class Kt2ArdTest {
             \func statement-proof : statement => \lam n => terminates n (nodes n Nat.+ 1) (ltN-suc (nodes n))
             """.trimIndent(),
         )
-        assertArendAccepts(arend!!)
+        assertArendAccepts(arend)
     }
 
     @Test
     fun `generated proofs check when a returned value uses the same smart cast twice`() {
         val arend = arendCli()
-        assumeTrue(arend != null, "the arend CLI is not installed")
         val source = kotlinFile(
             "src/Copy.kt",
             """
@@ -624,7 +620,7 @@ class Kt2ArdTest {
             \func proof : copyOf-contract => copyOf-sound goals
             """.trimIndent(),
         )
-        assertArendAccepts(arend!!)
+        assertArendAccepts(arend)
     }
 
     @Test
@@ -662,13 +658,119 @@ class Kt2ArdTest {
     @Test
     fun `generated Arend typechecks against kotlin-shared`() {
         val arend = arendCli()
-        assumeTrue(arend != null, "the arend CLI is not installed")
         val (result, messages) = compile(kotlinFile("src/Counter.kt", counter))
         assertEquals(ExitCode.OK, result.exitCode, messages.joinToString("\n"))
-        assertArendAccepts(arend!!)
+        assertArendAccepts(arend)
     }
 
-    private fun arendCli(): File? = listOf("/usr/bin/arend", "/usr/local/bin/arend").map(::File).firstOrNull { it.canExecute() }
+    @Test
+    fun `locals never shadow kotlin-shared or the program's own functions`() {
+        val arend = arendCli()
+        val source = kotlinFile(
+            "src/demo/Shadow.kt",
+            """
+            package demo
+
+            fun helper(x: Int): Int = x + 1
+
+            fun first(a: IntArray): Int {
+                val pureR = 5
+                val aGet = a[0]
+                val helper = 2
+                return helper(aGet) + pureR + helper
+            }
+            """,
+        )
+        val (result, messages) = compile(source)
+
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
+        for (expected in listOf("\\let! pureR' : Int32 => 5", "\\let! helper'1 : Int32 => 2", "helper fuel")) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+        assertArendAccepts(arend)
+    }
+
+    @Test
+    fun `translation time stays linear in the length of a chain of conditions`() {
+        // Each `&&` is a nested `when`; counting the uses of a continuation used to repeat the whole
+        // nested translation at every level, which took minutes at 26 conditions.
+        val conditions = (1..60).joinToString(" && ") { "x > $it" }
+        val source = kotlinFile("src/Chain.kt", "fun chain(x: Int): Int {\n  if ($conditions) return 1\n  return 0\n}")
+        val (result, messages) = assertTimeoutPreemptively<Pair<PipelineArtifactWithExitCode, List<String>>>(Duration.ofSeconds(60)) { compile(source) }
+        assertEquals(ExitCode.OK, result.exitCode, messages.joinToString("\n"))
+    }
+
+    @Test
+    fun `null of type Nothing? is a value of every nullable type, and a file imports the classes it only names`() {
+        val arend = arendCli()
+        val node = kotlinFile("src/demo/Node.kt", "package demo\n\nclass Node(val v: Int, val next: Node?)")
+        val user = kotlinFile(
+            "src/demo/User.kt",
+            """
+            package demo
+
+            fun orZero(x: Int?): Int = if (x == null) 0 else x
+
+            fun nothingThere(): Int {
+                val n = null
+                return orZero(n)
+            }
+
+            fun ignore(n: Node?): Int = 0
+            """,
+        )
+        val (result, messages) = compile(node, user)
+
+        val modules = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.associateBy { it.name }
+        val text = modules.getValue("demo.User").text
+        for (expected in listOf("\\import demo.Node", "\\let! n : Maybe Empty => nothing", "orZero fuel nothing")) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+        assertArendAccepts(arend)
+    }
+
+    @Test
+    fun `a specification's contracts are its top-level definitions, however they are written`() {
+        val source = kotlinFile("src/demo/K.kt", "package demo\n\nfun k(x: Int): Int = x\n\nfun m(x: Int): Int = x\n\nfun n(x: Int): Int = x\n")
+        val spec = kotlinFile(
+            "src/demo/KSpec.ard",
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import demo.K
+
+            -- A data type can be a postcondition, and a header can span lines.
+            \data k-post
+              (x : Int32) (result : Int32)
+              | k-post-ok (result = x)
+
+            {- Commented out, so not a contract:
+            \func m-post (x : Int32) (result : Int32) : \Type => result = x
+            -}
+
+            \func helpers : Nat => 0
+              \where {
+                \func n-post (x : Int32) (result : Int32) : \Type => result = x
+              }
+            """,
+        )
+        val (result, messages) = compile(source, spec)
+
+        val modules = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.associateBy { it.name }
+        val goals = modules.getValue("demo.KGoals").text
+        assertTrue("\\func k-contract : \\Type" in goals, goals)
+        assertTrue("m-contract" !in goals && "n-contract" !in goals, goals)
+        assertTrue(messages.any { "KSpec.ard:16 defines n-post inside another definition" in it }, messages.joinToString("\n"))
+    }
+
+    /**
+     * The arend CLI. A test that needs it fails without it, since generated code means nothing
+     * until Arend accepts it; it is skipped only when skipping Arend was asked for (-PskipArend).
+     */
+    private fun arendCli(): File {
+        assumeTrue(!ArendCli.skipRequested, "skipping Arend as asked")
+        return ArendCli.find() ?: fail("The arend CLI was not found. ${ArendCli.HOW_TO_FIX}")
+    }
 
     /** Typechecks the generated modules in [out], as a library depending on kotlin-shared. */
     private fun assertArendAccepts(arend: File) {

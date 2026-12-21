@@ -7,7 +7,9 @@ import certikotlin.kt2ard.backend.arend.AExpr.Id
 import certikotlin.kt2ard.backend.arend.AExpr.Implicit
 import certikotlin.kt2ard.backend.arend.AExpr.Lam
 import certikotlin.kt2ard.backend.arend.AExpr.Let
+import certikotlin.kt2ard.backend.arend.AExpr.Prim
 import certikotlin.kt2ard.backend.arend.ArendPrinter
+import certikotlin.kt2ard.backend.arend.PrimOp
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.IrStatement
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
@@ -102,6 +104,13 @@ class FunctionTranslator(
 ) {
     private val types get() = program.types
 
+    /**
+     * Set while [withJoin] counts how often a continuation is used. Nested constructs then generate
+     * the code after them once instead of counting their own uses again, which keeps translation
+     * linear in the nesting depth rather than exponential.
+     */
+    private var counting = false
+
     private fun rep(t: IrType): Rep = types.rep(t, mode)
 
     private fun km(t: AExpr) = AExpr.app(mode.monad, t)
@@ -110,8 +119,10 @@ class FunctionTranslator(
 
     // Statements
 
-    fun stmts(list: List<IrStatement>, env: Env, k: StmtK): AExpr =
-        if (list.isEmpty()) k(env) else stmt(list.first(), env) { env1 -> stmts(list.drop(1), env1, k) }
+    fun stmts(list: List<IrStatement>, env: Env, k: StmtK): AExpr = stmtsFrom(list, 0, env, k)
+
+    private fun stmtsFrom(list: List<IrStatement>, i: Int, env: Env, k: StmtK): AExpr =
+        if (i == list.size) k(env) else stmt(list[i], env) { env1 -> stmtsFrom(list, i + 1, env1, k) }
 
     fun stmt(s: IrStatement, env: Env, k: StmtK): AExpr = when (s) {
         is IrVariable -> {
@@ -186,9 +197,16 @@ class FunctionTranslator(
         }
     }
 
-    /** `just` where Kotlin silently treats a `T` as a `T?`. */
-    fun coerce(v: AExpr, from: IrType, to: IrType): AExpr =
-        if (to.isMarkedNullable() && !from.isMarkedNullable() && !types.isNothing(from)) AExpr.app("just", v) else v
+    /**
+     * `just` where Kotlin silently treats a `T` as a `T?`; and `nothing` where it treats a
+     * `Nothing?` as a `T?`, since `null` is the only value of `Nothing?` and its Arend type,
+     * `Maybe Empty`, is not `Maybe T`.
+     */
+    fun coerce(v: AExpr, from: IrType, to: IrType): AExpr = when {
+        types.isNullableNothing(from) && to.isMarkedNullable() && !types.isNullableNothing(to) -> Id("nothing")
+        to.isMarkedNullable() && !from.isMarkedNullable() && !types.isNothing(from) -> AExpr.app("just", v)
+        else -> v
+    }
 
     /**
      * [coerce], plus the other direction: the IR passes a smart-cast `T?` where a `T` is expected
@@ -196,7 +214,7 @@ class FunctionTranslator(
      */
     fun coerceK(v: AExpr, from: IrType, to: IrType, env: Env, k: ValueK): AExpr =
         if (from.isMarkedNullable() && !to.isMarkedNullable() && !types.isNothing(to) && !isNothingType(from)) {
-            bindEffect(AExpr.app(mode.smartCast, v), env, k)
+            bindEffect(Prim(PrimOp.SMART_CAST, mode.smartCast, listOf(v)), env, k)
         } else {
             k(coerce(v, from, to), env)
         }
@@ -208,7 +226,7 @@ class FunctionTranslator(
      * function can be matched by lemmas such as "a run of `if c t e` with `c = true` is a run of
      * `t`", while every `\case` is an anonymous definition of its own.
      */
-    private fun ifThenElse(c: AExpr, t: AExpr, e: AExpr): AExpr = App(Id("if"), listOf(c, t, e))
+    private fun ifThenElse(c: AExpr, t: AExpr, e: AExpr): AExpr = Prim(PrimOp.IF, "if", listOf(c, t, e))
 
     private fun bindEffect(m: AExpr, env: Env, k: ValueK): AExpr {
         val t = names.fresh("t")
@@ -230,8 +248,21 @@ class FunctionTranslator(
         k: ValueK,
         gen: (ValueK) -> AExpr,
     ): AExpr {
+        if (counting) {
+            // Only counting the uses of an enclosing continuation: the code after this construct is
+            // generated once whether it becomes a join point or is inlined at its single use.
+            var first: Pair<AExpr, Env>? = null
+            gen { v, e -> if (first == null) first = v to e; AExpr.unit }
+            return first?.let { (v, e) -> k(v, e) } ?: AExpr.unit
+        }
         var uses = 0
-        names.discarding { gen { _, _ -> uses++; AExpr.unit } }
+        val saved = counting
+        counting = true
+        try {
+            names.discarding { gen { _, _ -> uses++; AExpr.unit } }
+        } finally {
+            counting = saved
+        }
         if (uses <= 1) return gen(k)
 
         val j = names.fresh("k")
@@ -243,7 +274,7 @@ class FunctionTranslator(
             assigned.zip(paramNames).map { (d, n) -> n to rep(d.type).type }
         val call: ValueK = { v, envAtJump ->
             val args = listOfNotNull(if (valueRep != null) v else null) + assigned.map { envAtJump.vars.getValue(it.symbol) }
-            if (args.isEmpty()) Id(j) else App(Id(j), args)
+            AExpr.Jump(j, args)
         }
         return Let(false, j, params, km(resultRep.type), body, gen(call))
     }
@@ -435,7 +466,7 @@ class FunctionTranslator(
                 if (!Rep.storable(field.rep)) throw Unsupported(e, "a field of type ${property.backingField!!.type.classFqName} in a class whose instances live in the heap")
                 return args(e, env) { vs, env1 ->
                     if (callee.parameters.size == 1) {
-                        bindEffect(AExpr.app("getField", field.rep.codec, vs[0], Id("${field.index}")), env1, k)
+                        bindEffect(Prim(PrimOp.GET_FIELD, "getField", listOf(field.rep.codec, vs[0], Id("${field.index}"))), env1, k)
                     } else {
                         bindEffect(AExpr.app("setField", field.rep.codec, vs[0], Id("${field.index}"), vs[1]), env1, k)
                     }
@@ -459,14 +490,14 @@ class FunctionTranslator(
      * A call of a user function. Heap code calls a function of tier 0 or 1 through `liftR`, with its
      * array arguments frozen to values and its array result thawed into a new heap array.
      */
-    private fun userCall(e: IrCall, ref: AExpr, callee: IrSimpleFunction, vs: List<AExpr>, env: Env, k: ValueK): AExpr {
+    private fun userCall(e: IrCall, ref: String, callee: IrSimpleFunction, vs: List<AExpr>, env: Env, k: ValueK): AExpr {
         val calleeTier = program.tierOf(callee)
         val direct = mode == Mode.PURE || calleeTier == 2
         if (mode == Mode.PURE && calleeTier == 2) throw Unsupported(e, "internal: code without a heap calls ${callee.name}, which needs one")
-        if (direct) return bindEffect(at(e, App(ref, listOf(Id(fuel)) + vs)), env, k)
+        if (direct) return bindEffect(at(e, AExpr.Call(ref, Id(fuel), vs)), env, k)
         fun go(i: Int, acc: List<AExpr>, env1: Env): AExpr {
             if (i == vs.size) {
-                val call = AExpr.app("liftR", at(e, App(ref, listOf(Id(fuel)) + acc)))
+                val call = AExpr.app("liftR", at(e, AExpr.Call(ref, Id(fuel), acc)))
                 val element = crossing(e, callee.returnType)
                 return bindEffect(call, env1) { r, env2 ->
                     if (element == null) k(r, env2) else bindEffect(Crossing.thaw(element, r), env2, k)
@@ -495,7 +526,7 @@ class FunctionTranslator(
         }
         program.constructorRef(ctor)?.let { ref ->
             if (mode == Mode.PURE) throw Unsupported(e, "internal: a heap object built in code without a heap")
-            return args(e, env) { vs, env1 -> bindEffect(App(ref, listOf(Id(fuel)) + vs), env1, k) }
+            return args(e, env) { vs, env1 -> bindEffect(AExpr.Call(ref, Id(fuel), vs, constructor = true), env1, k) }
         }
         val model = Models.find(ctor, mode)
             ?: throw Unsupported(e, "constructor ${Models.signature(ctor)}: no model in kotlin-shared")
@@ -619,12 +650,12 @@ class FunctionTranslator(
         IrTypeOperator.IMPLICIT_INTEGER_COERCION -> expr(e.argument, env, k)
         IrTypeOperator.IMPLICIT_CAST ->
             if (e.argument.type.isMarkedNullable() && !e.typeOperand.isMarkedNullable()) {
-                expr(e.argument, env) { v, env1 -> bindEffect(AExpr.app(mode.smartCast, v), env1, k) }
+                expr(e.argument, env) { v, env1 -> bindEffect(Prim(PrimOp.SMART_CAST, mode.smartCast, listOf(v)), env1, k) }
             } else {
                 expr(e.argument, env, k)
             }
         IrTypeOperator.IMPLICIT_NOTNULL ->
-            expr(e.argument, env) { v, env1 -> bindEffect(AExpr.app(mode.notNull, v), env1, k) }
+            expr(e.argument, env) { v, env1 -> bindEffect(Prim(PrimOp.NOT_NULL, mode.notNull, listOf(v)), env1, k) }
         else -> throw Unsupported(e, "type operator ${e.operator} is not supported yet")
     }
 

@@ -9,28 +9,38 @@ package certikotlin.kt2ard.backend
  * variable, and an expression that has captured `x` must keep seeing the old one.
  */
 object Names {
-    /** Names generated code must not shadow: Prelude, kotlin-shared, and names generated code uses. */
-    private val reserved = setOf(
-        // Prelude
-        "Nat", "Int", "Fin", "Array", "DArray", "Path", "I", "left", "right", "zero", "suc", "pos", "neg",
-        "idp", "coe", "coe2", "iso", "nil", "at", "len", "Path", "inProp",
-        // Kt.Base
-        "Bool", "true", "false", "not", "if", "and", "or", "xor", "beq", "Maybe", "nothing", "just", "maybe",
-        "isNothing", "eqMaybe", "natSub", "ltN", "leN", "eqN",
-        // Kt.Int32
-        "Int32", "Char16", "neg32", "iadd", "isub", "imul", "ineg", "iinc", "idec", "MIN_VALUE", "MAX_VALUE",
-        "isNeg", "iltSign", "ilt", "ile", "igt", "ige", "ieq", "iabs", "iquot", "irem", "imax", "imin",
-        "ceq", "clt", "cle", "cgt", "cge", "csub", "cplus", "cminus", "ccode",
-        // Kt.Trie, Kt.Heap
-        "Trie", "leaf", "branch", "tget", "tset", "tnode", "tforce", "Ref", "Val", "Codec", "enc", "dec",
-        "cInt", "cChar", "cBool", "cRef", "cUnit", "cNull", "ArrKind", "Obj", "Heap", "heap", "Exn", "Reason",
-        "Outcome", "ok", "thrown", "unsupported", "outOfFuel", "KM", "pure", "bind", "throw", "fail", "noFuel",
-        "alloc", "newInst", "getField", "setField", "newArray", "arrayOf", "arrGet", "arrSet", "arrSize",
-        // Kt.Control, Kt.Run
-        "loop", "forProgression", "notNull", "smartCast", "idiv", "imod", "run", "result", "Result",
-        // generated, and the names specifications use
-        "fuel", "this", "new", "result",
+    /** The names Arend's Prelude defines (Arend 1.13), which every module sees. */
+    private val prelude = setOf(
+        "I", "left", "right", "squeeze", "squeezeR", "Path", "path", "=", "@", "idp", "coe", "coe2", "iso", "isoCat",
+        "DI", "dleft", "dright", "DPath", "dpath", "~>", "idd", "d@", "fill2", "fill3", "coe+", "iso+", "iso+_coe+",
+        "rezk", "Resize+", "resize+", "ResizeCat", "resizeCat", "GroupoidType", "groupoidType",
+        "Nat", "zero", "suc", "div", "mod", "divMod", "Fin", "Int", "pos", "neg", "fromNat",
+        "DArray", "len", "at", "Array", "nil", "::", "inProp",
     )
+
+    /** Names generated code uses for its own purposes, and that specifications refer to. */
+    private val generated = setOf("fuel", "this", "new", "result")
+
+    /** Where the build puts kotlin-shared's sources among the resources, with an index of them. */
+    private const val KOTLIN_SHARED = "/certikotlin/kt2ard/kotlin-shared/"
+
+    /**
+     * Every name a module importing kotlin-shared can see: its top-level definitions, constructors
+     * and record fields, read from the sources the build bundles. Generated code imports most of
+     * the library, so a local of the same name would shadow a library function and the generated
+     * code would no longer mean what it says.
+     */
+    val kotlinShared: Set<String> by lazy {
+        val index = Names::class.java.getResource("${KOTLIN_SHARED}index.txt")?.readText()
+            ?: error("kotlin-shared is missing from kt2ard's resources (the build bundles it)")
+        index.lines().filter { it.isNotBlank() }.flatMapTo(linkedSetOf()) { path ->
+            val text = Names::class.java.getResource(KOTLIN_SHARED + path)!!.readText()
+            ArendSource(text).globalNames
+        }
+    }
+
+    /** Names generated code must not shadow: Prelude, kotlin-shared, and names generated code uses. */
+    val reserved: Set<String> by lazy { prelude + kotlinShared + generated }
 
     /** [name] as an Arend identifier, without the shadowing check: for names that get a suffix (`left-field`). */
     fun plain(name: String): String {
@@ -38,15 +48,16 @@ object Names {
         return if (cleaned.first().isDigit()) "_$cleaned" else cleaned
     }
 
-    fun sanitize(name: String): String {
-        val cleaned = name.filter { it.isLetterOrDigit() || it == '_' }.ifEmpty { "x" }
-        val start = if (cleaned.first().isDigit()) "_$cleaned" else cleaned
-        return if (start in reserved) "$start'" else start
-    }
+    /** [name] as an Arend identifier that shadows nothing reserved. */
+    fun sanitize(name: String): String = plain(name).let { if (it in reserved) "$it'" else it }
 }
 
-/** Fresh local names within one generated function. */
-class NameSupply {
+/**
+ * Fresh local names within one generated function. [taken] are the names of the program's own
+ * definitions in scope (its top-level functions, data types and their constructors): a local named
+ * like one of them would shadow it, so such a local gets a suffix too.
+ */
+class NameSupply(private val taken: Set<String> = emptySet()) {
     private var used = mutableMapOf<String, Int>()
 
     /** Runs [f] and then forgets the names it took, for generating code that is thrown away. */
@@ -59,11 +70,14 @@ class NameSupply {
         }
     }
 
-    /** [base] itself the first time, then `base'1`, `base'2`, ... */
+    /** [base] itself the first time, then `base'1`, `base'2`, ..., skipping the [taken] names. */
     fun fresh(base: String): String {
         val b = Names.sanitize(base)
-        val n = used[b]
-        used[b] = (n ?: 0) + 1
-        return if (n == null) b else "$b'$n"
+        while (true) {
+            val n = used[b]
+            used[b] = (n ?: 0) + 1
+            val name = if (n == null) b else "$b'$n"
+            if (name !in taken) return name
+        }
     }
 }
