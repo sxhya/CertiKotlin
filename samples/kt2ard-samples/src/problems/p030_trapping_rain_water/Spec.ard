@@ -1,0 +1,35 @@
+-- The specification of problem 030 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p030_trapping_rain_water.Solution
+
+-- The largest of f 0, ..., f i.
+\func maxUpTo (i : Nat) (f : Nat -> Int) : Int \elim i
+  | 0 => f 0
+  | suc i => maxZ (maxUpTo i f) (f (suc i))
+
+-- The water above bar i: it is held by the tallest bar on each side (bar i included), so it rises
+-- to the lower of the two, minus bar i's own height, and never below zero (problem.md).
+\func water (height : Arr Int32) (i : Nat) : Int =>
+  \let | bar => \lam (j : Nat) => toZ (nth height j)
+       | left => maxUpTo i bar
+       | right => maxUpTo (natSub (natSub (alen height) 1) i) (\lam k => bar (i Nat.+ k))
+  \in maxZ (pos 0) (minZ left right -Z bar i)
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (height : Arr Int32) : \Type =>
+  \Sigma (leN 1 (alen height))
+         (leN (alen height) 20000)
+         (\Pi (i : Nat) -> ltN i (alen height) -> between 0 100000 (nth height i))
+
+-- What problem.md asks of the answer `result`.
+\func Answer (height : Arr Int32) (result : Int32) : \Type =>
+  toZ result = sumBelow (alen height) (water height)
+
+-- The statement: on every input that problem.md allows, what `trap` returns is an answer.
+\func statement : \Type =>
+  \Pi (height : Arr Int32) -> Input height -> \Pi {result : Int32} -> Solution.trap-returns height result -> Answer height result

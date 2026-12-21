@@ -31,12 +31,11 @@ ArendBackendPipelinePhase       IR → one Arend module per Kotlin file   (ours)
 | `backend/Effects.kt` | value classes, and the effect tier of each function |
 | `backend/FunctionTranslator.kt` | the translation of function bodies (below), in heap or pure mode |
 | `backend/Models.kt` | the model table: what each library call means in kotlin-shared |
-| `backend/Contracts.kt` | specifications: reads `preconditions`/`postconditions`, writes `-pre`, `-post` and `-contract` |
-| `backend/Goals.kt` | proof goals for contracts, and the generated proofs of the contracts from them |
+| `backend/Contracts.kt` | specification files: which contracts they define; the views `-returns` and the statements `-contract` |
+| `backend/Goals.kt` | proof goals for contracts, inlining callees without contracts, and the generated proofs of the contracts from the goals |
 | `backend/Types.kt` | Kotlin types → Arend types and heap codecs, per mode |
 | `backend/arend/Ast.kt` | the Arend syntax that is generated, and its printer |
 | `samples/` | the `checkSamples` harness |
-| `spec/certikotlin/spec/Spec.kt` | the Kotlin specification API, bundled into kt2ard |
 
 ## Translation
 
@@ -109,121 +108,160 @@ SUBSET.md 13.7):
 
 ## Specifications
 
-Functions can carry contracts in the style of SnaKt's `preconditions { }` / `postconditions { }`,
-except that the conditions are Arend propositions in strings (API: [`spec/certikotlin/spec/Spec.kt`](spec/certikotlin/spec/Spec.kt),
-added to every compilation automatically):
+A specification is an Arend file, written by hand, that kt2ard takes among its inputs next to the
+Kotlin file it specifies. It names that file by importing its generated module, and the Kotlin code
+carries no annotations. kt2ard copies the specification, unchanged, next to the generated module,
+and reads only which contracts it defines. In the samples it is `samples/problems/NNN/Spec.ard`:
 
-```kotlin
-@file:ArendDefinitions("""
-\func area (heights : Arr Int32) (i j : Nat) : Int =>
-  minZ (toZ (nth heights i)) (toZ (nth heights j)) *Z pos (natSub i j Nat.+ natSub j i)
-""")
-package problems.p005_container_with_most_water
+```arend
+\import Kt.Base
+...
+\import problems.p017_lowest_common_ancestor_of_a_binary_tree.Solution
 
-import certikotlin.spec.*
+\func IsLCA (root p q : Maybe TreeNode) (a : TreeNode) : \Type => ...
 
-fun maxArea(heights: IntArray): Int {
-    preconditions("""leN 2 (alen heights)""", ...)
-    postconditions("""\Pi (i j : Nat) -> ... -> area heights i j <=Z toZ result""", ...)
-    ...
+-- problem.md's claim: on its inputs, lowestCommonAncestor returns the lowest common ancestor.
+\func statement : \Type =>
+  \Pi (root p q : Maybe TreeNode) -> Input root p q -> \Pi {result : Maybe TreeNode}
+    -> Solution.lowestCommonAncestor-returns root p q result -> Answer root p q result
+
+-- The contract proofs go through; it holds at every recursive call, too.
+\func lowestCommonAncestor-pre (root p q : Maybe TreeNode) : \Type => ...
+\func lowestCommonAncestor-post (root p q : Maybe TreeNode) (result : Maybe TreeNode) : \Type => ...
 ```
 
-- **Names in scope.** Preconditions can use the parameters, by their names in the generated
-  code, and postconditions also `result`. For a function of tier 2 they can also use `heap`, the
-  heap at entry, and postconditions `heap'`, the heap at exit; functions of tiers 0 and 1 have no
-  heap. A `Bool` expression stands for "is `true`".
+It holds two kinds of definitions, for two purposes.
+
+- **Statements** are what is claimed about the code: any closed type, `\func name : \Type => ...`.
+  They see the code through *views*. For each function `f` of a file with a specification, the
+  generated module has `f-returns x result`, "`f(x)` returns `result`, given enough fuel"; for tier 2
+  it is `f-returns x heap result heap'`. A view hides fuel, the receiver of a class without fields
+  (`Solution()`) and how outcomes are represented, so a statement reads close to Kotlin:
+  `Solution.lowestCommonAncestor-returns root p q result`. A statement can say anything Arend can:
+  problem.md's claim (`statement` in each sample), a fact about several functions, or that a call
+  always returns (`\Sigma (r : R) (f-returns x r)`), which a contract cannot.
+- **Contracts** are the interface that proofs go through: `f-post`, and `f-pre` if there is a
+  precondition, for the function whose Arend name is `f` (the second overload of `f` is `f'2`).
+  They are optional; a function with one gets proof goals (below). A contract describes every call,
+  so a recursive function needs one that holds at its recursive calls, which can be more general
+  than what the statement needs. 017's contract covers subtrees that hold both of `p` and `q`, one
+  of them or neither; its statement is only about trees that hold both, and follows from it. For a
+  function that is not recursive the contract can be the statement itself (016's `isValidBST-pre`
+  is `Input`).
+
+The rest of what goes in a specification:
+
+- **Signatures.** `f-pre` takes the parameters, by any names, and `f-post` also the result. For a
+  function of tier 2 both also take the heap at entry and `f-post` the heap at exit:
+  `f-post x heap result heap'`. Functions of tiers 0 and 1 have no heap. The receiver is not a
+  parameter of either. A `Bool` expression stands for "is `true`".
 - **Vocabulary.** Arrays of tiers 0 and 1 are read with `alen` and `nth` (`Kt.Pure`), and value
   classes are their data types, matched on their constructors (`just (mkTreeNode v l r)`).
   kotlin-shared's `Kt.Spec` has the unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, ...)
   and, for heap data in tier 2, `arrLength`/`intAt`, `intField`/`refField` and trees (`TreeAt`,
-  `Reach`, `Child`). Problem-specific definitions go in `@file:ArendDefinitions`, which is copied into
-  the generated module. Each class whose instances live in the heap gets its field indices as
+  `Reach`, `Child`). Each class whose instances live in the heap gets its field indices as
   `C.<property>-field`.
-- **Contracts.** For each function `f` with postconditions, kt2ard emits `f-pre` (the
-  preconditions), `f-post` (the postconditions, also over `result`), and the statement
-  `f-contract : \Type`. For tiers 0 and 1, `f-pre x` and `f-post x result` are over values, and the
-  contract says: for all fuel and arguments satisfying `f-pre`, if `f fuel x = rOk result`, then
-  `f-post` holds. For tier 2 both also take the entry heap, `f-post` the exit heap, and the run is
-  `ok result heap'`. This is partial correctness: a run that throws, leaves the subset or runs out of
-  fuel promises nothing. A tier 2 contract does not assume Kotlin's typing of the arguments (which
-  object a reference points to); code and specifications read the heap through the same functions.
-- **Goals.** For each such function whose code goal generation supports, kt2ard also emits the
-  record `f-goals` and the function `f-sound : f-goals -> (contracts of the callees) -> f-contract`.
-  This is Rattle's approach, verification conditions: the walk through the generated code is
-  generated and checked by Arend, and the user proves only plain propositions. There is one goal per
-  path to a return, `retL` (L = the Kotlin line of the return), and one per call to a function with
-  preconditions, `preL`. A goal quantifies over what is known on its path:
-  - the arguments, and `heap` for tier 2 (implicit), and the preconditions, `pre`;
+- **Contracts in the output.** A file with contracts gets a third module, `SolutionGoals` for
+  `Solution.kt`, which imports the code and the specification. For each function `f` with a
+  contract it holds `f-contract : \Type`: for all arguments satisfying `f-pre`, if
+  `f-returns x result`, then `f-post x result`. This is partial correctness: a run that throws,
+  leaves the subset or does not finish promises nothing. A tier 2 contract does not assume Kotlin's
+  typing of the arguments (which object a reference points to); code and specifications read the
+  heap through the same functions.
+- **Goals.** Where goal generation supports `f`'s code, `SolutionGoals` also has the record
+  `f-goals` and the function `f-sound : f-goals -> (contracts of the callees) -> f-contract`. This
+  is Rattle's approach, verification conditions: the walk through the generated code is generated
+  and checked by Arend, and the user proves only plain propositions. There is one goal per path to a
+  return, `retL` (L = the Kotlin line of the return), and one per call to a function with a
+  precondition, `preL`. A goal quantifies over what is known on its path:
+  - the arguments, and `heap` for tier 2 (implicit), and the precondition, `pre`;
   - the outcome of each condition, `cL : <condition> = true` (or `false`);
   - the value of each smart cast or `!!` of `x`, `x!`, with `x!-is : x = just x!`;
-  - the result `rL` of each call, with `rL-post`, the callee's postconditions about it.
+  - the result `rL` of each call to a function with a contract, with `rL-post`, its postcondition.
 
-  Fields of value classes read on the way appear as accessor applications (`TreeNode.val node!`),
-  and fields of heap objects as `intField heap p i` and `refField heap p i`. A return goal states
-  `f-post` of the returned value. `f-sound` goes by induction on fuel with the lemmas of
-  `Kt.Lemmas` (those for `Result` end in `R`: `bindR-inv`, `ifR-true`, `smartCastR-step`, ...). It
-  uses `f`'s own contract for recursive calls, and parameters `g-c : g-contract` for other callees,
-  so callees need contracts too (helpers included). Functions of tier 2 that only read the heap also
-  get `f-frame : f ... heap = ok r h' -> h' = heap`. Goals after calling them still talk about the
-  same `heap`, and the user never proves frame conditions; functions of tier 0 have no heap to frame.
-  Supported so far: conditions, locals, join points, field reads, smart casts, `!!`, and calls to
-  functions of the same kind (with or without a heap) with contracts, mutual recursion excepted. A
-  function with loops, writes or other library calls, or of tier 1, gets a warning and keeps only
-  its contract.
+  A call to a function without a contract is inlined: the walk goes on through the callee's code,
+  its conditions join the path, and each of its returns continues the caller's path with the
+  returned value. A callee without a contract must not be recursive. Fields of value classes read
+  on the way appear as accessor applications (`TreeNode.val node!`), and fields of heap objects as
+  `intField heap p i` and `refField heap p i`. A return goal states `f-post` of the returned value.
+  `f-sound` calls `f-sound-fuel`, which goes by induction on fuel with the lemmas of `Kt.Lemmas`
+  (those for `Result` end in `R`: `bindR-inv`, `ifR-true`, `smartCastR-step`, `bindR-inline`, ...).
+  It uses `f`'s own contract for recursive calls, and parameters `g-c : g-contract` for the callees
+  with contracts. Functions of tier 2 that only read the heap get `f-frame : f ... heap = ok r h' ->
+  h' = heap` in the code module, so that goals after calling them still talk about the same `heap`,
+  and the user never proves frame conditions; functions of tier 0 have no heap to frame. Supported
+  so far: conditions, locals, join points, field reads, smart casts, `!!`, and calls to functions
+  of the same kind (with or without a heap), mutual recursion excepted. A function with loops,
+  writes or other library calls, or of tier 1, gets a warning and keeps only its contract.
 - **Proofs.** They live outside the generated code, in the Arend library
   [`samples/proofs`](../samples/proofs), one module `<package>.Proof` per problem. It depends on
   kotlin-shared and on [`samples/kt2ard-samples`](../samples/kt2ard-samples), the generated code,
   which is kept in the repository so that the goals can be read and proofs written against them.
-  A proof implements the goal records and applies the generated `-sound` functions:
+  A proof implements the goal records, applies the generated `-sound` functions, and proves the
+  statements from the contracts:
   ```arend
-  \func helper-goals : Solution.isValidBST'2-goals \cowith
-    | ret64 c => ...                                  -- node == null
-    | ret65 _ _ q lq c => ...                         -- the left bound check fails
+  \func helper-goals : isValidBST'2-goals \cowith
+    | ret20 c => ...                                  -- node == null
+    | ret21 _ _ q lq c => ...                         -- the left bound check fails
     ...
-  \func isValidBST'2-proof : Solution.isValidBST'2-contract => Solution.isValidBST'2-sound helper-goals
-  \func isValidBST-proof : Solution.isValidBST-contract => Solution.isValidBST-sound main-goals isValidBST'2-proof
+  \func isValidBST'2-proof : isValidBST'2-contract => isValidBST'2-sound helper-goals
+  \func isValidBST-proof : isValidBST-contract => isValidBST-sound main-goals isValidBST'2-proof
+  \func statement-proof : statement => isValidBST-proof
   ```
-  `checkSamples` writes every contract that no proof module gives a term of into `Obligations.ard`
-  as an open goal, `<fun>-open : … => {?}`, and fails if a proof module has an error or a goal.
-- **Kotlin side.** The calls do nothing on the JVM. They must be the first statements of the body,
-  and their arguments must be string constants (`.trimIndent()` is allowed).
+  `checkSamples` writes every statement and contract that no proof module gives a term of into
+  `Obligations.ard` as an open goal, `<name>-open : … => {?}`, and fails if a proof module has an
+  error or a goal.
+- **Errors.** A specification must import the generated module of exactly one of the Kotlin files,
+  and a Kotlin file can have one specification. A `-post` that names no function, or a `-pre`
+  without a `-post`, is a warning.
 
-The seven translatable samples carry contracts written from their `problem.md` alone, without
-looking at the code. That surfaced a gap in 004's statement: the constraints bound prefix and suffix
-products, which does not bound every answer, so its postcondition promises the exact product only
-when it fits in 32 bits.
+Each translatable sample's `statement` was written from its `problem.md` alone, without looking at
+the code. That surfaced a gap in 004's statement: the constraints bound prefix and suffix products,
+which does not bound every answer, so its answer is the exact product only when it fits in 32 bits.
+Proving 017 surfaced an error in its statement: "all node values are unique" was first stated over
+the nodes of the tree as values, which lets the same subtree occur twice. Then the statement was
+false: in the tree 1 with the subtree [2, 3] on both sides, for `p` = 3 and `q` = 2 the code returns
+the root rather than 2. Uniqueness now counts positions (`UniqueValues`).
 
-**016's contracts are proved** (`samples/proofs/src/problems/p016_validate_binary_search_tree/Proof.ard`).
-Both functions are of tier 0 and `TreeNode` is a value class, so `isValidBST` is a function of the
-tree, and its contract says it returns `validBST root`, the problem's definition of a BST. Its
-helper has its own contract: it returns `bstIn left' right' node`, the tree is a BST within the
-bounds. The helper's 12 goals are each one case of `bstIn` (a bound check fails, or the result is
-that of the subtrees), and the main function's single goal is the pure lemma that `bstIn` without
-bounds is `validBST`, which uses transitivity of `<`. No goal mentions a heap. 017's goals are
-generated, and its proof from them checks; the goals themselves are open. The others lack goals:
-009 calls a helper without a contract, 019's entry point is of tier 1, and 004, 005 and 030 use
-loops.
+**016 and 017 are proved**, their contracts from the generated goals and their statements from the
+contracts (`samples/proofs/src/problems/p016_validate_binary_search_tree/Proof.ard` and
+`p017_lowest_common_ancestor_of_a_binary_tree/Proof.ard`). All their functions are of tier 0 and
+`TreeNode` is a value class, so no goal mentions a heap.
+
+- **016.** `isValidBST` returns `validBST root`, the problem's definition of a BST; its helper
+  returns `bstIn left' right' node`, the tree is a BST within the bounds. The helper's 12 goals are
+  each one case of `bstIn` (a bound check fails, or the result is that of the subtrees), and the
+  main function's single goal is the pure lemma that `bstIn` without bounds is `validBST`, which
+  uses transitivity of `<`.
+- **017.** The contract requires `p` and `q` to be the only nodes with their values. It gives the
+  lowest common ancestor when both are in the tree, the one that is when only one is, and null when
+  neither is. Of its 32 goals, 22 are paths on which `p` or `q` is null, which the precondition
+  excludes. The rest follow from lemmas about nodes and values: which subtree a node is in is
+  decidable by looking for its value, and with unique values no value is in both subtrees.
+
+The other five have only their statements, with no contracts and so no goals yet: 009 calls a
+helper with a loop, 019's entry point is of tier 1, and 004, 005 and 030 use loops.
 
 ## Usage
 
 ```sh
 ./gradlew :kt2ard:installDist
-kt2ard/build/install/kt2ard/bin/kt2ard -d out/src path/to/Foo.kt          # kotlinc's options; -d = output dir
+kt2ard/build/install/kt2ard/bin/kt2ard -d out/src path/to/Foo.kt [FooSpec.ard]   # kotlinc's options; -d = output dir
 
 ./gradlew :kt2ard:checkSamples                    # all of samples/problems; -Pproblems=005,016 for a subset
 ./gradlew :kt2ard:test
 
 # after checkSamples, by hand (-L: where kotlin-shared and kt2ard-samples are)
-arend -L . samples/kt2ard-samples                 # tests, goals, generated proofs, open obligations
+arend -L . samples/kt2ard-samples                 # tests, specifications, goals, generated proofs, open obligations
 arend -L . -L samples samples/proofs              # the proofs
 ```
 
 `checkSamples` does the following for each problem:
 1. generates `Harness.kt`, which builds each `tests.json` input with plain Kotlin;
 2. runs it on the JVM and compares the results with `tests.json`;
-3. translates `Solution.kt` and `Harness.kt`;
+3. translates `Solution.kt` and `Harness.kt`, with the problem's `Spec.ard`;
 4. writes `Tests.ard`, one theorem per case stating that the translation computes the JVM's result,
-   and `Obligations.ard`, the contracts without a proof in `samples/proofs`;
+   and `Obligations.ard`, the statements and contracts without a proof in `samples/proofs`;
 5. if the `arend` CLI is installed, typechecks the generated library `samples/kt2ard-samples`, and
    then the proof modules of the translated problems.
 

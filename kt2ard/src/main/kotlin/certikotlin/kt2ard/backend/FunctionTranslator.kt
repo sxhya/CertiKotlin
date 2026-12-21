@@ -424,7 +424,6 @@ class FunctionTranslator(
             "kotlin.internal.ir.less", "kotlin.internal.ir.lessOrEqual",
             "kotlin.internal.ir.greater", "kotlin.internal.ir.greaterOrEqual" -> return comparison(e, fq, env, k)
         }
-        if (Contracts.isSpecCall(e)) throw Unsupported(e, "preconditions and postconditions must be the first statements of a function body")
         Models.arrayLiterals[fq]?.let { (element, con) -> return arrayLiteral(e, element, con, env, k) }
 
         // A default accessor of a property of a user class: a field of the object or value.

@@ -1,21 +1,24 @@
--- | Proof of the contracts of `Solution.isValidBST` and its helper
--- (samples/problems/016_validate_binary_search_tree/Solution.kt).
+-- | Proofs about problem 016 (samples/problems/016_validate_binary_search_tree): the contracts of
+-- `Solution.isValidBST` and its helper, from the goals kt2ard generated for them (SolutionGoals),
+-- and the statement of problem.md (Spec).
 --
 -- Both functions are of tier 0 (they change nothing) and `TreeNode` is a value class, so the code is
--- a function of the tree as a value, and so are the goals: no heap appears anywhere. kt2ard
--- generates, next to the code (library `kt2ard-samples`), the goals of each function with a
--- contract: one plain proposition per path to a return, `retL` for the return at line L. It also
--- generates `<fun>-sound`, which proves the contract from the goals. This file proves the goals:
+-- a function of the tree as a value, and so are the goals: no heap appears anywhere. The goals are
+-- one plain proposition per path to a return, `retL` for the return at line L, and
+-- `<fun>-sound` proves the contract from them. This file proves the goals:
 --
 -- 1. the helper, `isValidBST'2`, returns `bstIn left' right' node`: every goal is one case of
 --    `bstIn` (a bound check fails, or the result is that of the subtrees);
 -- 2. `isValidBST` returns `validBST root`, because `bstIn nothing nothing` is `validBST` (pure
---    reasoning about trees, using transitivity of `<`).
+--    reasoning about trees, using transitivity of `<`);
+-- 3. the contract of `isValidBST` is the statement.
 \import Kt.Base
 \import Kt.Int32
 \import Kt.Pure
 \import Kt.Lemmas
 \import problems.p016_validate_binary_search_tree.Solution
+\import problems.p016_validate_binary_search_tree.Spec
+\import problems.p016_validate_binary_search_tree.SolutionGoals
 
 -- 1. The helper
 
@@ -33,7 +36,7 @@
 \func on-node {node : Maybe TreeNode} {n : TreeNode} (q : node = just n) {lo hi : Maybe Int32} {r : Bool}
   (f : r = above lo (TreeNode.val n) and (below hi (TreeNode.val n)
       and (bstIn lo (just (TreeNode.val n)) (TreeNode.left n) and bstIn (just (TreeNode.val n)) hi (TreeNode.right n))))
-  : Solution.isValidBST'2-post node lo hi r
+  : isValidBST'2-post node lo hi r
   => f *> inv (bstIn-node lo hi n) *> pmap (bstIn lo hi) (inv q)
 
 -- | The outcome of the bound checks `left != null && v <= left` and `right != null && v >= right`.
@@ -73,38 +76,38 @@
 -- | The left subtree is a BST in its bounds, and the result is the right subtree's.
 \func both {node : Maybe TreeNode} {lo hi : Maybe Int32} {n : TreeNode} (q : node = just n)
   (a : above lo (TreeNode.val n) = true) (b : below hi (TreeNode.val n) = true)
-  {r1 : Bool} (post1 : Solution.isValidBST'2-post (TreeNode.left n) lo (just (TreeNode.val n)) r1) (c : r1 = true)
-  {r2 : Bool} (post2 : Solution.isValidBST'2-post (TreeNode.right n) (just (TreeNode.val n)) hi r2)
-  : Solution.isValidBST'2-post node lo hi r2
+  {r1 : Bool} (post1 : isValidBST'2-post (TreeNode.left n) lo (just (TreeNode.val n)) r1) (c : r1 = true)
+  {r2 : Bool} (post2 : isValidBST'2-post (TreeNode.right n) (just (TreeNode.val n)) hi r2)
+  : isValidBST'2-post node lo hi r2
   => \let Y => bstIn (just (TreeNode.val n)) hi (TreeNode.right n)
      \in on-node q (post2 *> inv (pmap (\lam z => z and Y) (inv post1 *> c)) *> inv (and3 Y a b))
 
 -- | The left subtree is not: false, without looking right.
 \func left-fails {node : Maybe TreeNode} {lo hi : Maybe Int32} {n : TreeNode} (q : node = just n)
   (a : above lo (TreeNode.val n) = true) (b : below hi (TreeNode.val n) = true)
-  {r1 : Bool} (post1 : Solution.isValidBST'2-post (TreeNode.left n) lo (just (TreeNode.val n)) r1) (c : r1 = false)
-  : Solution.isValidBST'2-post node lo hi false
+  {r1 : Bool} (post1 : isValidBST'2-post (TreeNode.left n) lo (just (TreeNode.val n)) r1) (c : r1 = false)
+  : isValidBST'2-post node lo hi false
   => \let Y => bstIn (just (TreeNode.val n)) hi (TreeNode.right n)
      \in on-node q (inv (pmap (\lam z => z and Y) (inv post1 *> c)) *> inv (and3 Y a b))
 
-\func helper-goals : Solution.isValidBST'2-goals \cowith
+\func helper-goals : isValidBST'2-goals \cowith
   -- node == null: the empty tree
-  | ret64 c => pmap (bstIn _ _) (inv (is-nothing c))
+  | ret20 c => pmap (bstIn _ _) (inv (is-nothing c))
   -- a bound check fails
-  | ret65 _ _ q lq c => on-node q (inv (first-false _ (lo-bad lq c)))
-  | ret66 _ _ q _ _ _ hq w => on-node q (inv (second-false _ (hi-bad hq w)))
-  | ret66'1 _ _ _ q hq w => on-node q (inv (second-false _ (hi-bad hq w)))
+  | ret21 _ _ q lq c => on-node q (inv (first-false _ (lo-bad lq c)))
+  | ret22 _ _ q _ _ _ hq w => on-node q (inv (second-false _ (hi-bad hq w)))
+  | ret22'1 _ _ _ q hq w => on-node q (inv (second-false _ (hi-bad hq w)))
   -- both pass, for each way of passing them
-  | ret67 _ _ q lq c _ hq w post1 c1 post2 => both q (lo-ok lq c) (hi-ok hq w) post1 c1 post2
-  | ret67'1 _ _ q lq c _ hq w post1 c1 => left-fails q (lo-ok lq c) (hi-ok hq w) post1 c1
-  | ret67'2 _ _ q lq c h post1 c1 post2 => both q (lo-ok lq c) (hi-none h) post1 c1 post2
-  | ret67'3 _ _ q lq c h post1 c1 => left-fails q (lo-ok lq c) (hi-none h) post1 c1
-  | ret67'4 _ l _ q hq w post1 c1 post2 => both q (lo-none l) (hi-ok hq w) post1 c1 post2
-  | ret67'5 _ l _ q hq w post1 c1 => left-fails q (lo-none l) (hi-ok hq w) post1 c1
-  | ret67'6 _ l h q post1 c1 post2 => both q (lo-none l) (hi-none h) post1 c1 post2
-  | ret67'7 _ l h q post1 c1 => left-fails q (lo-none l) (hi-none h) post1 c1
+  | ret23 _ _ q lq c _ hq w post1 c1 post2 => both q (lo-ok lq c) (hi-ok hq w) post1 c1 post2
+  | ret23'1 _ _ q lq c _ hq w post1 c1 => left-fails q (lo-ok lq c) (hi-ok hq w) post1 c1
+  | ret23'2 _ _ q lq c h post1 c1 post2 => both q (lo-ok lq c) (hi-none h) post1 c1 post2
+  | ret23'3 _ _ q lq c h post1 c1 => left-fails q (lo-ok lq c) (hi-none h) post1 c1
+  | ret23'4 _ l _ q hq w post1 c1 post2 => both q (lo-none l) (hi-ok hq w) post1 c1 post2
+  | ret23'5 _ l _ q hq w post1 c1 => left-fails q (lo-none l) (hi-ok hq w) post1 c1
+  | ret23'6 _ l h q post1 c1 post2 => both q (lo-none l) (hi-none h) post1 c1 post2
+  | ret23'7 _ l h q post1 c1 => left-fails q (lo-none l) (hi-none h) post1 c1
 
-\func isValidBST'2-proof : Solution.isValidBST'2-contract => Solution.isValidBST'2-sound helper-goals
+\func isValidBST'2-proof : isValidBST'2-contract => isValidBST'2-sound helper-goals
 
 -- 2. Without bounds, `bstIn` is the problem's definition
 
@@ -174,7 +177,13 @@
 \func bstIn-valid (t : Maybe TreeNode) : bstIn nothing nothing t = validBST t
   => bool-ext (\lam h => (bstIn-sound t h).2) (\lam h => bstIn-complete t (everyValue-true t) h)
 
-\func main-goals : Solution.isValidBST-goals \cowith
-  | ret57 _ post => post *> bstIn-valid _
+\func main-goals : isValidBST-goals \cowith
+  | ret16 _ post => post *> bstIn-valid _
 
-\func isValidBST-proof : Solution.isValidBST-contract => Solution.isValidBST-sound main-goals isValidBST'2-proof
+\func isValidBST-proof : isValidBST-contract => isValidBST-sound main-goals isValidBST'2-proof
+
+-- 3. The statement
+
+-- | The contract of `isValidBST` is the statement: its precondition is problem.md's input, and its
+-- postcondition the answer.
+\func statement-proof : statement => isValidBST-proof

@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.cli.pipeline.jvm.JvmFrontendPipelinePhase
 import org.jetbrains.kotlin.config.phaser.CompilerPhase
 import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
 import org.jetbrains.kotlin.util.PerformanceManager
+import java.io.File
 
 /**
  * The K2 compiler pipeline with the JVM backend replaced by the Arend backend.
@@ -28,6 +29,8 @@ import org.jetbrains.kotlin.util.PerformanceManager
  * JVM platform types.
  */
 class ArendCliPipeline(
+    /** Specification files ([certikotlin.kt2ard.backend.SpecFile]), handed to the backend. */
+    private val specs: List<File> = emptyList(),
     override val defaultPerformanceManager: PerformanceManager =
         createPerformanceManagerFor(JvmPlatforms.defaultJvmPlatform),
 ) : AbstractCliPipeline<K2JVMCompilerArguments>() {
@@ -37,5 +40,5 @@ class ArendCliPipeline(
         JvmConfigurationPipelinePhase then
             JvmFrontendPipelinePhase then
             JvmFir2IrPipelinePhase then
-            ArendBackendPipelinePhase
+            ArendBackendPipelinePhase(specs)
 }

@@ -7,27 +7,13 @@ import certikotlin.kt2ard.backend.arend.AExpr.Implicit
 import certikotlin.kt2ard.backend.arend.ARaw
 import certikotlin.kt2ard.backend.arend.ArendPrinter
 
-/** A function with a contract, as goal generation sees it: its specification and its translated body. */
-class GoalFunction(
-    val spec: FunctionSpec,
-    /** The Arend types of [FunctionSpec.params], in order. */
-    val paramTypes: List<AExpr>,
-    val resultType: AExpr,
-    /** The body: the code after `| suc fuel =>`. */
-    val code: AExpr,
-    /** The effect tier ([Effects]): 0 and 1 are functions of values to a `Result`, 2 of the heap. */
-    val tier: Int = 2,
-) {
-    val pure get() = tier < 2
-}
-
 /** A construct that goal generation does not handle yet. */
 class GoalsUnsupported(message: String) : Exception(message)
 
-/** What goal generation produced for one function. */
+/** What goal generation produced for one function with a contract. */
 sealed interface GoalResult {
     /** `f-goals`, a record of plain propositions, and `f-sound`, which proves `f-contract` from them. */
-    class Generated(val decls: List<ARaw>) : GoalResult
+    class Generated(val decls: List<ARaw>, val callees: List<CodeFunction>) : GoalResult
     class Skipped(val reason: String) : GoalResult
 }
 
@@ -37,48 +23,56 @@ sealed interface GoalResult {
  *
  * For a function `f` with a contract, the goals are the fields of the record `f-goals`, one per path
  * through the code to a `return` (`retL`, after the Kotlin line `L` of the return), and one per call
- * to a function with preconditions on that path (`preL`). A goal quantifies over what is known on
- * its path: the arguments and the entry heap (implicit), the preconditions (`pre`), the outcome of
+ * to a function with a precondition on that path (`preL`). A goal quantifies over what is known on
+ * its path: the arguments and the entry heap (implicit), the precondition (`pre`), the outcome of
  * every condition (`cL : <condition> = true`), the value found by every smart cast or `!!`
- * (`x! : T` with `x!-is : x = just x!`), and the result of every call (`rL`) with the callee's
- * postconditions about it (`rL-post`). Fields read from the heap appear as `intField heap p i` and
- * `refField heap p i`, the functions specifications use. A return goal states `f-post` of the
+ * (`x! : T` with `x!-is : x = just x!`), and the result of every call to a function with a contract
+ * (`rL`) with its postcondition (`rL-post`). Fields read from the heap appear as `intField heap p i`
+ * and `refField heap p i`, the functions specifications use. A return goal states `f-post` of the
  * returned value; a call goal states the callee's `-pre`.
  *
- * `f-sound goals` proves `f-contract`. It is generated alongside the goals and checked by Arend, so
- * it is not trusted. It goes by induction on fuel, stepping through the code with the lemmas of
- * `Kt.Lemmas` (`bind-inv`, `if-true`, `getInt-step`, `smartCast-step`, ...), and uses the contracts of
- * the functions `f` calls: its own for recursive calls, and parameters `g-c : g-contract` for others.
+ * Contracts are optional. A call to a function without one is inlined: the walk continues through
+ * the callee's code, its conditions join the path, and each of its returns continues the caller's
+ * path with the returned value. A callee without a contract must not be recursive.
  *
- * Callees that only read the heap get a lemma `g-frame : g ... heap = ok r h' -> h' = heap`, proved
- * the same way, so that goals after such a call still talk about the same `heap`.
+ * `f-sound goals` proves `f-contract`. It is generated alongside the goals and checked by Arend, so
+ * it is not trusted. Its helper `f-sound-fuel` goes by induction on fuel, stepping through the code
+ * with the lemmas of `Kt.Lemmas` (`bind-inv`, `if-true`, `getInt-step`, `smartCast-step`,
+ * `bind-inline`, ...), and uses the contracts of the functions `f` calls: its own for recursive
+ * calls, and parameters `g-c : g-contract` for others.
+ *
+ * Tier 2 callees that only read the heap get a lemma `g-frame : g ... heap = ok r h' -> h' = heap`,
+ * proved the same way, so that goals after such a call still talk about the same `heap`.
  *
  * A function of tier 0 has no heap: its goals quantify over its arguments only, field reads of
  * value classes are plain accessor applications in them, and its `-sound` steps through `Result`
  * with the `R` lemmas (`bindR-inv`, `ifR-true`, `smartCastR-step`, ...).
  *
  * Supported so far: conditions, local values, join points, field reads of `Int` and nullable
- * references, smart casts, `!!`, and calls to functions with contracts (other than mutual
- * recursion). Loops, writes, other library calls and tier 1 bodies make generation skip the
- * function, which then keeps only its contract.
+ * references, smart casts, `!!`, calls to functions with contracts (other than mutual recursion)
+ * and to non-recursive functions without. Loops, writes, other library calls, calls between tiers
+ * and tier 1 bodies make generation skip the function, which then keeps only its contract.
  */
-class Goals(private val functions: List<GoalFunction>) {
-    private val byName = functions.associateBy { it.spec.function }
+class Goals(functions: List<CodeFunction>) {
+    private val byName = functions.associateBy { it.function }
 
     /** Functions proved not to change the heap, with their `-frame` lemmas. */
     val frames: Map<String, ARaw>
 
     init {
-        var readOnly = functions.filter { !it.pure && !writes(it.code) }.map { it.spec.function }.toSet()
+        // Frames are needed for the tier 2 functions reachable from functions with contracts.
+        val contracted = functions.filter { it.contract != null }
+        val needed = contracted.map { it.function }.toSet() + contracted.flatMap { reachable(it) }
+        var readOnly = functions.filter { it.function in needed && !it.pure && !writes(it.code) }.map { it.function }.toSet()
         var proofs: Map<String, ARaw>
         while (true) {
             val current = readOnly
             proofs = buildMap {
                 for (f in functions) {
-                    if (f.spec.function !in current) continue
+                    if (f.function !in current) continue
                     if (userCalls(f.code).any { it !in current }) continue
                     try {
-                        put(f.spec.function, frame(f, current))
+                        put(f.function, frame(f, current))
                     } catch (_: GoalsUnsupported) {
                     }
                 }
@@ -89,90 +83,119 @@ class Goals(private val functions: List<GoalFunction>) {
         frames = proofs
     }
 
-    fun generate(f: GoalFunction): GoalResult = try {
+    fun generate(f: CodeFunction): GoalResult = try {
         if (f.tier == 1) throw GoalsUnsupported("its body runs on a private heap (tier 1), which goal generation does not support yet")
-        GoalResult.Generated(sound(f))
+        sound(f)
     } catch (e: GoalsUnsupported) {
         GoalResult.Skipped(e.message ?: "unsupported")
     }
 
     // The two walks
 
-    private fun frame(f: GoalFunction, readOnly: Set<String>): ARaw {
+    private fun frame(f: CodeFunction, readOnly: Set<String>): ARaw {
         val walker = Walker(f, Mode.FRAME, readOnly, emptyMap())
         val proof = walker.run()
-        val s = f.spec
         val lines = mutableListOf<String>()
-        lines += "-- ${s.kotlinName} does not change the heap."
-        lines += "\\func ${s.name}-frame${functionBinders(f)} {result : ${ArendPrinter.inline(f.resultType)}} {heap' : Heap}"
-        lines += "  (returns : ${s.function} ${callArgs(f)} = ok result heap') : heap' = heap \\elim fuel"
+        lines += "-- ${f.displayName} does not change the heap."
+        lines += "\\func ${f.name}-frame${fuelBinders(f, allParams = true)} {result : ${ArendPrinter.inline(f.resultType)}} {heap' : Heap}"
+        lines += "  (returns : ${f.function} ${callArgs(f, allParams = true)} = ok result heap') : heap' = heap \\elim fuel"
         lines += "  | 0 => absurd (notOk returns idp)"
         lines += "  | suc fuel =>"
         render(proof, 2, lines)
         return ARaw(lines)
     }
 
-    private fun sound(f: GoalFunction): List<ARaw> {
-        val calls = userCalls(f.code).distinct()
-        for (q in calls) {
-            val g = byName[q] ?: throw GoalsUnsupported("it calls ${q.substringAfterLast('.')}, which has no contract")
-            if (q != f.spec.function && f.spec.function in reachable(g)) {
-                throw GoalsUnsupported("mutual recursion with ${g.spec.kotlinName} is not supported yet")
+    /**
+     * The functions with contracts that [f] calls, other than itself, directly or through callees
+     * that are inlined; and checks that those callees can be inlined.
+     */
+    private fun contractedCallees(f: CodeFunction): List<CodeFunction> {
+        val out = LinkedHashSet<String>()
+        fun visit(code: AExpr, inlining: List<String>) {
+            for (q in userCalls(code).distinct()) {
+                if (q == f.function) continue
+                val g = byName[q] ?: throw GoalsUnsupported("it calls ${q.substringAfterLast('.')}, which kt2ard did not translate")
+                if (f.function in reachable(g)) throw GoalsUnsupported("mutual recursion with ${g.displayName} is not supported yet")
+                if (g.contract != null) {
+                    out += q
+                } else {
+                    if (q in inlining || q in reachable(g)) {
+                        throw GoalsUnsupported("it calls ${g.displayName}, which is recursive and has no contract to use instead of inlining it")
+                    }
+                    visit(g.code, inlining + q)
+                }
             }
         }
-        val callees = calls.filter { it != f.spec.function }.map { byName.getValue(it) }
+        visit(f.code, emptyList())
+        return out.map { byName.getValue(it) }
+    }
+
+    private fun sound(f: CodeFunction): GoalResult {
+        val callees = contractedCallees(f)
         val calleeParams = LinkedHashMap<String, String>()
         for (g in callees) {
-            var n = "${g.spec.name}-c"
+            var n = "${g.name}-c"
             var i = 1
-            while (n in calleeParams.values) n = "${g.spec.name}-c'${i++}"
-            calleeParams[g.spec.function] = n
+            while (n in calleeParams.values) n = "${g.name}-c'${i++}"
+            calleeParams[g.function] = n
         }
         val walker = Walker(f, Mode.SOUND, frames.keys, calleeParams)
         val proof = walker.run()
-        val s = f.spec
         val goalLines = mutableListOf<String>()
-        goalLines += "-- Proof goals of ${s.kotlinName} (${s.fileName}:${s.contract.line}): `${s.name}-sound` proves its contract from"
-        goalLines += "-- them. One per path to a return (`retL`, L = line of the return) and per call to a function with"
-        goalLines += "-- preconditions (`preL`). `cL` is a condition at line L, `x!` the value of a smart cast or `!!` of"
+        goalLines += "-- Proof goals of ${f.displayName} (${f.fileName}:${f.line}): `${f.name}-sound` proves its contract from"
+        goalLines += "-- them. One per path to a return (`retL`, L = line of the return) and per call to a function with a"
+        goalLines += "-- precondition (`preL`). `cL` is a condition at line L, `x!` the value of a smart cast or `!!` of"
         goalLines += "-- `x`, `rL` the result of the call at line L and `rL-post` what its contract says about it."
-        goalLines += "\\record ${s.name}-goals"
+        goalLines += "\\record ${f.name}-goals"
         for (g in walker.goals) renderGoal(g, goalLines)
 
-        val calleeBinders = callees.joinToString("") { " (${calleeParams.getValue(it.spec.function)} : ${it.spec.ref("contract")})" }
+        val calleeBinders = callees.joinToString("") { " (${calleeParams.getValue(it.function)} : ${it.name}-contract)" }
         val heap = if (f.pure) "" else " heap"
-        val pre = if (s.hasPre) " (pre : ${s.ref("pre")}${specArgs(f)}$heap)" else ""
-        val soundLines = mutableListOf<String>()
-        soundLines += "-- The contract of ${s.kotlinName}, from its goals" + (if (callees.isEmpty()) "." else " and the contracts of the functions it calls.")
-        soundLines += "\\func ${s.name}-sound (goals : ${s.ref("goals")})$calleeBinders${functionBinders(f)}$pre"
+        val pre = if (f.contract!!.hasPre) " (pre : ${f.name}-pre${specArgs(f)}$heap)" else ""
+        val fuelLines = mutableListOf<String>()
+        fuelLines += "-- The contract of ${f.displayName} for a given amount of fuel, by induction on it."
+        fuelLines += "\\func ${f.name}-sound-fuel (goals : ${f.name}-goals)$calleeBinders${fuelBinders(f, allParams = false)}$pre"
         if (f.pure) {
-            soundLines += "  {result : ${ArendPrinter.inline(f.resultType)}}"
-            soundLines += "  (returns : ${s.function} ${callArgs(f)} = rOk result)"
-            soundLines += "  : ${s.ref("post")}${specArgs(f)} result \\elim fuel"
-            soundLines += "  | 0 => absurd (notOkR returns idp)"
+            fuelLines += "  {result : ${ArendPrinter.inline(f.resultType)}}"
+            fuelLines += "  (returns : ${f.function} ${callArgs(f, allParams = false)} = rOk result)"
+            fuelLines += "  : ${Contracts.post(f)} \\elim fuel"
+            fuelLines += "  | 0 => absurd (notOkR returns idp)"
         } else {
-            soundLines += "  {result : ${ArendPrinter.inline(f.resultType)}} {heap' : Heap}"
-            soundLines += "  (returns : ${s.function} ${callArgs(f)} = ok result heap')"
-            soundLines += "  : ${s.ref("post")}${specArgs(f)} heap result heap' \\elim fuel"
-            soundLines += "  | 0 => absurd (notOk returns idp)"
+            fuelLines += "  {result : ${ArendPrinter.inline(f.resultType)}} {heap' : Heap}"
+            fuelLines += "  (returns : ${f.function} ${callArgs(f, allParams = false)} = ok result heap')"
+            fuelLines += "  : ${Contracts.post(f)} \\elim fuel"
+            fuelLines += "  | 0 => absurd (notOk returns idp)"
         }
-        soundLines += "  | suc fuel =>"
-        render(proof, 2, soundLines)
-        return listOf(ARaw(goalLines), ARaw(soundLines))
+        fuelLines += "  | suc fuel =>"
+        render(proof, 2, fuelLines)
+
+        val soundLines = mutableListOf<String>()
+        soundLines += "-- The contract of ${f.displayName}, from its goals" + (if (callees.isEmpty()) "." else " and the contracts of the functions it calls.")
+        soundLines += "-- `${f.name}-sound goals${callees.joinToString("") { " " + calleeParams.getValue(it.function) }}` is a proof of `${f.name}-contract`."
+        soundLines += "\\func ${f.name}-sound (goals : ${f.name}-goals)$calleeBinders"
+        for (b in Contracts.contractBinders(f)) soundLines += "  $b"
+        soundLines += "  : ${Contracts.post(f)}"
+        val args = (listOf("goals") + calleeParams.values + "returns.1" + f.viewParams.map { it.name } +
+            listOfNotNull("heap".takeIf { !f.pure }, "pre".takeIf { f.contract!!.hasPre }) + "returns.2").joinToString(" ")
+        soundLines += "  => ${f.name}-sound-fuel $args"
+        return GoalResult.Generated(listOf(ARaw(goalLines), ARaw(fuelLines), ARaw(soundLines)), callees)
     }
 
-    private fun functionBinders(f: GoalFunction) =
-        " (fuel : Nat)" + f.spec.params.zip(f.paramTypes).joinToString("") { (p, t) -> " (${p.name} : ${ArendPrinter.inline(t)})" } +
+    /** `(fuel : Nat)` and the parameters: all of them, or those of the view. */
+    private fun fuelBinders(f: CodeFunction, allParams: Boolean) =
+        " (fuel : Nat)" + (if (allParams) f.params else f.viewParams).joinToString("") { " (${it.name} : ${ArendPrinter.inline(it.type)})" } +
             (if (f.pure) "" else " (heap : Heap)")
 
-    private fun callArgs(f: GoalFunction) =
-        (listOf("fuel") + f.spec.params.map { it.name } + listOfNotNull("heap".takeIf { !f.pure })).joinToString(" ")
+    /** `fuel` and the arguments, with a constant receiver filled in unless [allParams]. */
+    private fun callArgs(f: CodeFunction, allParams: Boolean) =
+        (listOf("fuel") + (if (allParams) f.params.map { it.name } else f.codeArgs().map { ArendPrinter.inline(it) }) +
+            listOfNotNull("heap".takeIf { !f.pure })).joinToString(" ")
 
-    private fun specArgs(f: GoalFunction) = f.spec.specParams.joinToString("") { " ${it.name}" }
+    private fun specArgs(f: CodeFunction) = f.specParams.joinToString("") { " ${it.name}" }
 
-    private fun reachable(g: GoalFunction): Set<String> {
+    private fun reachable(g: CodeFunction): Set<String> {
         val seen = mutableSetOf<String>()
-        val todo = ArrayDeque(listOf(g.spec.function))
+        val todo = ArrayDeque(listOf(g.function))
         while (todo.isNotEmpty()) {
             val q = todo.removeFirst()
             for (c in byName[q]?.let { userCalls(it.code) }.orEmpty()) if (seen.add(c)) todo.addLast(c)
@@ -192,6 +215,12 @@ class Goals(private val functions: List<GoalFunction>) {
     private data class Join(val params: List<Pair<String, AExpr>>, val body: AExpr, val vars: Map<String, AExpr>, val types: Map<String, AExpr>)
 
     /**
+     * Where an inlined function returns to: [proceed] continues the caller's walk from the returned
+     * value, given the proof `end : pure v ... = ok r ...` that the callee's run ended with it.
+     */
+    private class Return(val proceed: (value: AExpr, end: AExpr, st: State) -> Proof)
+
+    /**
      * Where the walk is on one path. [vars] gives each code variable its value in terms of the goal's
      * variables; [ctx] is the goal context so far; [e] proves `<the rest of the code> heap = ok result heap'`.
      */
@@ -206,6 +235,8 @@ class Goals(private val functions: List<GoalFunction>) {
         val used: Set<String>,
         val e: AExpr,
         val line: Int?,
+        /** Set while walking the code of an inlined callee. */
+        val ret: Return? = null,
     ) {
         fun fresh(base: String): Pair<String, State> {
             var n = base
@@ -220,17 +251,25 @@ class Goals(private val functions: List<GoalFunction>) {
         data class CaseBool(val cond: AExpr, val fact: String, val onTrue: Proof, val onFalse: Proof) : Proof
         data class CaseTuple(val scrutinee: AExpr, val names: List<String>, val body: Proof) : Proof
         data class Let(val name: String, val value: AExpr, val body: Proof) : Proof
+
+        /**
+         * `\case fuel \as n, call : <type with n> \with { | 0, e => zero | suc fuel', e => suc }`:
+         * unfolds an inlined callee, whose run `call` used [fuel].
+         */
+        data class CaseFuel(
+            val fuel: AExpr, val alias: String, val call: String, val callType: AExpr,
+            val e: String, val pred: String, val zero: Proof, val suc: Proof,
+        ) : Proof
     }
 
     private inner class Walker(
-        val f: GoalFunction,
+        val f: CodeFunction,
         val mode: Mode,
         val readOnly: Set<String>,
         val calleeParams: Map<String, String>,
     ) {
         val goals = mutableListOf<Goal>()
         private val goalNames = mutableSetOf<String>()
-        private val s = f.spec
         private val pure = f.pure
 
         /** The heap, as an argument of specifications: none for a function of values. */
@@ -239,21 +278,25 @@ class Goals(private val functions: List<GoalFunction>) {
         private fun lemma(name: String) = if (pure) "${name}R" else name
 
         fun run(): Proof {
-            val params = s.params.zip(f.paramTypes)
-            val ctx = params.map { (p, t) -> Binder(p.name, t, true) } + (if (pure) emptyList() else listOf(Binder("heap", Id("Heap"), true))) +
-                (if (s.hasPre && mode == Mode.SOUND) listOf(Binder("pre", App(Id(s.ref("pre")), specArgIds() + heapArgs(Id("heap"))), false)) else emptyList())
-            val used = params.map { it.first.name }.toSet() + calleeParams.values +
+            // A frame lemma quantifies over all parameters; a contract over those of the view.
+            val params = if (mode == Mode.FRAME) f.params else f.viewParams
+            val ctx = params.map { Binder(it.name, it.type, true) } + (if (pure) emptyList() else listOf(Binder("heap", Id("Heap"), true))) +
+                (if (f.contract?.hasPre == true && mode == Mode.SOUND) {
+                    listOf(Binder("pre", App(Id("${f.name}-pre"), f.specParams.map { Id(it.name) } + heapArgs(Id("heap"))), false))
+                } else emptyList())
+            val used = f.params.map { it.name }.toSet() + calleeParams.values +
                 setOf("heap", "pre", "goals", "fuel", "result", "heap'", "returns", "cond!")
+            val vars = f.params.associate { p ->
+                p.name to (if (mode == Mode.SOUND && p.isReceiver && f.receiverConstant != null) Id(f.receiverConstant) else Id(p.name))
+            }
             val st = State(
-                vars = params.associate { (p, _) -> p.name to Id(p.name) } + ("fuel" to Id("fuel")),
-                types = params.associate { (p, t) -> p.name to t } + ("fuel" to Id("Nat")),
+                vars = vars + ("fuel" to Id("fuel")),
+                types = f.params.associate { it.name to it.type } + ("fuel" to Id("Nat")),
                 joins = emptyMap(), heap = Id("heap"), ctx = ctx, casts = emptyMap(), used = used,
                 e = Id("returns"), line = null,
             )
             return walk(f.code, st)
         }
-
-        private fun specArgIds(): List<AExpr> = s.specParams.map { Id(it.name) }
 
         private fun walk(code: AExpr, st: State): Proof = when (code) {
             is AExpr.At -> walk(code.e, st.copy(line = code.line))
@@ -350,61 +393,101 @@ class Goals(private val functions: List<GoalFunction>) {
 
         private fun call(name: String, args: List<AExpr>, code: AExpr.Bind, st: State): Proof {
             if (name.endsWith(".new")) throw GoalsUnsupported("constructor calls are not supported yet")
-            val g = byName[name] ?: throw GoalsUnsupported("it calls ${name.substringAfterLast('.')}, which has no contract")
-            val gReadOnly = name in readOnly
-            if (mode == Mode.FRAME && !gReadOnly) throw GoalsUnsupported("it calls ${g.spec.kotlinName}, which may change the heap")
-            val argValues = args.map { subst(it, st) }
-            val specValues = g.spec.params.zip(argValues).filter { !it.first.isReceiver }.map { it.second }
-            val line = st.line?.toString() ?: ""
+            val g = byName[name] ?: throw GoalsUnsupported("it calls ${name.substringAfterLast('.')}, which kt2ard did not translate")
             if (g.pure != pure) throw GoalsUnsupported("calls between tiers are not supported yet")
+            val fuel = subst(Id("fuel"), st)
+            val argValues = args.map { subst(it, st) }
+            if (mode == Mode.SOUND && g.contract == null) return inline(g, fuel, argValues, code, st)
+            val gReadOnly = name in readOnly
+            if (mode == Mode.FRAME && !gReadOnly) throw GoalsUnsupported("it calls ${g.displayName}, which may change the heap")
+            val specValues = g.specArgs(argValues)
+            val line = st.line?.toString() ?: ""
             var st1 = st
-            val preProof = if (mode == Mode.SOUND && g.spec.hasPre) {
-                goal("pre$line", st1, App(Id(g.spec.ref("pre")), specValues + heapArgs(st.heap)))
+            val preProof = if (mode == Mode.SOUND && g.contract!!.hasPre) {
+                goal("pre$line", st1, App(Id("${g.name}-pre"), specValues + heapArgs(st.heap)))
             } else null
             val (r, s1) = st1.fresh("r$line"); st1 = s1
             val (h, s2) = st1.fresh("h$line"); st1 = s2
             val (callName, s3) = st1.fresh("call$line"); st1 = s3
             val (e, s4) = st1.fresh("e"); st1 = s4
             val call = Id(callName)
-            val calleeArgs = listOf(Id("fuel")) + argValues + heapArgs(st.heap)
-            val frame = App(Id(g.spec.ref("frame")), calleeArgs + call)
+            val frame = App(Id(g.ref("frame")), listOf(fuel) + argValues + heapArgs(st.heap) + call)
             val contract = if (mode == Mode.SOUND) {
-                val head = if (name == s.function) {
-                    App(Id(s.ref("sound")), listOf(Id("goals")) + calleeParams.values.map(::Id))
-                } else Id(calleeParams.getValue(name))
-                App(head, calleeArgs + listOfNotNull(preProof) + call)
+                val viewValues = g.viewArgs(argValues)
+                if (name == f.function) {
+                    // The induction hypothesis.
+                    App(Id("${f.name}-sound-fuel"), listOf(Id("goals")) + calleeParams.values.map(::Id) + fuel + viewValues +
+                        heapArgs(st.heap) + listOfNotNull(preProof) + call)
+                } else {
+                    App(Id(calleeParams.getValue(name)), viewValues + heapArgs(st.heap) + listOfNotNull(preProof) +
+                        Implicit(Id(r)) + (if (pure) emptyList() else listOf(Implicit(Id(h)))) + AExpr.Tuple(listOf(fuel, call)))
+                }
             } else null
+            /** `g-post` of the arguments, followed by [rest]: the result, and the exit heap for tier 2. */
+            fun post(vararg rest: AExpr) = App(Id("${g.name}-post"), specValues + heapArgs(st.heap) + rest)
             val type = g.resultType
             val body: (State) -> Proof = { stIn -> walk(code.k, stIn.copy(vars = stIn.vars + (code.x to Id(r)), types = stIn.types + (code.x to type))) }
             if (pure) {
                 // `bindR-inv e : \Sigma (r : _) (g ... = rOk r) (k r = rOk result)`.
                 val next = st1.copy(e = Id(e))
                 val inner = if (contract == null) body(next) else {
-                    val (post, s5) = next.fresh("$r-post")
-                    val postType = App(Id(g.spec.ref("post")), specValues + Id(r))
-                    Proof.Let(post, contract, body(s5.copy(ctx = s5.ctx + Binder(r, type, true) + Binder(post, postType, false))))
+                    val (postName, s5) = next.fresh("$r-post")
+                    Proof.Let(postName, contract, body(s5.copy(ctx = s5.ctx + Binder(r, type, true) + Binder(postName, post(Id(r)), false))))
                 }
                 return Proof.CaseTuple(App(Id("bindR-inv"), listOf(st.e)), listOf(r, callName, e), inner)
             }
             val inner: Proof = if (gReadOnly) {
                 val next = st1.copy(e = App(Id("heap-subst"), listOf(frame, Id(e))))
                 if (contract == null) body(next) else {
-                    val (post, s5) = next.fresh("$r-post")
-                    val postType = App(Id(g.spec.ref("post")), specValues + listOf(st.heap, Id(r), st.heap))
-                    val motive = App(Id(g.spec.ref("post")), specValues + listOf(st.heap, Id(r)))
-                    Proof.Let(post, App(Id("transport"), listOf(motive, frame, contract)),
-                        body(s5.copy(ctx = s5.ctx + Binder(r, type, true) + Binder(post, postType, false))))
+                    val (postName, s5) = next.fresh("$r-post")
+                    // The contract speaks of the exit heap `h`, which the frame lemma shows is `heap`.
+                    Proof.Let(postName, App(Id("transport"), listOf(post(Id(r)), frame, contract)),
+                        body(s5.copy(ctx = s5.ctx + Binder(r, type, true) + Binder(postName, post(Id(r), st.heap), false))))
                 }
             } else {
                 val next = st1.copy(heap = Id(h), e = Id(e))
                 if (contract == null) body(next) else {
-                    val (post, s5) = next.fresh("$r-post")
-                    val postType = App(Id(g.spec.ref("post")), specValues + listOf(st.heap, Id(r), Id(h)))
-                    Proof.Let(post, contract,
-                        body(s5.copy(ctx = s5.ctx + Binder(r, type, true) + Binder(h, Id("Heap"), true) + Binder(post, postType, false))))
+                    val (postName, s5) = next.fresh("$r-post")
+                    Proof.Let(postName, contract,
+                        body(s5.copy(ctx = s5.ctx + Binder(r, type, true) + Binder(h, Id("Heap"), true) +
+                            Binder(postName, post(Id(r), Id(h)), false))))
                 }
             }
             return Proof.CaseTuple(App(Id("bind-inv"), listOf(st.e)), listOf(r, h, callName, e), inner)
+        }
+
+        /**
+         * Walks the code of [g], which has no contract, in place of the call `g fuel args >>= \lam x => k`.
+         * Each return of `g` with a value `v` continues with `k v`.
+         */
+        private fun inline(g: CodeFunction, fuel: AExpr, argValues: List<AExpr>, code: AExpr.Bind, st0: State): Proof {
+            var st = st0
+            val line = st.line?.toString() ?: ""
+            val (r, s1) = st.fresh("r$line"); st = s1
+            val (h1, s2) = st.fresh("h$line"); st = s2
+            val (callName, s3) = st.fresh("call$line"); st = s3
+            val (rest, s4) = st.fresh("e"); st = s4
+            val (alias, s5) = st.fresh("n"); st = s5
+            val (pred, s6) = st.fresh("fuel"); st = s6
+            val (e, s7) = st.fresh("e"); st = s7
+            val outcome = if (pure) App(Id("rOk"), listOf(Id(r))) else App(Id("ok"), listOf(Id(r), Id(h1)))
+            val callType = Id("${ArendPrinter.inline(App(Id(g.function), listOf(Id(alias)) + argValues + heapArgs(st.heap)))} = ${ArendPrinter.inline(outcome)}")
+            val ret = Return { value, end, stEnd ->
+                val proceed = App(Id(if (pure) "bindR-inline" else "bind-inline"), listOf(st0.e, Id(callName), end))
+                walk(code.k, stEnd.copy(
+                    vars = st0.vars + (code.x to value), types = st0.types + (code.x to g.resultType), joins = st0.joins,
+                    e = proceed, line = st0.line, ret = st0.ret,
+                ))
+            }
+            val inner = st.copy(
+                vars = g.params.map { it.name }.zip(argValues).toMap() + ("fuel" to Id(pred)),
+                types = g.params.associate { it.name to it.type } + ("fuel" to Id("Nat")),
+                joins = emptyMap(), e = Id(e), line = null, ret = ret,
+            )
+            val zero = Proof.Term(App(Id("absurd"), listOf(App(Id(lemma("notOk")), listOf(Id(e), Id("idp"))))))
+            val unfold = Proof.CaseFuel(fuel, alias, callName, callType, e, pred, zero, walk(g.code, inner))
+            val names = if (pure) listOf(r, callName, rest) else listOf(r, h1, callName, rest)
+            return Proof.CaseTuple(App(Id(lemma("bind") + "-inv"), listOf(st0.e)), names, unfold)
         }
 
         private fun jump(k: String, args: List<AExpr>, st: State): Proof {
@@ -423,14 +506,16 @@ class Goals(private val functions: List<GoalFunction>) {
                 return Proof.Term(App(Id("ok-heap"), listOf(st.e)))
             }
             val v = subst(value, st)
+            st.ret?.let { return it.proceed(v, st.e, st) }
+            val specArgs = f.specParams.map { Id(it.name) }
             if (pure) {
-                val goalProof = goal("ret${st.line ?: ""}", st, App(Id(s.ref("post")), specArgIds() + v))
-                val motive = App(Id(s.ref("post")), specArgIds())
+                val goalProof = goal("ret${st.line ?: ""}", st, App(Id("${f.name}-post"), specArgs + v))
+                val motive = App(Id("${f.name}-post"), specArgs)
                 return Proof.Term(App(Id("okR-end"), listOf(motive, st.e, goalProof)))
             }
-            val target = App(Id(s.ref("post")), specArgIds() + listOf(Id("heap"), v, st.heap))
+            val target = App(Id("${f.name}-post"), specArgs + listOf(Id("heap"), v, st.heap))
             val goalProof = goal("ret${st.line ?: ""}", st, target)
-            val motive = App(Id(s.ref("post")), specArgIds() + Id("heap"))
+            val motive = App(Id("${f.name}-post"), specArgs + Id("heap"))
             return Proof.Term(App(Id("ok-end"), listOf(motive, st.e, goalProof)))
         }
 
@@ -592,6 +677,14 @@ class Goals(private val functions: List<GoalFunction>) {
             is Proof.Let -> {
                 out += "$pad\\let ${p.name} => ${ArendPrinter.inline(p.value)} \\in"
                 render(p.body, indent, out)
+            }
+            is Proof.CaseFuel -> {
+                out += "$pad\\case ${ArendPrinter.inline(p.fuel)} \\as ${p.alias}, ${p.call} : ${ArendPrinter.inline(p.callType)} \\with {"
+                out += "$pad  | 0, ${p.e} =>"
+                render(p.zero, indent + 2, out)
+                out += "$pad  | suc ${p.pred}, ${p.e} =>"
+                render(p.suc, indent + 2, out)
+                out += "$pad}"
             }
         }
     }

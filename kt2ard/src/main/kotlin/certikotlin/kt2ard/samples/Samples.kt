@@ -20,9 +20,9 @@ import kotlin.system.exitProcess
  *    Kotlin (constructor calls, array literals) and calls the solution;
  * 2. compiles `Solution.kt` + `Harness.kt` with kotlinc and runs each case on the JVM, checking
  *    the result against `tests.json` (the corpus had never been executed before);
- * 3. translates both files with kt2ard;
+ * 3. translates both files with kt2ard, with the problem's specification `Spec.ard` if it has one;
  * 4. writes `Tests.ard`, stating that each translated case evaluates to the JVM's result, and
- *    `Obligations.ard`, the contracts that no proof in `samples/proofs` claims.
+ *    `Obligations.ard`, the statements and contracts that no proof in `samples/proofs` claims.
  *
  * The Arend output is `samples/kt2ard-samples`, an Arend library that depends on `kotlin-shared`.
  * It is kept in the repository: proofs are written against it (the goals kt2ard generates are in
@@ -90,7 +90,7 @@ private fun runArend(library: File, proofs: File, proofModules: List<String>, re
         generated.printFrom("[ERROR]")
         return false
     }
-    println("Arend: all $cases test cases hold" + if (generated.goals > 0) "; ${generated.goals} contract obligations are open goals" else "")
+    println("Arend: all $cases test cases hold" + if (generated.goals > 0) "; ${generated.goals} obligations are open goals" else "")
     if (proofModules.isEmpty()) return true
 
     // Only the proofs of problems translated in this run: the others import modules that may be missing.
@@ -150,16 +150,16 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
             mismatches.joinToString { i -> "${tests[i]["name"]} (got ${results[i]}, expected ${tests[i]["expected"]})" }
 
         File(arendSrc, packageName.replace('.', '/')).deleteRecursively()
-        val (exit, errors) = translate(File(dir, "Solution.kt"), harnessFile, arendSrc)
+        val spec = File(dir, "Spec.ard").takeIf { it.isFile }
+        val (exit, errors) = translate(listOfNotNull(File(dir, "Solution.kt"), harnessFile, spec), arendSrc)
         if (exit != ExitCode.OK) {
             Report(name, "not translated: ${errors.firstOrNull() ?: exit}$jvmNote", failed = mismatches.isNotEmpty())
         } else {
             writeTests(entry, tests, results, arendSrc)
-            val c = writeObligations(arendSrc)
-            val contracts = if (c.proved + c.open == 0) "" else "; contracts: ${c.proved} proved, ${c.open} open, ${c.withGoals} with goals"
+            val o = writeObligations(arendSrc)
             Report(
-                name, "ok: ${tests.size} cases translated$contracts$jvmNote", cases = tests.size,
-                failed = mismatches.isNotEmpty(), proofModule = c.proofModule,
+                name, "ok: ${tests.size} cases translated${o.summary()}$jvmNote", cases = tests.size,
+                failed = mismatches.isNotEmpty(), proofModule = o.proofModule,
             )
         }
     } catch (e: UnsupportedInput) {
@@ -171,7 +171,7 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
         val stdlib = File(KotlinVersion::class.java.protectionDomain.codeSource.location.toURI())
         val code = K2JVMCompiler().exec(
             PrintStream(System.err), "-no-stdlib", "-no-reflect", "-cp", stdlib.path, "-d", classes.path,
-            File(dir, "Solution.kt").path, harnessFile.path, Kt2Ard.specSource.path,
+            File(dir, "Solution.kt").path, harnessFile.path,
         )
         check(code == ExitCode.OK) { "kotlinc failed on $name" }
         URLClassLoader(arrayOf(classes.toURI().toURL()), javaClass.classLoader).use { loader ->
@@ -201,10 +201,10 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
         }
     }
 
-    /** Runs kt2ard on the solution and the harness; returns the exit code and the error messages. */
-    private fun translate(solution: File, harness: File, arendSrc: File): Pair<ExitCode, List<String>> {
+    /** Runs kt2ard on the solution, the harness and the specification; returns the exit code and the error messages. */
+    private fun translate(inputs: List<File>, arendSrc: File): Pair<ExitCode, List<String>> {
         val arguments = K2JVMCompilerArguments().apply {
-            freeArgs = listOf(solution.path, harness.path)
+            freeArgs = inputs.map { it.path }
             destination = arendSrc.path
         }
         val errors = mutableListOf<String>()
@@ -242,53 +242,58 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
         File(arendSrc, (modulePath + "Tests").joinToString("/") + ".ard").apply { parentFile.mkdirs() }.writeText(text)
     }
 
-    private class Contracts(val proved: Int, val open: Int, val withGoals: Int, val proofModule: String?)
+    private class Obligations(
+        val statements: Int, val statementsProved: Int,
+        val contracts: Int, val contractsProved: Int, val withGoals: Int,
+        val proofModule: String?,
+    ) {
+        fun summary(): String {
+            val parts = mutableListOf<String>()
+            if (statements > 0) parts += "statements: $statementsProved of $statements proved"
+            if (contracts > 0) parts += "contracts: $contractsProved of $contracts proved, $withGoals with goals"
+            return parts.joinToString("") { "; $it" }
+        }
+    }
 
     /**
-     * States each contract of the generated `Solution` module that the problem's module in
-     * `samples/proofs` (`<package>.Proof`) does not prove as an open goal in `Obligations.ard`. A
-     * contract counts as proved when that module defines a term of its type (e.g.
-     * `\func isValidBST-proof : Solution.isValidBST-contract => ...`) and, checked by `runArend`,
-     * typechecks without goals.
+     * The problem's obligations: its statements, the closed types (`\func name : \Type`) of its
+     * specification `Spec.ard`, and its contracts, in the generated `SolutionGoals`. Those that the
+     * problem's module in `samples/proofs` (`<package>.Proof`) does not prove become open goals in
+     * `Obligations.ard`. An obligation counts as proved when that module defines a term of its type
+     * (e.g. `\func statement-proof : statement => ...`) and, checked by `runArend`, typechecks
+     * without goals.
      */
-    private fun writeObligations(arendSrc: File): Contracts {
+    private fun writeObligations(arendSrc: File): Obligations {
         val modulePath = packageName.split('.')
-        val generated = File(arendSrc, (modulePath + "Solution").joinToString("/") + ".ard")
-        if (!generated.isFile) return Contracts(0, 0, 0, null)
-        var module: String? = null
-        var data: String? = null
-        val contracts = mutableListOf<String>()
-        var withGoals = 0
-        for (line in generated.readLines()) {
-            if (Regex("""^\s*\\record \S+-goals$""").containsMatchIn(line)) withGoals++
-            // A class is `\module C \where { ... }`, or for a value class `\data C ...` and `  \where { ... }`.
-            Regex("""^\\module (\S+) \\where \{""").find(line)?.let { module = it.groupValues[1] }
-            Regex("""^\\data (\S+) """).find(line)?.let { data = it.groupValues[1] }
-            if (line == "  \\where {") module = data
-            if (line == "}" || line == "  }") module = null
-            Regex("""^\s*\\func (\S+-contract) : \\Type =>""").find(line)?.let {
-                contracts += listOfNotNull(module, it.groupValues[1]).joinToString(".")
-            }
-        }
+        fun module(name: String) = File(arendSrc, (modulePath + name).joinToString("/") + ".ard").takeIf { it.isFile }?.readLines().orEmpty()
+        val closedType = Regex("""^\\func (\S+) : \\Type =>""")
+        val statements = module("Spec").mapNotNull { closedType.find(it)?.groupValues?.get(1) }
+        val goalsModule = module("SolutionGoals")
+        val contracts = goalsModule.mapNotNull { closedType.find(it)?.groupValues?.get(1) }.filter { it.endsWith("-contract") }
+        val withGoals = goalsModule.count { Regex("""^\\record \S+-goals$""").containsMatchIn(it) }
         val proofModule = modulePath + "Proof"
         val proof = File(proofs, "src/" + proofModule.joinToString("/") + ".ard").takeIf { it.isFile }?.readText()
-        val open = contracts.filter { c ->
-            proof == null || !Regex("""\\func\s+\S+\s*:\s*${Regex.escape(c)}\s""").containsMatchIn(proof)
-        }
-        if (open.isNotEmpty()) {
-            val text = buildString {
-                appendLine("-- Generated by kt2ard samples: the contracts of $name that samples/proofs does not prove yet.")
+        fun proved(name: String) = proof != null && Regex("""\\func\s+\S+\s*:\s*(\S+\.)?${Regex.escape(name)}\s""").containsMatchIn(proof)
+        val open = (statements.map { "Spec" to it } + contracts.map { "SolutionGoals" to it }).filter { !proved(it.second) }
+        val file = File(arendSrc, (modulePath + "Obligations").joinToString("/") + ".ard")
+        if (open.isEmpty()) {
+            file.delete()
+        } else {
+            file.writeText(buildString {
+                appendLine("-- Generated by kt2ard samples: the statements and contracts of $name that samples/proofs does not prove yet.")
                 appendLine()
-                for (m in listOf("Kt.Base", "Kt.Int32", "Kt.Pure", "Kt.Heap", "Kt.Spec")) appendLine("\\import $m")
                 appendLine("\\import ${(modulePath + "Solution").joinToString(".")}")
-                for (c in open) {
+                for (m in open.map { it.first }.distinct()) appendLine("\\import ${(modulePath + m).joinToString(".")}")
+                for ((_, c) in open) {
                     appendLine()
-                    appendLine("\\func ${c.substringAfterLast('.').removeSuffix("-contract")}-open : $c => {?}")
+                    appendLine("\\func ${c.removeSuffix("-contract")}-open : $c => {?}")
                 }
-            }
-            File(arendSrc, (modulePath + "Obligations").joinToString("/") + ".ard").writeText(text)
+            })
         }
-        return Contracts(contracts.size - open.size, open.size, withGoals, proof?.let { proofModule.joinToString(".") })
+        return Obligations(
+            statements.size, statements.count(::proved), contracts.size, contracts.count(::proved), withGoals,
+            proof?.let { proofModule.joinToString(".") },
+        )
     }
 
     private fun arendResult(type: String, r: JvmResult): String = when (r) {

@@ -183,6 +183,13 @@
 -- | The end of a normal run that returned the heap `H`.
 \func ok-heap {A : \Type} {v r : A} {H h' : Heap} (e : ok v H = ok r h') : h' = H => inv (ok-inj e).2
 
+-- | Inlining a call: a normal run of `m >>= k` from `heap` (`bind o k` with `o = m heap`) in which
+-- `m` ran normally (`call`, from `bind-inv`), and stepping through `m` found that it returned `a`
+-- in the heap `h` (`end`, at the return), continues as a run of `k a` from `h`.
+\func bind-inline {A B : \Type} {o : Outcome A} {k : A -> KM B} {result : B} {heap' : Heap} (e : bind o k = ok result heap')
+  {r a : A} {h1 h : Heap} (call : o = ok r h1) (end : ok a h = ok r h1) : k a h = ok result heap'
+  => transport (\lam o' => bind o' k = ok result heap') (call *> inv end) e
+
 -- Steps through code without a heap (tiers 0 and 1, see Kt.Pure)
 --
 -- The same steps for `Result`: a contract of a tier 0 function assumes `f ... = rOk result`.
@@ -242,6 +249,13 @@
 -- | The end of a normal run: what holds of the returned value holds of the result.
 \func okR-end {A : \Type} (P : A -> \Type) {v r : A} (e : rOk v = rOk r) (p : P v) : P r
   => transport P (okR-inj e) p
+
+-- | Inlining a call: a normal run of `m >>=R k` in which `m` ran normally (`call`, from
+-- `bindR-inv`), and stepping through `m` found that it returned `a` (`end`, at the return),
+-- continues as a run of `k a`.
+\func bindR-inline {A B : \Type} {m : Result A} {k : A -> Result B} {result : B} (e : (m >>=R k) = rOk result)
+  {r a : A} (call : m = rOk r) (end : rOk a = rOk r) : k a = rOk result
+  => transport (\lam m' => (m' >>=R k) = rOk result) (call *> inv end) e
 
 -- Comparisons
 

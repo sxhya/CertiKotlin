@@ -6,12 +6,6 @@
 \import Kt.Heap
 \import Kt.Control
 \import Kt.Stdlib
-\import Kt.Spec
-
--- Specification definitions from @file:ArendDefinitions in Solution.kt.
--- The water held by the lines at i and j: min(heights[i], heights[j]) * |i - j| (problem.md).
-\func area (heights : Arr Int32) (i j : Nat) : Int =>
-  minZ (toZ (nth heights i)) (toZ (nth heights j)) *Z pos (natSub i j Nat.+ natSub j i)
 
 -- class Solution: a value class (SUBSET.md 13.7), whose instances are values of this data type
 \data Solution | mkSolution
@@ -49,20 +43,7 @@
           )
         )
 
-    -- Preconditions of Solution.maxArea (Solution.kt:14).
-    \func maxArea-pre (heights : Arr Int32) : \Type =>
-      \Sigma (leN 2 (alen heights)) (leN (alen heights) 100000) (\Pi (i : Nat) -> ltN i (alen heights) -> between 0 10000 (nth heights i))
-
-    -- Postconditions of Solution.maxArea (Solution.kt:14), about its `result`.
-    \func maxArea-post (heights : Arr Int32) (result : Int32) : \Type =>
-      \Sigma (\Pi (i j : Nat) -> ltN i (alen heights) -> ltN j (alen heights) -> not (eqN i j) -> area heights i j <=Z toZ result) (\Sigma (i j : Nat) (ltN i (alen heights)) (ltN j (alen heights)) (not (eqN i j)) (area heights i j = toZ result))
-
-    -- Contract of Solution.maxArea: a normal return from arguments satisfying the preconditions satisfies
-    -- the postconditions. Prove it as a term of this type.
-    \func maxArea-contract : \Type =>
-      \Pi (fuel : Nat) (this : Solution) (heights : Arr Int32)
-          (pre : Solution.maxArea-pre heights)
-          {result : Int32}
-          (returns : Solution.maxArea fuel this heights = rOk result)
-      -> Solution.maxArea-post heights result
+    -- `Solution().maxArea(heights)` returns `result` (given enough fuel).
+    \func maxArea-returns (heights : Arr Int32) (result : Int32) : \Type =>
+      \Sigma (fuel : Nat) (Solution.maxArea fuel mkSolution heights = rOk result)
   }

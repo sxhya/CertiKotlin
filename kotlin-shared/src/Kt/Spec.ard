@@ -1,4 +1,4 @@
--- | Vocabulary for specifications: the Arend side of Kotlin's `preconditions`/`postconditions`.
+-- | Vocabulary for specifications, the Arend files that state what translated code does (see kt2ard).
 --
 -- Specifications describe what a function computes, so they do arithmetic in the unbounded integers
 -- `Int`, not in `Int32`: a specification taken from a problem statement should not inherit Kotlin's

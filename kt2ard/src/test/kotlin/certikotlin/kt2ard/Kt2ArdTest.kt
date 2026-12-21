@@ -69,65 +69,88 @@ class Kt2ArdTest {
     }
 
     @Test
-    fun `turns preconditions and postconditions into a contract, goals and its proof from them`() {
+    fun `a specification gives a function a view, a contract, goals and the proof of the contract from them`() {
         val source = kotlinFile(
-            "Double.kt",
+            "src/demo/Double.kt",
             """
-            @file:ArendDefinitions(${"\"\"\""}\func twiceZ (x : Int) : Int => x +Z x${"\"\"\""})
             package demo
 
-            import certikotlin.spec.*
-
             fun double(x: Int): Int {
-                preconditions(${"\"\"\""}between (-1000) 1000 x${"\"\"\""})
-                postconditions(${"\"\"\""}toZ result = twiceZ (toZ x)${"\"\"\""})
                 return x + x
             }
             """,
         )
-
-        val (result, messages) = compile(source)
-
-        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
-        for (expected in listOf(
-            "\\import Kt.Spec",
-            "\\func twiceZ (x : Int) : Int => x +Z x",
-            // A function of tier 0 is a function of values: its specification has no heap.
-            "\\func double (fuel : Nat) (x : Int32) : Result Int32 \\elim fuel",
-            "| suc fuel => pureR {Int32} (iadd x x)",
-            "\\func double-pre (x : Int32) : \\Type =>\n  between (-1000) 1000 x",
-            "\\func double-post (x : Int32) (result : Int32) : \\Type =>\n  toZ result = twiceZ (toZ x)",
-            "\\func double-contract : \\Type =>",
-            "\\Pi (fuel : Nat) (x : Int32)\n      (pre : double-pre x)",
-            "{result : Int32}\n      (returns : double fuel x = rOk result)",
-            "-> double-post x result",
-            "\\record double-goals\n  | ret9 : \\Pi {x : Int32} (pre : double-pre x)\n      -> double-post x (iadd x x)",
-            "\\func double-sound (goals : double-goals) (fuel : Nat) (x : Int32) (pre : double-pre x)",
-        )) {
-            assertTrue(expected in text, "missing `$expected` in:\n$text")
-        }
-        assertTrue("double-frame" !in text, "a function without a heap needs no frame lemma:\n$text")
-    }
-
-    @Test
-    fun `rejects a specification that is not at the start of the function body`() {
-        val source = kotlinFile(
-            "Late.kt",
+        val spec = kotlinFile(
+            "src/demo/DoubleSpec.ard",
             """
-            import certikotlin.spec.*
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Spec
+            \import demo.Double
 
-            fun f(x: Int): Int {
-                val y = x + 1
-                postconditions("true")
-                return y
-            }
+            \func twiceZ (x : Int) : Int => x +Z x
+            \func double-pre (x : Int32) : \Type => between (-1000) 1000 x
+            \func double-post (x : Int32) (result : Int32) : \Type => toZ result = twiceZ (toZ x)
             """,
         )
 
-        val (result, messages) = compile(source)
+        val (result, messages) = compile(source, spec)
+
+        val modules = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.associate { it.name to it.text }
+        assertEquals(setOf("demo.Double", "demo.DoubleSpec", "demo.DoubleGoals"), modules.keys)
+        // The code, with the view through which specifications see it.
+        val code = modules.getValue("demo.Double")
+        for (expected in listOf(
+            "\\func double (fuel : Nat) (x : Int32) : Result Int32 \\elim fuel",
+            "| suc fuel => pureR {Int32} (iadd x x)",
+            "-- `double(x)` returns `result` (given enough fuel).\n\\func double-returns (x : Int32) (result : Int32) : \\Type =>\n  \\Sigma (fuel : Nat) (double fuel x = rOk result)",
+        )) {
+            assertTrue(expected in code, "missing `$expected` in:\n$code")
+        }
+        assertTrue("double-frame" !in code, "a function without a heap needs no frame lemma:\n$code")
+        // The specification is copied as it is, next to the code.
+        assertEquals(spec.readText(), modules.getValue("demo.DoubleSpec"))
+        // The contract, its goals and the proof of the contract from them.
+        val goals = modules.getValue("demo.DoubleGoals")
+        for (expected in listOf(
+            "\\import demo.Double\n\\import demo.DoubleSpec",
+            "\\func double-contract : \\Type =>\n  \\Pi (x : Int32)\n      (pre : double-pre x)\n      {result : Int32}\n      (returns : double-returns x result)\n  -> double-post x result",
+            "\\record double-goals\n  | ret4 : \\Pi {x : Int32} (pre : double-pre x)\n      -> double-post x (iadd x x)",
+            "\\func double-sound-fuel (goals : double-goals) (fuel : Nat) (x : Int32) (pre : double-pre x)",
+            "\\func double-sound (goals : double-goals)\n  (x : Int32)\n  (pre : double-pre x)",
+            "  => double-sound-fuel goals returns.1 x pre returns.2",
+        )) {
+            assertTrue(expected in goals, "missing `$expected` in:\n$goals")
+        }
+        val arend = arendCli()
+        assumeTrue(arend != null, "the arend CLI is not installed")
+        assertArendAccepts(arend!!)
+    }
+
+    @Test
+    fun `rejects a specification that imports the generated module of no Kotlin file`() {
+        val source = kotlinFile("src/demo/F.kt", "package demo\nfun f(x: Int): Int = x")
+        val spec = kotlinFile("src/demo/FSpec.ard", "\\import Kt.Base\n\\func f-post (x : Int32) (result : Int32) : \\Type => result = x\n")
+
+        val (result, messages) = compile(source, spec)
 
         assertEquals(ExitCode.COMPILATION_ERROR, result.exitCode)
-        assertTrue(messages.any { "must be the first statements of a function body" in it }, messages.joinToString("\n"))
+        assertTrue(messages.any { "must import the module kt2ard generates" in it && "demo.F" in it }, messages.joinToString("\n"))
+        assertNoOutput()
+    }
+
+    @Test
+    fun `warns about a postcondition that names no function`() {
+        val source = kotlinFile("src/demo/G.kt", "package demo\nfun g(x: Int): Int = x")
+        val spec = kotlinFile("src/demo/GSpec.ard", "\\import demo.G\n\\func h-post (x : Int32) (result : Int32) : \\Type => result = x\n")
+
+        val (result, messages) = compile(source, spec)
+
+        assertEquals(ExitCode.OK, result.exitCode, messages.joinToString("\n"))
+        assertTrue(messages.any { "defines h-post, but G.kt has no function h" in it }, messages.joinToString("\n"))
+        // Without contracts there is no goals module, but the code still gets its views.
+        val modules = assertIs<ArendBackendPipelineArtifact>(result).modules.map { it.name }
+        assertEquals(listOf("demo.G", "demo.GSpec"), modules)
     }
 
     @Test
@@ -158,7 +181,7 @@ class Kt2ArdTest {
     }
 
     @Test
-    fun `generated goals prove the contract of a recursive function over the heap`() {
+    fun `generated goals prove the contract of a recursive function over the heap, inlining a helper`() {
         val arend = arendCli()
         assumeTrue(arend != null, "the arend CLI is not installed")
         val source = kotlinFile(
@@ -166,45 +189,155 @@ class Kt2ArdTest {
             """
             package demo.list
 
-            import certikotlin.spec.*
-
             class Node(var value: Int) {
                 var next: Node? = null
             }
 
+            fun nextOf(n: Node): Node? = n.next
+
             fun length(n: Node?): Int {
-                postconditions("heap' = heap")
                 if (n == null) return 0
-                return length(n.next) + 1
+                return length(nextOf(n)) + 1
             }
             """,
         )
-        val (result, messages) = compile(source)
-        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
+        val spec = kotlinFile(
+            "src/ListSpec.ard",
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Heap
+            \import demo.list.List
+
+            \func length-post (n : Maybe Ref) (heap : Heap) (result : Int32) (heap' : Heap) : \Type => heap' = heap
+            """,
+        )
+        val (result, messages) = compile(source, spec)
+        val modules = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.associate { it.name to it.text }
+        val code = modules.getValue("demo.list.List")
+        assertTrue("\\func nextOf-frame (fuel : Nat) (n : Ref) (heap : Heap)" in code, code)
+        val text = modules.getValue("demo.list.ListGoals")
         for (expected in listOf(
-            "| ret11 : \\Pi {n : Maybe Ref} {heap : Heap} (c11 : isNothing n = true)\n      -> length-post n heap 0 heap",
-            "{n! : Ref} (n!-is : n = just n!)",
-            "{r12 : Int32} (r12-post : length-post (refField heap n! 1) heap r12 heap)\n      -> length-post n heap (iadd r12 1) heap",
+            "| ret10 : \\Pi {n : Maybe Ref} {heap : Heap} (c10 : isNothing n = true)\n      -> length-post n heap 0 heap",
+            // nextOf has no contract, so it is inlined: its field read is part of the path.
+            "{n! : Ref} (n!-is : n = just n!)\n      {r11'1 : Int32} (r11'1-post : length-post (refField heap n! 1) heap r11'1 heap)\n      -> length-post n heap (iadd r11'1 1) heap",
+            "\\case fuel \\as n'1, call11 : nextOf n'1 n! heap = ok r11 h11 \\with {",
+            "bind-inline e call11 (getRef-step e'2)",
         )) {
             assertTrue(expected in text, "missing `$expected` in:\n$text")
         }
         // The goals are `heap = heap`; with them, `length-sound` must prove the contract.
-        val proof = out.resolve("demo/list/Proof.ard")
-        proof.writeText(
+        out.resolve("demo/list/Proof.ard").writeText(
             """
             \import Kt.Base
             \import Kt.Heap
-            \import Kt.Spec
             \import demo.list.List
+            \import demo.list.ListSpec
+            \import demo.list.ListGoals
 
             \func goals : length-goals \cowith
-              | ret11 _ => idp
-              | ret12 _ _ _ => idp
+              | ret10 _ => idp
+              | ret11 _ _ _ => idp
 
             \func proof : length-contract => length-sound goals
             """.trimIndent(),
         )
         assertArendAccepts(arend!!)
+    }
+
+    @Test
+    fun `inlines a call to a function without a contract into the goals of its caller`() {
+        val arend = arendCli()
+        assumeTrue(arend != null, "the arend CLI is not installed")
+        val source = kotlinFile(
+            "src/Inline.kt",
+            """
+            package demo.inline
+
+            class Node(val value: Int, val next: Node?)
+
+            fun orElse(a: Node?, b: Node?): Node? {
+                if (a != null) return a
+                return b
+            }
+
+            fun last(n: Node?): Node? {
+                if (n == null) return null
+                return orElse(last(n.next), n)
+            }
+            """,
+        )
+        val spec = kotlinFile(
+            "src/InlineSpec.ard",
+            """
+            \import Kt.Base
+            \import demo.inline.Inline
+
+            \func pick (found : Maybe Node) (here : Node) : Maybe Node \elim found
+              | nothing => just here
+              | just x => just x
+
+            \func lastNode (n : Maybe Node) : Maybe Node \elim n
+              | nothing => nothing
+              | just (mkNode v t) => pick (lastNode t) (mkNode v t)
+
+            \func last-post (n : Maybe Node) (result : Maybe Node) : \Type => result = lastNode n
+            """,
+        )
+        val (result, messages) = compile(source, spec)
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single { it.name == "demo.inline.InlineGoals" }.text
+        // Each return of orElse continues the path of last; orElse's condition (line 6) is on it.
+        for (expected in listOf(
+            "(c6 : not (isNothing r12) = true)\n      {r12! : Node} (r12!-is : r12 = just r12!)\n      -> last-post n (just r12!)",
+            "(c6 : not (isNothing r12) = false)\n      -> last-post n (just n!)",
+        )) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+        assertTrue("orElse-contract" !in text && "orElse-c" !in text, text)
+        out.resolve("demo/inline/Proof.ard").writeText(
+            """
+            \import Kt.Base
+            \import Kt.Lemmas
+            \import demo.inline.Inline
+            \import demo.inline.InlineSpec
+            \import demo.inline.InlineGoals
+
+            \func is-nothing {m : Maybe Node} (c : isNothing m = true) : m = nothing \elim m
+              | nothing => idp
+              | just _ => absurd (false/=true c)
+
+            \func lastNode-at (m : Node) : lastNode (just m) = pick (lastNode (Node.next m)) m \elim m
+              | mkNode _ _ => idp
+
+            \func goals : last-goals \cowith
+              | ret11 c => pmap lastNode (inv (is-nothing c))
+              | ret12 {n} _ {n!} n!-is {r12} post _ {r12!} r12!-is =>
+                pmap (\lam z => pick z n!) (inv r12!-is *> post) *> inv (lastNode-at n!) *> pmap lastNode (inv n!-is)
+              | ret12'1 {n} _ {n!} n!-is {r12} post c =>
+                pmap (\lam z => pick z n!) (inv (is-nothing (not-false c)) *> post) *> inv (lastNode-at n!) *> pmap lastNode (inv n!-is)
+
+            \func proof : last-contract => last-sound goals
+            """.trimIndent(),
+        )
+        assertArendAccepts(arend!!)
+    }
+
+    @Test
+    fun `reports a recursive callee without a contract instead of inlining it`() {
+        val source = kotlinFile(
+            "src/Rec.kt",
+            """
+            package demo.rec
+
+            fun count(n: Int): Int = if (n <= 0) 0 else count(n - 1)
+
+            fun twice(n: Int): Int = count(n)
+            """,
+        )
+        val spec = kotlinFile("src/RecSpec.ard", "\\import Kt.Int32\n\\import demo.rec.Rec\n\\func twice-post (n : Int32) (result : Int32) : \\Type => result = result\n")
+        val (result, messages) = compile(source, spec)
+        assertEquals(ExitCode.OK, result.exitCode, messages.joinToString("\n"))
+        assertTrue(messages.any { "no proof goals for twice: it calls count, which is recursive and has no contract" in it }, messages.joinToString("\n"))
     }
 
     private val tiers = """
@@ -303,36 +436,45 @@ class Kt2ArdTest {
     }
 
     @Test
-    fun `generated goals prove the contract of a recursive function over a value class`() {
+    fun `generated goals prove the contract of a recursive function over a value class, and a statement follows`() {
         val arend = arendCli()
         assumeTrue(arend != null, "the arend CLI is not installed")
         val source = kotlinFile(
             "src/Size.kt",
             """
-            @file:ArendDefinitions(${"\"\"\""}
-            \func size (n : Maybe Node) : Int32 \elim n
-              | nothing => 0
-              | just (mkNode _ t) => iadd (size t) 1
-            ${"\"\"\""})
             package demo.size
-
-            import certikotlin.spec.*
 
             class Node(val value: Int, val next: Node?)
 
             fun length(n: Node?): Int {
-                postconditions("result = size n")
                 if (n == null) return 0
                 return length(n.next) + 1
             }
             """,
         )
-        val (result, messages) = compile(source)
-        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
+        val spec = kotlinFile(
+            "src/SizeSpec.ard",
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import demo.size.Size
+
+            \func size (n : Maybe Node) : Int32 \elim n
+              | nothing => 0
+              | just (mkNode _ t) => iadd (size t) 1
+
+            -- A statement about the code, through its view.
+            \func statement : \Type => \Pi (n : Maybe Node) {r : Int32} -> length-returns n r -> r = size n
+
+            \func length-post (n : Maybe Node) (result : Int32) : \Type => result = size n
+            """,
+        )
+        val (result, messages) = compile(source, spec)
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single { it.name == "demo.size.SizeGoals" }.text
         for (expected in listOf(
-            "| ret14 : \\Pi {n : Maybe Node} (c14 : isNothing n = true)\n      -> length-post n 0",
+            "| ret6 : \\Pi {n : Maybe Node} (c6 : isNothing n = true)\n      -> length-post n 0",
             "{n! : Node} (n!-is : n = just n!)",
-            "{r15 : Int32} (r15-post : length-post (Node.next n!) r15)\n      -> length-post n (iadd r15 1)",
+            "{r7 : Int32} (r7-post : length-post (Node.next n!) r7)\n      -> length-post n (iadd r7 1)",
         )) {
             assertTrue(expected in text, "missing `$expected` in:\n$text")
         }
@@ -342,6 +484,8 @@ class Kt2ArdTest {
             \import Kt.Int32
             \import Kt.Lemmas
             \import demo.size.Size
+            \import demo.size.SizeSpec
+            \import demo.size.SizeGoals
 
             \func is-nothing {m : Maybe Node} (c : isNothing m = true) : m = nothing \elim m
               | nothing => idp
@@ -351,10 +495,13 @@ class Kt2ArdTest {
               | mkNode _ t => idp
 
             \func goals : length-goals \cowith
-              | ret14 c => pmap size (inv (is-nothing c))
-              | ret15 _ q post => pmap (\lam z => iadd z 1) post *> size-node _ *> pmap size (inv q)
+              | ret6 c => pmap size (inv (is-nothing c))
+              | ret7 _ q post => pmap (\lam z => iadd z 1) post *> size-node _ *> pmap size (inv q)
 
             \func proof : length-contract => length-sound goals
+
+            -- The statement is the contract here.
+            \func statement-proof : statement => proof
             """.trimIndent(),
         )
         assertArendAccepts(arend!!)
@@ -374,7 +521,7 @@ class Kt2ArdTest {
         val samples = File(System.getProperty("certikotlin.samples")).listFiles { d -> d.resolve("Solution.kt").isFile }!!.sorted()
         assertEquals(30, samples.size)
         for (dir in samples) {
-            val (result, messages) = compile(dir.resolve("Solution.kt"))
+            val (result, messages) = compile(*listOfNotNull(dir.resolve("Solution.kt"), dir.resolve("Spec.ard").takeIf { it.isFile }).toTypedArray())
             if (dir.name.take(3) in supported) {
                 assertEquals(ExitCode.OK, result.exitCode, "${dir.name}: ${messages.joinToString("\n")}")
             } else {

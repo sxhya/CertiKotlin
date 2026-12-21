@@ -1,0 +1,35 @@
+-- The specification of problem 004 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p004_product_of_array_except_self.Solution
+
+-- answer[i] is the product of every element of nums except nums[i] (problem.md, Statement).
+\func productExcept (nums : Arr Int32) (i : Nat) : Int =>
+  productBelow (alen nums) (\lam j => if (eqN j i) (pos 1) (toZ (nth nums j)))
+
+-- The product of nums[lo], ..., nums[hi - 1].
+\func productRange (nums : Arr Int32) (lo hi : Nat) : Int =>
+  productBelow (natSub hi lo) (\lam j => toZ (nth nums (lo Nat.+ j)))
+
+\func fitsInt32 (z : Int) : Bool => (-2147483648 <=Z z) and (z <=Z 2147483647)
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (nums : Arr Int32) : \Type =>
+  \Sigma (leN 2 (alen nums))
+         (leN (alen nums) 100000)
+         (\Pi (i : Nat) -> ltN i (alen nums) -> between (-30) 30 (nth nums i))
+         (\Pi (k : Nat) -> leN k (alen nums) -> fitsInt32 (productRange nums 0 k))
+         (\Pi (k : Nat) -> leN k (alen nums) -> fitsInt32 (productRange nums k (alen nums)))
+
+-- What problem.md asks of the answer `result`.
+\func Answer (nums : Arr Int32) (result : Arr Int32) : \Type =>
+  \Sigma (alen result = alen nums)
+         (\Pi (i : Nat) -> ltN i (alen nums) -> fitsInt32 (productExcept nums i) -> toZ (nth result i) = productExcept nums i)
+
+-- The statement: on every input that problem.md allows, what `productExceptSelf` returns is an answer.
+\func statement : \Type =>
+  \Pi (nums : Arr Int32) -> Input nums -> \Pi {result : Arr Int32} -> Solution.productExceptSelf-returns nums result -> Answer nums result

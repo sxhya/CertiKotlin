@@ -30,6 +30,7 @@ import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.util.defaultType
 import org.jetbrains.kotlin.ir.util.isFakeOverride
 import org.jetbrains.kotlin.ir.util.primaryConstructor
+import java.io.File
 
 /**
  * Translates the IR of a Kotlin module into Arend, one module per Kotlin source file.
@@ -47,20 +48,22 @@ import org.jetbrains.kotlin.ir.util.primaryConstructor
  * it (AREND_PLAN §3.5). A construct outside the subset is a compile error at its source position,
  * and then nothing is written.
  *
- * Translation runs in two passes: every function is translated first, and then functions with
- * contracts get their specification, and where [Goals] supports their code, proof goals and the
- * proof of the contract from them. Those need the whole program: which callees have contracts,
- * and which leave the heap unchanged.
+ * A Kotlin file can have a specification ([SpecFile]): an Arend file given among the inputs that
+ * imports the file's generated module. Then the generated module also gets the view `f-returns` of
+ * each function ([Contracts.view]), the specification is copied next to it, and the functions it
+ * gives contracts get them in a third module, `SolutionGoals`, with proof goals and the proof of
+ * each contract from its goals where [Goals] supports the code. Those need the whole program: which
+ * callees have contracts, and which leave the heap unchanged.
  */
 // The backend only sees IR after fir2ir has finished, so reading declaration lists is safe.
 @OptIn(UnsafeDuringIrConstructionAPI::class)
-class ArendBackend(private val messageCollector: MessageCollector) {
+class ArendBackend(private val messageCollector: MessageCollector, private val specFiles: List<File> = emptyList()) {
     private val libraryImports = listOf("Kt.Base", "Kt.Int32", "Kt.Pure", "Kt.Heap", "Kt.Control", "Kt.Stdlib")
 
-    /** A translated function; [goal] is set when it has a contract. */
-    private class TranslatedFunction(val func: AFunc, val spec: FunctionSpec?, val goal: GoalFunction?)
+    /** A translated function and what views, contracts and goals need to know of it. */
+    private class TranslatedFunction(val func: AFunc, val code: CodeFunction)
 
-    /** A declaration of a module, or a translated function whose specification decls come later. */
+    /** A declaration of a module, or a translated function whose view and frame lemma come later. */
     private sealed interface Slot {
         class Decl(val decl: ADecl) : Slot
         class Function(val fn: TranslatedFunction) : Slot
@@ -77,21 +80,69 @@ class ArendBackend(private val messageCollector: MessageCollector) {
         val functions get() = (top + classes.flatMap { it.slots }).filterIsInstance<Slot.Function>().map { it.fn }
     }
 
+    /** A specification, attached to the Kotlin file whose module it imports. */
+    private class AttachedSpec(val spec: SpecFile, val module: List<String>)
+
     fun generate(module: IrModuleFragment): List<ArendModule> {
         val program = ProgramInfo(module)
         val parts = program.files.map { collectFile(program, it) }
-        val goals = Goals(parts.flatMap { it.functions }.mapNotNull { it.goal })
-        val modules = parts.map { printFile(program, it, goals) }
+        val specs = attachSpecs(program, parts)
+        for (p in parts) specs[p.file]?.let { attachContracts(p, it) }
+        val goals = Goals(parts.flatMap { it.functions }.map { it.code })
+        val modules = parts.flatMap { printFile(program, it, goals, specs) }
         for ((name, clashing) in modules.groupBy { it.name }) {
             if (clashing.size > 1) {
                 messageCollector.report(
                     CompilerMessageSeverity.ERROR,
-                    "${clashing.size} Kotlin files would generate the same Arend module '$name'. " +
+                    "${clashing.size} inputs would generate the same Arend module '$name'. " +
                         "Rename the files or move them to different packages.",
                 )
             }
         }
         return modules
+    }
+
+    /** Attaches each specification to the one Kotlin file whose generated module it imports. */
+    private fun attachSpecs(program: ProgramInfo, parts: List<FileParts>): Map<IrFile, AttachedSpec> {
+        val attached = mutableMapOf<IrFile, AttachedSpec>()
+        for (file in specFiles) {
+            val spec = SpecFile(file)
+            val matches = parts.filter { program.modulePath(it.file).joinToString(".") in spec.imports }
+            val target = matches.singleOrNull()
+            when {
+                target == null && matches.isEmpty() -> specError(file, "a specification must import the module kt2ard generates from the Kotlin file it specifies " +
+                    "(one of ${parts.joinToString { program.modulePath(it.file).joinToString(".") }})")
+                target == null -> specError(file, "it imports the generated modules of several Kotlin files (${matches.joinToString { it.file.name }}); " +
+                    "a specification belongs to one")
+                !Regex("[A-Za-z_][A-Za-z0-9_]*").matches(spec.moduleName) -> specError(file, "its name must be an Arend module name")
+                target.file in attached -> specError(file, "${target.file.name} already has the specification ${attached.getValue(target.file).spec.file.name}")
+                else -> attached[target.file] = AttachedSpec(spec, program.modulePath(target.file).dropLast(1) + spec.moduleName)
+            }
+        }
+        return attached
+    }
+
+    private fun specError(file: File, message: String) =
+        messageCollector.report(CompilerMessageSeverity.ERROR, "kt2ard: $message", CompilerMessageLocation.create(file.path, 1, 1, null))
+
+    /** Gives the functions of a file the contracts its specification defines. */
+    private fun attachContracts(parts: FileParts, attached: AttachedSpec) {
+        val spec = attached.spec
+        val byName = parts.functions.groupBy { it.code.name }
+        for (name in spec.posts) {
+            val fns = byName[name]
+            when {
+                fns == null -> messageCollector.report(
+                    CompilerMessageSeverity.WARNING,
+                    "kt2ard: ${spec.file.name} defines $name-post, but ${parts.file.name} has no function $name (Arend names: ${byName.keys.joinToString()})",
+                )
+                fns.size > 1 -> specError(spec.file, "$name-post is ambiguous: ${fns.joinToString { it.code.kotlinName }} are all named $name")
+                else -> fns.single().code.contract = Contract(name in spec.pres, attached.module.joinToString("."))
+            }
+        }
+        for (name in spec.pres - spec.posts) {
+            messageCollector.report(CompilerMessageSeverity.WARNING, "kt2ard: ${spec.file.name} defines $name-pre but no $name-post, so no contract")
+        }
     }
 
     private fun collectFile(program: ProgramInfo, file: IrFile): FileParts {
@@ -106,48 +157,29 @@ class ArendBackend(private val messageCollector: MessageCollector) {
         return FileParts(file, funcs, classes, program.referencedFiles.toSet())
     }
 
-    /** The declarations a slot stands for: a function is followed by its specification, frame lemma, goals and their proof. */
-    private fun expand(slot: Slot, goals: Goals): List<ADecl> = when (slot) {
+    /** The declarations a slot stands for: a function is followed by its view and frame lemma. */
+    private fun expand(slot: Slot, goals: Goals, withViews: Boolean): List<ADecl> = when (slot) {
         is Slot.Decl -> listOf(slot.decl)
         is Slot.Function -> {
-            val fn = slot.fn
-            val spec = fn.spec
-            if (spec == null) listOf(fn.func) else {
-                val generated = when (val r = goals.generate(fn.goal!!)) {
-                    is GoalResult.Generated -> r.decls
-                    is GoalResult.Skipped -> {
-                        messageCollector.report(
-                            CompilerMessageSeverity.WARNING,
-                            "kt2ard: no proof goals for ${spec.kotlinName}: ${r.reason}. Its contract is a single obligation.",
-                        )
-                        emptyList()
-                    }
-                }
-                listOf(fn.func) + Contracts.specification(spec) + listOfNotNull(goals.frames[spec.function]) + generated
-            }
+            val code = slot.fn.code
+            listOfNotNull(slot.fn.func, Contracts.view(code).takeIf { withViews }, goals.frames[code.function])
         }
     }
 
-    private fun printFile(program: ProgramInfo, parts: FileParts, goals: Goals): ArendModule {
+    private fun printFile(program: ProgramInfo, parts: FileParts, goals: Goals, specs: Map<IrFile, AttachedSpec>): List<ArendModule> {
         val file = parts.file
-        val top = parts.top.flatMap { expand(it, goals) }
-        val classes = parts.classes.map { c -> AModuleBlock(c.name, c.slots.flatMap { expand(it, goals) }, c.comment, c.data) }
+        val attached = specs[file]
+        val top = parts.top.flatMap { expand(it, goals, attached != null) }
+        val classes = parts.classes.map { c -> AModuleBlock(c.name, c.slots.flatMap { expand(it, goals, attached != null) }, c.comment, c.data) }
         val all = top + classes.flatMap { it.decls }
-        val definitions = Contracts.definitions(file)
-        val hasSpecs = definitions != null || parts.functions.any { it.spec != null }
-        val hasProofs = all.any { it is ARaw && it.lines.any { l -> Regex("""^\\func \S+-(frame|sound) """).containsMatchIn(l) } }
+        val hasFrames = all.any { it is ARaw && it.lines.any { l -> Regex("""^\\func \S+-frame """).containsMatchIn(l) } }
 
         val printer = ArendPrinter()
         printer.line("-- Generated by kt2ard from ${file.name} in package ${file.packageFqName.asString().ifEmpty { "<root>" }}. Do not edit.")
         printer.line()
-        val imports = libraryImports + listOfNotNull("Kt.Spec".takeIf { hasSpecs }, "Kt.Lemmas".takeIf { hasProofs })
+        val imports = libraryImports + listOfNotNull("Kt.Lemmas".takeIf { hasFrames })
         for (import in imports) printer.line("\\import $import")
         for (other in parts.referenced - file) printer.line("\\import ${program.modulePath(other).joinToString(".")}")
-        if (definitions != null) {
-            printer.line()
-            printer.line("-- Specification definitions from @file:ArendDefinitions in ${file.name}.")
-            definitions.lines().forEach { printer.line(it) }
-        }
         for (d in top) {
             printer.line()
             printer.decl(d)
@@ -156,8 +188,69 @@ class ArendBackend(private val messageCollector: MessageCollector) {
             printer.line()
             printer.module(c)
         }
-        return ArendModule(program.modulePath(file), printer.toString())
+        val modules = mutableListOf(ArendModule(program.modulePath(file), printer.toString()))
+        if (attached != null) {
+            modules += ArendModule(attached.module, attached.spec.text)
+            goalsModule(program, parts, goals, attached, specs)?.let { modules += it }
+        }
+        return modules
     }
+
+    /**
+     * `SolutionGoals`: for each function of the file with a contract, the contract, and where goal
+     * generation supports its code, the goals and the proof of the contract from them.
+     */
+    private fun goalsModule(program: ProgramInfo, parts: FileParts, goals: Goals, attached: AttachedSpec, specs: Map<IrFile, AttachedSpec>): ArendModule? {
+        val file = parts.file
+        val contracted = parts.functions.map { it.code }.filter { it.contract != null }
+        if (contracted.isEmpty()) return null
+        val decls = mutableListOf<ARaw>()
+        val otherModules = linkedSetOf<String>()
+        for (f in contracted) {
+            decls += Contracts.contract(f)
+            when (val r = goals.generate(f)) {
+                is GoalResult.Generated -> {
+                    decls += r.decls
+                    for (g in r.callees) {
+                        val gFile = parts.functions.none { it.code === g }
+                        if (gFile) {
+                            // A callee of another file: its contract is in that file's goals module.
+                            val owner = specs.entries.firstOrNull { (_, s) -> s.module.joinToString(".") == g.contract!!.specModule }?.key
+                            if (owner != null) {
+                                otherModules += program.modulePath(owner).joinToString(".")
+                                otherModules += g.contract!!.specModule
+                                otherModules += goalsModulePath(program, owner).joinToString(".")
+                            }
+                        }
+                    }
+                }
+                is GoalResult.Skipped -> {
+                    messageCollector.report(
+                        CompilerMessageSeverity.WARNING,
+                        "kt2ard: no proof goals for ${f.kotlinName}: ${r.reason}. Its contract is a single obligation.",
+                    )
+                    decls += ARaw(listOf("-- No proof goals for ${f.kotlinName}: ${r.reason}."))
+                }
+            }
+        }
+        val printer = ArendPrinter()
+        printer.line("-- Generated by kt2ard from ${file.name} and ${attached.spec.file.name}: the contracts of the functions ${attached.spec.file.name}")
+        printer.line("-- specifies, with proof goals and the proof of each contract from them. Do not edit.")
+        printer.line()
+        for (import in libraryImports + listOf("Kt.Spec", "Kt.Lemmas")) printer.line("\\import $import")
+        printer.line("\\import ${program.modulePath(file).joinToString(".")}")
+        for (other in parts.referenced - file) printer.line("\\import ${program.modulePath(other).joinToString(".")}")
+        printer.line("\\import ${attached.module.joinToString(".")}")
+        for (m in otherModules) printer.line("\\import $m")
+        for (d in decls) {
+            printer.line()
+            printer.decl(d)
+        }
+        return ArendModule(goalsModulePath(program, file), printer.toString())
+    }
+
+    private fun goalsModulePath(program: ProgramInfo, file: IrFile): List<String> =
+        program.modulePath(file).let { it.dropLast(1) + (it.last() + "Goals") }
 
     private fun translateFunction(program: ProgramInfo, file: IrFile, f: IrSimpleFunction, owner: IrClass?): TranslatedFunction {
         val tier = program.tierOf(f)
@@ -166,7 +259,7 @@ class ArendBackend(private val messageCollector: MessageCollector) {
         val bodyMode = if (tier == 0) Mode.PURE else Mode.HEAP
         val names = NameSupply()
         val params = mutableListOf<Pair<String, AExpr>>("fuel" to Id("Nat"))
-        val specParams = mutableListOf<SpecParam>()
+        val codeParams = mutableListOf<Param>()
         val thawed = mutableListOf<Triple<String, String, ArrayElement>>()
         var env = Env(emptyMap())
         for (p in f.parameters) {
@@ -174,7 +267,7 @@ class ArendBackend(private val messageCollector: MessageCollector) {
             val name = if (isReceiver) "this" else names.fresh(p.name.asString())
             val rep = program.types.rep(p.type, signatureMode)
             params += name to rep.type
-            specParams += SpecParam(name, ArendPrinter.inline(rep.type), isReceiver)
+            codeParams += Param(name, rep.type, isReceiver)
             val element = program.types.arrayElement(p.type)
             if (tier == 1 && element != null) {
                 // The body works on a heap copy of each array argument.
@@ -206,7 +299,7 @@ class ArendBackend(private val messageCollector: MessageCollector) {
             is IrExpressionBody -> listOf(body.expression)
             else -> throw Unsupported(f, "function without a body")
         }
-        val (contract, statements) = Contracts.split(file, body)
+        val statements = body
         val isUnit = f.returnType.classFqName?.asString() == "kotlin.Unit"
         val bodyCode = tr.stmts(statements, env) { _ ->
             if (isUnit) AExpr.app(bodyMode.pure, AExpr.unit) else AExpr.app(bodyMode.fail, Id("unreachable"))
@@ -217,14 +310,13 @@ class ArendBackend(private val messageCollector: MessageCollector) {
         val name = program.arendName(f)
         val kotlinName = "${owner?.name?.asString()?.plus(".") ?: ""}${f.name}"
         val func = elimFuel(name, params, resultType, signatureMode, code, listOf("$kotlinName: ${describeTier(program, f)}"))
-        if (contract == null) return TranslatedFunction(func, null, null)
-        if (contract.post.isEmpty()) {
-            messageCollector.report(CompilerMessageSeverity.WARNING, "kt2ard: $kotlinName has preconditions but no postconditions, so no obligation")
-            return TranslatedFunction(func, null, null)
-        }
+        // A method of a value class without fields always gets `mkC`.
+        val receiverConstant = owner?.takeIf { program.isValueClass(it) && program.fields(it).isEmpty() }?.let { program.constructorName(it) }
         val prefix = owner?.let { "${Names.sanitize(it.name.asString())}." } ?: ""
-        val spec = FunctionSpec(prefix, name, kotlinName, file.name, specParams, ArendPrinter.inline(resultType), contract, pure = tier < 2)
-        return TranslatedFunction(func, spec, GoalFunction(spec, params.drop(1).map { it.second }, resultType, code, tier))
+        val info = CodeFunction(
+            "$prefix$name", name, kotlinName, file.name, lineOf(f) ?: 0, codeParams, resultType, code, tier, receiverConstant,
+        )
+        return TranslatedFunction(func, info)
     }
 
     private fun describeTier(program: ProgramInfo, f: IrSimpleFunction): String {

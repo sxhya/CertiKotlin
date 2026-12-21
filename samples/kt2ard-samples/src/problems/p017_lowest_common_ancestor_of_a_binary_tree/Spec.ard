@@ -1,0 +1,87 @@
+-- The specification of problem 017 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p017_lowest_common_ancestor_of_a_binary_tree.Solution
+
+-- The number of nodes.
+\func nodeCount (t : Maybe TreeNode) : Nat \elim t
+  | nothing => 0
+  | just (mkTreeNode _ l r) => suc (nodeCount l Nat.+ nodeCount r)
+
+-- Some node of the tree has the value `x`.
+\func hasValue (t : Maybe TreeNode) (x : Int32) : Bool \elim t
+  | nothing => false
+  | just (mkTreeNode v l r) => ieq v x or hasValue l x or hasValue r x
+
+-- No two nodes of the tree have the same value (problem.md, Constraints): no node's value occurs
+-- below it, and no value occurs in both subtrees of a node. Trees are values, so this also rules out
+-- a subtree that occurs twice (its values would occur twice).
+\func UniqueValues (t : Maybe TreeNode) : \Set0 \elim t
+  | nothing => \Sigma
+  | just (mkTreeNode v l r) =>
+    \Sigma (hasValue l v = false) (hasValue r v = false)
+           (\Pi (x : Int32) -> hasValue l x = true -> hasValue r x = true -> Empty)
+           (UniqueValues l) (UniqueValues r)
+
+-- `s` is a node of the tree `t`: the root, or a node of a subtree.
+\data Sub (t : Maybe TreeNode) (s : TreeNode)
+  | subRoot (t = just s)
+  | subLeft {n : TreeNode} (t = just n) (Sub (TreeNode.left n) s)
+  | subRight {n : TreeNode} (t = just n) (Sub (TreeNode.right n) s)
+
+-- `m` is a node of the tree at `root`.
+\func IsNode (root : Maybe TreeNode) (m : Maybe TreeNode) : \Type =>
+  \Sigma (x : TreeNode) (m = just x) (Sub root x)
+
+-- `m` is a descendant of the node `a`; a node is a descendant of itself (problem.md).
+\func Descendant (a : TreeNode) (m : Maybe TreeNode) : \Type => IsNode (just a) m
+
+-- `c` is a child of `a`.
+\func ChildOf (a c : TreeNode) : \Type => Or (TreeNode.left a = just c) (TreeNode.right a = just c)
+
+-- `a` is the lowest common ancestor of `p` and `q` in the tree at `root` (problem.md): a node of
+-- the tree with both as descendants, no child of which has both (a deeper common ancestor would be
+-- below a child, and then that child would have both).
+\func IsLCA (root p q : Maybe TreeNode) (a : TreeNode) : \Type =>
+  \Sigma (Sub root a) (Descendant a p) (Descendant a q)
+         (\Pi (c : TreeNode) -> ChildOf a c -> Descendant c p -> Descendant c q -> Empty)
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (root p q : Maybe TreeNode) : \Type =>
+  \Sigma (leN 2 (nodeCount root)) (leN (nodeCount root) 100000) (UniqueValues root)
+         (IsNode root p) (IsNode root q) (p = q -> Empty)
+
+-- What problem.md asks of the answer `result`: the lowest common ancestor of `p` and `q`.
+\func Answer (root p q : Maybe TreeNode) (result : Maybe TreeNode) : \Type =>
+  \Sigma (a : TreeNode) (result = just a) (IsLCA root p q a)
+
+-- The statement: on every input that problem.md allows, what `lowestCommonAncestor` returns is an answer.
+\func statement : \Type =>
+  \Pi (root p q : Maybe TreeNode) -> Input root p q -> \Pi {result : Maybe TreeNode}
+    -> Solution.lowestCommonAncestor-returns root p q result -> Answer root p q result
+
+-- The contract of lowestCommonAncestor, the interface kt2ard generates proof goals from (in
+-- SolutionGoals). It must also hold at the recursive calls, on subtrees that may hold both `p` and
+-- `q`, one of them or neither, so it is more general than the statement. The code finds `p` and `q`
+-- by their values, so they must be the only nodes with them. Then the result is their lowest common
+-- ancestor if both are in the tree, the one that is if only one is, and null if neither is.
+
+\func Not (A : \Type) : \Type => A -> Empty
+
+-- Every node of the tree with the value of `a` is `a`.
+\func OnlyWithValue (root : Maybe TreeNode) (a : TreeNode) : \Type =>
+  \Pi (x : TreeNode) -> Sub root x -> ieq (TreeNode.val x) (TreeNode.val a) = true -> x = a
+
+\func lowestCommonAncestor-pre (root p q : Maybe TreeNode) : \Type =>
+  \Sigma (p' q' : TreeNode) (p = just p') (q = just q') (UniqueValues root)
+         (OnlyWithValue root p') (OnlyWithValue root q')
+
+\func lowestCommonAncestor-post (root p q : Maybe TreeNode) (result : Maybe TreeNode) : \Type =>
+  \Sigma (IsNode root p -> IsNode root q -> Answer root p q result)
+         (IsNode root p -> Not (IsNode root q) -> result = p)
+         (Not (IsNode root p) -> IsNode root q -> result = q)
+         (Not (IsNode root p) -> Not (IsNode root q) -> result = nothing)

@@ -12,7 +12,6 @@ import org.jetbrains.kotlin.cli.common.messages.PrintingMessageCollector
 import org.jetbrains.kotlin.cli.pipeline.PipelineArtifactWithExitCode
 import org.jetbrains.kotlin.config.Services
 import java.io.File
-import java.nio.file.Files
 import java.io.PrintStream
 
 /**
@@ -20,10 +19,11 @@ import java.io.PrintStream
  * ([compile]).
  *
  * The command line is kotlinc's (the same [K2JVMCompilerArguments]), with `-d` naming the directory
- * that receives the `.ard` files instead of `.class` files.
+ * that receives the `.ard` files instead of `.class` files. Arend files among the inputs are
+ * specifications ([certikotlin.kt2ard.backend.SpecFile]), each of one Kotlin file.
  */
 object Kt2Ard {
-    const val USAGE = "Usage: kt2ard [kotlinc options] -d <output dir> <Kotlin source files or directories>"
+    const val USAGE = "Usage: kt2ard [kotlinc options] -d <output dir> <Kotlin source files or directories> [<specification .ard files>]"
 
     fun exec(errStream: PrintStream, args: Array<String>): ExitCode {
         val arguments = K2JVMCompilerArguments()
@@ -50,31 +50,19 @@ object Kt2Ard {
      * [certikotlin.kt2ard.pipeline.ArendBackendPipelineArtifact]; otherwise it only carries the exit
      * code, and the diagnostics went to [messageCollector].
      *
-     * Unless `-no-stdlib` is given, the Kotlin stdlib that this process runs on is put on the
-     * classpath. An embedded compiler has no Kotlin home to find one in.
+     * Free arguments ending in `.ard` are specifications rather than Kotlin sources. Unless
+     * `-no-stdlib` is given, the Kotlin stdlib that this process runs on is put on the classpath.
+     * An embedded compiler has no Kotlin home to find one in.
      */
     fun compile(arguments: K2JVMCompilerArguments, messageCollector: MessageCollector): PipelineArtifactWithExitCode {
-        if (arguments.freeArgs.none(::declaresSpecApi)) arguments.freeArgs += specSource.path
+        val (specs, sources) = arguments.freeArgs.partition { it.endsWith(".ard") }
+        arguments.freeArgs = sources
         if (!arguments.noStdlib) {
             arguments.noStdlib = true
             arguments.classpath = listOfNotNull(stdlibJar.path, arguments.classpath).joinToString(File.pathSeparator)
         }
-        return ArendCliPipeline().executeAndReturnPipeLineArtifact(arguments, Services.EMPTY, messageCollector)
+        return ArendCliPipeline(specs.map(::File)).executeAndReturnPipeLineArtifact(arguments, Services.EMPTY, messageCollector)
     }
-
-    /**
-     * The specification API (`certikotlin.spec`: `preconditions`, `postconditions`,
-     * `@ArendDefinitions`), bundled as a resource and added to every compilation unless the sources
-     * already contain it.
-     */
-    val specSource: File by lazy {
-        val dir = Files.createTempDirectory("kt2ard-spec").toFile().apply { deleteOnExit() }
-        val text = Kt2Ard::class.java.getResource("/certikotlin/spec/Spec.kt")!!.readText()
-        File(dir, "Spec.kt").apply { writeText(text); deleteOnExit() }
-    }
-
-    private fun declaresSpecApi(path: String): Boolean =
-        File(path).let { it.isFile && it.name == "Spec.kt" && "package certikotlin.spec" in it.readText() }
 
     private val stdlibJar: File
         get() = File(KotlinVersion::class.java.protectionDomain.codeSource.location.toURI())

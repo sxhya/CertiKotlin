@@ -1,0 +1,366 @@
+-- Proofs about problem 017: the contract of lowestCommonAncestor, from the goals kt2ard generated
+-- for it (SolutionGoals), and the statement of problem.md (Spec), from the contract.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Lemmas
+\import problems.p017_lowest_common_ancestor_of_a_binary_tree.Solution
+\import problems.p017_lowest_common_ancestor_of_a_binary_tree.Spec
+\import problems.p017_lowest_common_ancestor_of_a_binary_tree.SolutionGoals
+
+-- Booleans, Maybe and equality of values
+
+\func is-nothing {A : \Type} {m : Maybe A} (c : isNothing m = true) : m = nothing \elim m
+  | nothing => idp
+  | just _ => absurd (false/=true c)
+
+\func fromJust {A : \Type} (d : A) (m : Maybe A) : A \elim m
+  | nothing => d
+  | just a => a
+
+\func just-inj {A : \Type} {a b : A} (e : just a = just b) : a = b => pmap (fromJust a) e
+
+\func eqN-refl (a : Nat) : eqN a a = true \elim a
+  | 0 => idp
+  | suc a => eqN-refl a
+
+\func eqN-eq {a b : Nat} (e : eqN a b = true) : a = b \elim a, b
+  | 0, 0 => idp
+  | 0, suc _ => absurd (false/=true e)
+  | suc _, 0 => absurd (false/=true e)
+  | suc a, suc b => pmap suc (eqN-eq e)
+
+-- | Two nodes whose values `ieq` tells apart are different.
+\func val-ne {n a : TreeNode} (c : ieq (TreeNode.val n) (TreeNode.val a) = false) (e : a = n) : Empty
+  => false/=true (inv c *> transport (\lam z => ieq (TreeNode.val n) (TreeNode.val z) = true) (inv e) (eqN-refl (TreeNode.val n)))
+
+\func or3-2 (a : Bool) {b c : Bool} (e : b = true) : a or b or c = true \elim a
+  | true => idp
+  | false => transport (\lam x => x or c = true) (inv e) idp
+
+\func or3-3 (a b : Bool) {c : Bool} (e : c = true) : a or b or c = true \elim a, b
+  | true, _ => idp
+  | false, true => idp
+  | false, false => e
+
+\func or3-congr {a a' b b' c c' : Bool} (p : a = a') (q : b = b') (r : c = c') : a or b or c = a' or b' or c'
+  => path (\lam i => (p @ i) or (q @ i) or (r @ i))
+
+-- Nodes and values
+
+\func has-congr (t : Maybe TreeNode) {a b : Int32} (e : ieq a b = true) : hasValue t a = hasValue t b \elim t
+  | nothing => idp
+  | just (mkTreeNode v l r) => or3-congr (pmap (eqN v) (eqN-eq e)) (has-congr l e) (has-congr r e)
+
+-- | The value of a node of a tree is in the tree.
+\func sub-has {t : Maybe TreeNode} {s : TreeNode} (h : Sub t s) : hasValue t (TreeNode.val s) = true \elim h
+  | subRoot e => transport (\lam t' => hasValue t' (TreeNode.val s) = true) (inv e) (here s)
+  | subLeft {n} e h' => transport (\lam t' => hasValue t' (TreeNode.val s) = true) (inv e) (inLeft n (sub-has h'))
+  | subRight {n} e h' => transport (\lam t' => hasValue t' (TreeNode.val s) = true) (inv e) (inRight n (sub-has h'))
+  \where {
+    \func here (s : TreeNode) : hasValue (just s) (TreeNode.val s) = true \elim s
+      | mkTreeNode v l r => transport (\lam x => x or hasValue l v or hasValue r v = true) (inv (eqN-refl v)) idp
+
+    \func inLeft (n : TreeNode) {x : Int32} (e : hasValue (TreeNode.left n) x = true) : hasValue (just n) x = true \elim n
+      | mkTreeNode v l r => or3-2 (ieq v x) e
+
+    \func inRight (n : TreeNode) {x : Int32} (e : hasValue (TreeNode.right n) x = true) : hasValue (just n) x = true \elim n
+      | mkTreeNode v l r => or3-3 (ieq v x) (hasValue l x) e
+  }
+
+-- | A value in a tree is the value of one of its nodes.
+\func has-sub (t : Maybe TreeNode) {x : Int32} (e : hasValue t x = true)
+  : \Sigma (s : TreeNode) (Sub t s) (ieq (TreeNode.val s) x = true) \elim t
+  | nothing => absurd (false/=true e)
+  | just (mkTreeNode v l r) => \case ieq v x \as b, idp : ieq v x = b \with {
+    | true, ev => (mkTreeNode v l r, subRoot idp, ev)
+    | false, ev => \case hasValue l x \as b', idp : hasValue l x = b' \with {
+      | true, el => \let s => has-sub l el \in (s.1, subLeft idp s.2, s.3)
+      | false, el =>
+        \let s => has-sub r (transport (\lam z => z or hasValue r x = true) el
+                    (transport (\lam z => z or hasValue l x or hasValue r x = true) ev e))
+        \in (s.1, subRight idp s.2, s.3)
+    }
+  }
+
+\func sub-nothing {x : TreeNode} (h : Sub nothing x) : Empty \elim h
+  | subRoot e => nothing/=just e
+  | subLeft e _ => nothing/=just e
+  | subRight e _ => nothing/=just e
+
+-- | A node of a tree is its root or a node of a subtree.
+\func sub-cases {n x : TreeNode} (h : Sub (just n) x) : Or (x = n) (Or (Sub (TreeNode.left n) x) (Sub (TreeNode.right n) x)) \elim h
+  | subRoot e => inl (inv (just-inj e))
+  | subLeft e h' => inr (inl (transport (\lam m => Sub (TreeNode.left m) x) (inv (just-inj e)) h'))
+  | subRight e h' => inr (inr (transport (\lam m => Sub (TreeNode.right m) x) (inv (just-inj e)) h'))
+
+-- | Whether `a` is a node of the tree is decidable, by looking for its value.
+\func node-dec {t : Maybe TreeNode} {a : TreeNode} (o : OnlyWithValue t a) : Or (Sub t a) (Not (Sub t a))
+  => \case hasValue t (TreeNode.val a) \as b, idp : hasValue t (TreeNode.val a) = b \with {
+    | true, e => \let s => has-sub t e \in inl (transport (Sub t) (o s.1 s.2 s.3) s.2)
+    | false, e => inr (\lam h => false/=true (inv e *> sub-has h))
+  }
+
+-- | In a tree with unique values, nodes with equal values are equal.
+\func unique-sub {t : Maybe TreeNode} (u : UniqueValues t) {x y : TreeNode} (hx : Sub t x) (hy : Sub t y)
+  (e : ieq (TreeNode.val x) (TreeNode.val y) = true) : x = y \elim t
+  | nothing => absurd (sub-nothing hx)
+  | just (mkTreeNode v l r) => \case sub-cases hx, sub-cases hy \with {
+    | inl xe, inl ye => xe *> inv ye
+    | inl xe, inr (inl yl) => absurd (false/=true (inv u.1 *> has-congr l (atX e xe) *> sub-has yl))
+    | inl xe, inr (inr yr) => absurd (false/=true (inv u.2 *> has-congr r (atX e xe) *> sub-has yr))
+    | inr (inl xl), inl ye => absurd (false/=true (inv u.1 *> inv (has-congr l (atY e ye)) *> sub-has xl))
+    | inr (inr xr), inl ye => absurd (false/=true (inv u.2 *> inv (has-congr r (atY e ye)) *> sub-has xr))
+    | inr (inl xl), inr (inl yl) => unique-sub {l} u.4 xl yl e
+    | inr (inr xr), inr (inr yr) => unique-sub {r} u.5 xr yr e
+    | inr (inl xl), inr (inr yr) => absurd (u.3 (TreeNode.val x) (sub-has xl) (has-congr r e *> sub-has yr))
+    | inr (inr xr), inr (inl yl) => absurd (u.3 (TreeNode.val y) (sub-has yl) (inv (has-congr r e) *> sub-has xr))
+  }
+  \where {
+    \func atX {x y n : TreeNode} (e : ieq (TreeNode.val x) (TreeNode.val y) = true) (xe : x = n) : ieq (TreeNode.val n) (TreeNode.val y) = true
+      => transport (\lam z => ieq (TreeNode.val z) (TreeNode.val y) = true) xe e
+
+    \func atY {x y n : TreeNode} (e : ieq (TreeNode.val x) (TreeNode.val y) = true) (ye : y = n) : ieq (TreeNode.val x) (TreeNode.val n) = true
+      => transport (\lam z => ieq (TreeNode.val x) (TreeNode.val z) = true) ye e
+  }
+
+\func uv-left {n : TreeNode} (u : UniqueValues (just n)) : UniqueValues (TreeNode.left n) \elim n
+  | mkTreeNode _ _ _ => u.4
+
+\func uv-right {n : TreeNode} (u : UniqueValues (just n)) : UniqueValues (TreeNode.right n) \elim n
+  | mkTreeNode _ _ _ => u.5
+
+-- | No value occurs in both subtrees.
+\func disjoint {n : TreeNode} (u : UniqueValues (just n)) {x : TreeNode} (hl : Sub (TreeNode.left n) x) (hr : Sub (TreeNode.right n) x) : Empty \elim n
+  | mkTreeNode _ _ _ => u.3 (TreeNode.val x) (sub-has hl) (sub-has hr)
+
+-- | A node is not a node of a subtree of one of its children.
+\func no-self-below {n c : TreeNode} (u : UniqueValues (just n)) (ch : ChildOf n c) (h : Sub (just c) n) : Empty \elim n
+  | mkTreeNode v l r => \case ch \with {
+    | inl e => false/=true (inv u.1 *> pmap (\lam t => hasValue t v) e *> sub-has h)
+    | inr e => false/=true (inv u.2 *> pmap (\lam t => hasValue t v) e *> sub-has h)
+  }
+
+\func node-of {root p : Maybe TreeNode} {p' : TreeNode} (pe : p = just p') (i : IsNode root p) : Sub root p'
+  => transport (Sub root) (just-inj (inv i.2 *> pe)) i.3
+
+\func not-in-nothing {root m : Maybe TreeNode} (re : root = nothing) (i : IsNode root m) : Empty
+  => sub-nothing (transport (\lam t => Sub t i.1) re i.3)
+
+-- The precondition
+
+\func p-null {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q) (c : isNothing p = true) : Empty
+  => false/=true (inv (pmap isNothing pre.3) *> c)
+
+\func q-null {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q) (c : isNothing q = true) : Empty
+  => false/=true (inv (pmap isNothing pre.4) *> c)
+
+-- | What the precondition says of `p`, about the node `p!` a smart cast found.
+\func only-p {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q) {p! : TreeNode} (p!-is : p = just p!)
+  {side : Maybe TreeNode} (incl : \Pi {x : TreeNode} -> Sub side x -> Sub root x) : OnlyWithValue side p!
+  => \lam x h => transport (OnlyWithValue root) (inv (just-inj (inv p!-is *> pre.3))) pre.6 x (incl h)
+
+\func only-q {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q) {q! : TreeNode} (q!-is : q = just q!)
+  {side : Maybe TreeNode} (incl : \Pi {x : TreeNode} -> Sub side x -> Sub root x) : OnlyWithValue side q!
+  => \lam x h => transport (OnlyWithValue root) (inv (just-inj (inv q!-is *> pre.4))) pre.7 x (incl h)
+
+-- | The precondition holds of a subtree.
+\func pre-sub {root : Maybe TreeNode} {n : TreeNode} (re : root = just n) {p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
+  {side : Maybe TreeNode} (u : UniqueValues (just n) -> UniqueValues side) (incl : \Pi {x : TreeNode} -> Sub side x -> Sub root x)
+  : lowestCommonAncestor-pre side p q
+  => (pre.1, pre.2, pre.3, pre.4, u (transport UniqueValues re pre.5), \lam x h => pre.6 x (incl h), \lam x h => pre.7 x (incl h))
+
+-- Postconditions
+
+\func nothing-post {root p q : Maybe TreeNode} (re : root = nothing) : lowestCommonAncestor-post root p q nothing
+  => (\lam i _ => absurd (not-in-nothing re i), \lam i _ => absurd (not-in-nothing re i),
+      \lam _ i => absurd (not-in-nothing re i), \lam _ _ => idp)
+
+\func answer-swap {root p q r : Maybe TreeNode} (a : Answer root q p r) : Answer root p q r
+  => (a.1, a.2, (a.3.1, a.3.3, a.3.2, \lam c ch dp dq => a.3.4 c ch dq dp))
+
+\func post-swap {root p q r : Maybe TreeNode} (h : lowestCommonAncestor-post root q p r) : lowestCommonAncestor-post root p q r
+  => (\lam ip iq => answer-swap (h.1 iq ip), \lam ip nq => h.3 nq ip, \lam np iq => h.2 iq np, \lam np nq => h.4 nq np)
+
+-- | When `p` is the root, the root is the answer.
+\func at-root {root p q : Maybe TreeNode} {n : TreeNode} (re : root = just n) (pn : p = just n) (u : UniqueValues (just n))
+  : lowestCommonAncestor-post root p q (just n)
+  => (\lam ip iq => (n, idp, (subRoot re, (n, pn, subRoot idp), transport (\lam t => IsNode t q) re iq,
+        \lam c ch dp _ => no-self-below u ch (node-of pn dp))),
+      \lam _ _ => inv pn,
+      \lam np _ => absurd (np (n, pn, subRoot re)),
+      \lam np _ => absurd (np (n, pn, subRoot re)))
+
+-- | The root has `p`'s value, so it is `p`.
+\func found-p {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q) {n : TreeNode} (re : root = just n)
+  {p! : TreeNode} (p!-is : p = just p!) (c : ieq (TreeNode.val n) (TreeNode.val p!) = true)
+  : lowestCommonAncestor-post root p q (just n)
+  => \let np : n = p! => only-p pre p!-is (\lam h => h) n (subRoot re) c
+     \in at-root re (p!-is *> pmap (\lam z => just z) (inv np)) (transport UniqueValues re pre.5)
+
+\func found-q {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q) {n : TreeNode} (re : root = just n)
+  {q! : TreeNode} (q!-is : q = just q!) (c : ieq (TreeNode.val n) (TreeNode.val q!) = true)
+  : lowestCommonAncestor-post root p q (just n)
+  => \let nq : n = q! => only-q pre q!-is (\lam h => h) n (subRoot re) c
+     \in post-swap (at-root re (q!-is *> pmap (\lam z => just z) (inv nq)) (transport UniqueValues re pre.5))
+
+-- | A subtree whose result is not null holds `p` or `q`.
+\func found-something {t p q r : Maybe TreeNode} {p' q' : TreeNode} (pe : p = just p') (qe : q = just q')
+  (op : OnlyWithValue t p') (oq : OnlyWithValue t q') (h : lowestCommonAncestor-post t p q r) (nn : isNothing r = false)
+  : Or (Sub t p') (Sub t q')
+  => \case node-dec op, node-dec oq \with {
+    | inl s, _ => inl s
+    | _, inl s => inr s
+    | inr np, inr nq => absurd (false/=true (inv nn *> pmap isNothing (h.4 (\lam i => np (node-of pe i)) (\lam i => nq (node-of qe i)))))
+  }
+
+-- | A subtree whose result is null holds neither.
+\func found-nothing {t p q : Maybe TreeNode} {p' q' : TreeNode} (pe : p = just p') (qe : q = just q')
+  (op : OnlyWithValue t p') (oq : OnlyWithValue t q') (h : lowestCommonAncestor-post t p q nothing)
+  : \Sigma (Not (Sub t p')) (Not (Sub t q'))
+  => (\lam sp => \case node-dec oq \with {
+        | inl sq => nothing/=just (h.1 (p', pe, sp) (q', qe, sq)).2
+        | inr nq => nothing/=just (h.2 (p', pe, sp) (\lam i => nq (node-of qe i)) *> pe)
+      },
+      \lam sq => \case node-dec op \with {
+        | inl sp => nothing/=just (h.1 (p', pe, sp) (q', qe, sq)).2
+        | inr np => nothing/=just (h.3 (\lam i => np (node-of pe i)) (q', qe, sq) *> qe)
+      })
+
+-- | Both subtrees hold one of `p` and `q`: the root is the answer.
+\func split {root p q : Maybe TreeNode} {n : TreeNode} (re : root = just n) {p' q' : TreeNode} (pe : p = just p') (qe : q = just q')
+  (u : UniqueValues (just n))
+  (inL : Or (Sub (TreeNode.left n) p') (Sub (TreeNode.left n) q'))
+  (inR : Or (Sub (TreeNode.right n) p') (Sub (TreeNode.right n) q'))
+  : lowestCommonAncestor-post root p q (just n)
+  => (\lam ip iq => (n, idp, (subRoot re, transport (\lam t => IsNode t p) re ip, transport (\lam t => IsNode t q) re iq,
+        \lam c ch dp dq => \let | sp => node-of pe dp | sq => node-of qe dq \in \case ch \with {
+          | inl e => \case inR \with {
+            | inl r => disjoint u (transport (\lam t => Sub t p') (inv e) sp) r
+            | inr r => disjoint u (transport (\lam t => Sub t q') (inv e) sq) r
+          }
+          | inr e => \case inL \with {
+            | inl l => disjoint u l (transport (\lam t => Sub t p') (inv e) sp)
+            | inr l => disjoint u l (transport (\lam t => Sub t q') (inv e) sq)
+          }
+        })),
+      \lam ip nq => absurd (\case inL, inR \with {
+        | inl l, inl r => disjoint u l r
+        | inr l, _ => nq (q', qe, subLeft re l)
+        | _, inr r => nq (q', qe, subRight re r)
+      }),
+      \lam np iq => absurd (\case inL, inR \with {
+        | inr l, inr r => disjoint u l r
+        | inl l, _ => np (p', pe, subLeft re l)
+        | _, inl r => np (p', pe, subRight re r)
+      }),
+      \lam np nq => absurd (\case inL \with {
+        | inl l => np (p', pe, subLeft re l)
+        | inr l => nq (q', qe, subLeft re l)
+      }))
+
+-- | A tree in which `p` and `q` are where they are in one of its parts has the same answer.
+\func post-lift {root side p q r : Maybe TreeNode} {p' q' : TreeNode} (pe : p = just p') (qe : q = just q')
+  (incl : \Pi {x : TreeNode} -> Sub side x -> Sub root x)
+  (back-p : Sub root p' -> Sub side p') (back-q : Sub root q' -> Sub side q')
+  (h : lowestCommonAncestor-post side p q r) : lowestCommonAncestor-post root p q r
+  => \let | up-p (i : IsNode root p) : IsNode side p => (p', pe, back-p (node-of pe i))
+          | up-q (i : IsNode root q) : IsNode side q => (q', qe, back-q (node-of qe i))
+          | down (m : Maybe TreeNode) (i : IsNode side m) : IsNode root m => (i.1, i.2, incl i.3)
+     \in (\lam ip iq => \let a => h.1 (up-p ip) (up-q iq) \in (a.1, a.2, (incl a.3.1, a.3.2, a.3.3, a.3.4)),
+          \lam ip nq => h.2 (up-p ip) (\lam i => nq (down q i)),
+          \lam np iq => h.3 (\lam i => np (down p i)) (up-q iq),
+          \lam np nq => h.4 (\lam i => np (down p i)) (\lam i => nq (down q i)))
+
+-- | A node of the tree other than the root, and not in one subtree, is in the other.
+\func other-side {root : Maybe TreeNode} {n x : TreeNode} (re : root = just n) (c : ieq (TreeNode.val n) (TreeNode.val x) = false)
+  (s : Sub root x) : Or (Sub (TreeNode.left n) x) (Sub (TreeNode.right n) x)
+  => \case sub-cases (transport (\lam t => Sub t x) re s) \with {
+    | inl xe => absurd (val-ne c xe)
+    | inr side => side
+  }
+
+-- The goals of the recursive case
+
+\func split-goal {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q) {n : TreeNode} (re : root = just n)
+  {p! q! : TreeNode} (p!-is : p = just p!) (q!-is : q = just q!)
+  {A B : Maybe TreeNode} (hA : lowestCommonAncestor-post (TreeNode.left n) p q A) (hB : lowestCommonAncestor-post (TreeNode.right n) p q B)
+  (nA : isNothing A = false) (nB : isNothing B = false)
+  : lowestCommonAncestor-post root p q (just n)
+  => split re p!-is q!-is (transport UniqueValues re pre.5)
+       (found-something p!-is q!-is (only-p pre p!-is (\lam h => subLeft re h)) (only-q pre q!-is (\lam h => subLeft re h)) hA nA)
+       (found-something p!-is q!-is (only-p pre p!-is (\lam h => subRight re h)) (only-q pre q!-is (\lam h => subRight re h)) hB nB)
+
+-- | The right subtree holds neither `p` nor `q`: the answer is the left one's.
+\func keep-left {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q) {n : TreeNode} (re : root = just n)
+  {p! q! : TreeNode} (p!-is : p = just p!) (q!-is : q = just q!)
+  (cp : ieq (TreeNode.val n) (TreeNode.val p!) = false) (cq : ieq (TreeNode.val n) (TreeNode.val q!) = false)
+  {A : Maybe TreeNode} (hA : lowestCommonAncestor-post (TreeNode.left n) p q A) (hB : lowestCommonAncestor-post (TreeNode.right n) p q nothing)
+  : lowestCommonAncestor-post root p q A
+  => \let none => found-nothing p!-is q!-is (only-p pre p!-is (\lam h => subRight re h)) (only-q pre q!-is (\lam h => subRight re h)) hB
+     \in post-lift p!-is q!-is (\lam h => subLeft re h)
+           (\lam s => \case other-side re cp s \with { | inl l => l | inr r => absurd (none.1 r) })
+           (\lam s => \case other-side re cq s \with { | inl l => l | inr r => absurd (none.2 r) })
+           hA
+
+-- | The left subtree holds neither: the answer is the right one's.
+\func keep-right {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q) {n : TreeNode} (re : root = just n)
+  {p! q! : TreeNode} (p!-is : p = just p!) (q!-is : q = just q!)
+  (cp : ieq (TreeNode.val n) (TreeNode.val p!) = false) (cq : ieq (TreeNode.val n) (TreeNode.val q!) = false)
+  {B : Maybe TreeNode} (hA : lowestCommonAncestor-post (TreeNode.left n) p q nothing) (hB : lowestCommonAncestor-post (TreeNode.right n) p q B)
+  : lowestCommonAncestor-post root p q B
+  => \let none => found-nothing p!-is q!-is (only-p pre p!-is (\lam h => subLeft re h)) (only-q pre q!-is (\lam h => subLeft re h)) hA
+     \in post-lift p!-is q!-is (\lam h => subRight re h)
+           (\lam s => \case other-side re cp s \with { | inl l => absurd (none.1 l) | inr r => r })
+           (\lam s => \case other-side re cq s \with { | inl l => absurd (none.2 l) | inr r => r })
+           hB
+
+-- The goals
+
+\func lca-goals : lowestCommonAncestor-goals \cowith
+  | ret16 {root} {p} {q} pre c16 => nothing-post (is-nothing c16)
+  | pre19 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 => absurd (p-null pre c17)
+  | pre20 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post => absurd (p-null pre c17)
+  | ret21 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1 => absurd (p-null pre c17)
+  | ret22 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (p-null pre c17)
+  | ret22'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (p-null pre c17)
+  | ret22'2 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c22 => absurd (p-null pre c17)
+  | ret22'3 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c22 => absurd (p-null pre c17)
+  | ret17 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 => absurd (p-null pre c17)
+  | pre19'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 => absurd (p-null pre c17)
+  | pre20'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post => absurd (p-null pre c17)
+  | ret21'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1 => absurd (p-null pre c17)
+  | ret22'4 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (p-null pre c17)
+  | ret22'5 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (p-null pre c17)
+  | ret22'6 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c22 => absurd (p-null pre c17)
+  | ret22'7 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c22 => absurd (p-null pre c17)
+  | ret17'1 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 => found-p pre root!-is p!-is c17'1
+  | pre19'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 => absurd (q-null pre c17'2)
+  | pre20'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post => absurd (q-null pre c17'2)
+  | ret21'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1 => absurd (q-null pre c17'2)
+  | ret22'8 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (q-null pre c17'2)
+  | ret22'9 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (q-null pre c17'2)
+  | ret22'10 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c22 => absurd (q-null pre c17'2)
+  | ret22'11 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c22 => absurd (q-null pre c17'2)
+  | ret17'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 => found-q pre root!-is q!-is c17'3
+  | pre19'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 => pre-sub root!-is pre uv-left (\lam h => subLeft root!-is h)
+  | pre20'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post => pre-sub root!-is pre uv-right (\lam h => subRight root!-is h)
+  | ret21'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1 => split-goal pre root!-is p!-is q!-is r19-post r20-post (not-true c21) (not-true c21'1)
+  | ret22'12 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (false/=true (inv (not-true c21) *> c22))
+  | ret22'13 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1 c22 => keep-left pre root!-is p!-is q!-is c17'1 c17'3 r19-post (transport (lowestCommonAncestor-post (TreeNode.right root!) p q) (is-nothing (not-false c21'1)) r20-post)
+  | ret22'14 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c22 => keep-right pre root!-is p!-is q!-is c17'1 c17'3 (transport (lowestCommonAncestor-post (TreeNode.left root!) p q) (is-nothing c22) r19-post) r20-post
+  | ret22'15 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c22 => absurd (false/=true (inv c22 *> not-false c21))
+
+\func lowestCommonAncestor-proof : lowestCommonAncestor-contract => lowestCommonAncestor-sound lca-goals
+
+-- The statement of problem.md, from the contract: its input satisfies the precondition (values are
+-- unique, so `p` and `q` are the only nodes with their values), and both `p` and `q` are in the tree.
+\func statement-proof : statement => from-contract
+  \where
+    \func from-contract (root p q : Maybe TreeNode) (i : Input root p q) {result : Maybe TreeNode}
+      (ret : Solution.lowestCommonAncestor-returns root p q result) : Answer root p q result
+      => (lowestCommonAncestor-proof root p q
+            (i.4.1, i.5.1, i.4.2, i.5.2, i.3, \lam x h e => unique-sub i.3 h i.4.3 e, \lam x h e => unique-sub i.3 h i.5.3 e)
+            ret).1 i.4 i.5

@@ -7,7 +7,7 @@
 \data Bool | false | true
   \where {
     -- | A `Bool` where a type is expected means "is `true`". This is what lets specifications
-    -- (Kotlin `preconditions`/`postconditions`) be written as boolean expressions.
+    -- (kt2ard's statements and contracts) be written as boolean expressions.
     \use \coerce isTrue (b : Bool) : \Type => b = true
   }
 

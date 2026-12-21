@@ -15,12 +15,6 @@ kotlin {
     jvmToolchain(21)
 }
 
-// The Kotlin specification API (`certikotlin.spec`), shipped as a resource and added to every
-// compilation by kt2ard.
-sourceSets.main {
-    resources.srcDir("spec")
-}
-
 application {
     mainClass = "certikotlin.kt2ard.MainKt"
     applicationName = "kt2ard"

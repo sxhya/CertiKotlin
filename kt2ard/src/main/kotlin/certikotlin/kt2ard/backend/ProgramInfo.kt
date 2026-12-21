@@ -26,8 +26,8 @@ class FieldInfo(val index: Int, val rep: Rep)
  */
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 class ProgramInfo(module: IrModuleFragment) {
-    /** The files to translate: all but the specification API (`certikotlin.spec`). */
-    val files: List<IrFile> = module.files.filter { it.packageFqName.asString() != Contracts.SPEC_PACKAGE }
+    /** The files to translate. */
+    val files: List<IrFile> = module.files
 
     val userClasses: List<IrClass> = files.flatMap { f -> f.declarations.filterIsInstance<IrClass>() }
 

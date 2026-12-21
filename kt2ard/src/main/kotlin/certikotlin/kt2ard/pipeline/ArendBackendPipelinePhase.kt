@@ -12,14 +12,16 @@ import org.jetbrains.kotlin.cli.pipeline.jvm.JvmFir2IrPipelineArtifact
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.config.JVMConfigurationKeys
 import org.jetbrains.kotlin.config.messageCollector
+import java.io.File
 
 /**
  * The last phase of [ArendCliPipeline]: takes the IR that fir2ir produced, generates one Arend
  * module per Kotlin source file, and writes them under the `-d` directory if one was given.
  *
  * Files are written only if generation reported no errors, so a failed run leaves no partial output.
+ * [specs] are the specification files among the inputs.
  */
-object ArendBackendPipelinePhase : PipelinePhase<JvmFir2IrPipelineArtifact, ArendBackendPipelineArtifact>(
+class ArendBackendPipelinePhase(private val specs: List<File>) : PipelinePhase<JvmFir2IrPipelineArtifact, ArendBackendPipelineArtifact>(
     name = "ArendBackendPipelinePhase",
     preActions = setOf(PerformanceNotifications.BackendStarted),
     postActions = setOf(PerformanceNotifications.BackendFinished, CheckCompilationErrors.CheckDiagnosticCollector),
@@ -28,7 +30,7 @@ object ArendBackendPipelinePhase : PipelinePhase<JvmFir2IrPipelineArtifact, Aren
         val configuration = input.configuration
         val messageCollector = configuration.messageCollector
 
-        val modules = ArendBackend(messageCollector).generate(input.result.irModuleFragment)
+        val modules = ArendBackend(messageCollector, specs).generate(input.result.irModuleFragment)
         // Returning null stops the pipeline; AbstractCliPipeline turns the reported errors into an exit code.
         if (messageCollector.hasErrors()) return null
 
