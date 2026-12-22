@@ -621,8 +621,10 @@ class Kt2ArdTest {
         for (expected in listOf(
             // One invariant per loop, named after its line, over the loop's variables by their Kotlin names.
             "\\record once-invariants\n  | loop6 : \\Pi (b : Bool) (n : Int32) -> \\Type\n  | loop6-measure : \\Pi (b : Bool) (n : Int32) -> Nat",
-            "\\record once-goals (invs : once-invariants)\n  | enter6 : invs.loop6 true 0\n" +
-                "  | next6 : \\Pi {b : Bool} {n : Int32} (inv6 : invs.loop6 b n)\n      (c6 : b = true)\n      -> invs.loop6 false 7",
+            // The termination goals state the invariant at the start and after an iteration too, with the same
+            // hypotheses: the contract takes those from them, and keeps its returns.
+            "\\record once-goals (invs : once-invariants)\n  | ret10 : \\Pi {b : Bool} {n : Int32} (inv6 : invs.loop6 b n)\n      (c6 : b = false)\n      -> once-post n\n",
+            "\\record hasZero-goals (invs : hasZero-invariants)\n  | enter14 : \\Pi {xs : Arr Int32}\n      -> invs.loop14 xs (aSize xs) 0 (ilt 0 (aSize xs))",
             // For termination: the measure at the start fits, given the invariant there; each way of going on
             // keeps the invariant and lowers the measure.
             "  | fit6 : \\Pi (start6 : invs.loop6 true 0)\n      -> ltN (invs.loop6-measure true 0) once-measure = true",
@@ -635,7 +637,7 @@ class Kt2ArdTest {
             "\\record hasZero-invariants\n  | loop14 : \\Pi (xs : Arr Int32) (size' : Int32) (index : Int32) (more : Bool) -> \\Type",
             // A run that returns read in bounds.
             "      (b14 : ltN index (alen xs) = true)\n      (c15 : ieq (nth xs index) 0 = true)\n      -> hasZero-post xs true",
-            "\\func once-sound (invs : once-invariants) (goals : once-goals invs)",
+            "\\func once-sound (invs : once-invariants) (goals : once-goals invs) (tgoals : once-termination-goals invs)",
         )) {
             assertTrue(expected in text, "missing `$expected` in:\n$text")
         }
@@ -655,8 +657,6 @@ class Kt2ArdTest {
               | loop6-measure b _ => if b 1 0
 
             \func once-proof-goals : once-goals once-invs \cowith
-              | enter6 => \lam p => absurd (false/=true (inv p))
-              | next6 {b} {n} _ _ => \lam _ => idp
               | ret10 {b} {n} inv6 c6 => inv6 c6
 
             \func once-tgoals : once-termination-goals once-invs \cowith
@@ -712,7 +712,7 @@ class Kt2ArdTest {
             \import Kt.Pure
             \import demo.local.Local
 
-            \func firstOnly-pre (xs : Arr Int32) : \Type => \Sigma (ltN 0 (alen xs) = true) (leN (alen xs) 4294967296 = true)
+            \func firstOnly-pre (xs : Arr Int32) : \Type => \Sigma (ltN 0 (alen xs) = true) (ltN (alen xs) 2147483648 = true)
             \func firstOnly-post (xs : Arr Int32) (result : Arr Int32) : \Type => nth result 0 = nth xs 0
             \func firstOnly-measure (xs : Arr Int32) : Nat => 1
 
@@ -726,7 +726,8 @@ class Kt2ArdTest {
             "\\import Kt.Models",
             // The thawed argument is its own model, `IntArray(n)` is `aFill 0 n`, a write is `aset`, and the
             // frozen result has the elements of the last model.
-            "  | ret6 : \\Pi {xs : Arr Int32} (pre : firstOnly-pre xs)\n      (n3 : isNeg (aSize xs) = false)\n" +
+            // An argument has fewer than 2^31 elements (`tsize3`), so its size is its length and is not negative.
+            "  | ret6 : \\Pi {xs : Arr Int32} (pre : firstOnly-pre xs)\n      (sz3 : alen xs = aSize xs)\n      (n3 : isNeg (aSize xs) = false)\n" +
                 "      (b3 : ltN 0 (alen xs) = true)\n      (b3'1 : ltN 0 (alen (aFill {Int32} 0 (aSize xs))) = true)\n" +
                 "      {result : Arr Int32} (same : SameArr result (aset (aFill {Int32} 0 (aSize xs)) 0 (nth xs 0)))\n" +
                 "      -> firstOnly-post xs result",
@@ -734,6 +735,8 @@ class Kt2ArdTest {
             "\\record count-invariants\n  | loop11 : \\Pi (n : Int32) (i : Int32) (more : Bool) (a : Arr Int32) -> \\Type\n" +
                 "  | loop11-measure : \\Pi (n : Int32) (i : Int32) (more : Bool) -> Nat",
             "\\func count-total (invs : count-invariants) (goals : count-goals invs) (tgoals : count-termination-goals invs)",
+            // An array the loop writes keeps its length.
+            "      {i : Int32} {a : Arr Int32} (a-len : alen a = n)\n      (inv11 : invs.loop11 n i true a)\n      -> ltN i (alen a) = true",
         )) {
             assertTrue(expected in text, "missing `$expected` in:\n$text")
         }
@@ -748,13 +751,21 @@ class Kt2ArdTest {
             \import demo.local.LocalSpec
             \import demo.local.LocalGoals
 
+            \func firstOnly-tgoals : firstOnly-termination-goals \cowith
+              | tsize3 {xs} pre => pre.2
+              | bounds3 {xs} pre _ _ => pre.1
+              | bounds3'1 {xs} _ sz _ b => transport (\lam z => ltN 0 z = true) sz b
+
             \func firstOnly-proof-goals : firstOnly-goals \cowith
-              | size3 {xs} pre => pre.2
-              | ret6 {xs} _ _ _ b {result} same =>
+              | ret6 {xs} _ _ _ _ b {result} same =>
                 same.2 0 (transport (\lam z => ltN 0 z = true) (inv (alen-aset (aFill {Int32} 0 (aSize xs)) 0 (nth xs 0))) b)
                   *> nth-aset-same (aFill {Int32} 0 (aSize xs)) 0 (nth xs 0)
 
-            \func firstOnly-proof : firstOnly-contract => firstOnly-sound firstOnly-proof-goals
+            \func firstOnly-proof : firstOnly-contract => firstOnly-sound firstOnly-proof-goals firstOnly-tgoals
+
+            -- `firstOnly` returns, and the first element is the argument's.
+            \func firstOnly-ok (xs : Arr Int32) (pre : firstOnly-pre xs) : \Sigma (r : Arr Int32) (firstOnly-returns xs r) (nth r 0 = nth xs 0)
+              => firstOnly-total firstOnly-proof-goals firstOnly-tgoals xs pre
             """.trimIndent(),
         )
         // `count`'s goals are left unproved; its generated proofs must check all the same.

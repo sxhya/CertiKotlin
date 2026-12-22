@@ -51,6 +51,11 @@ sealed interface GoalResult {
  * value classes are plain accessor applications in them, and its `-sound` steps through `Result`
  * with the `R` lemmas (`bindR-inv`, `ifR-true`, `smartCastR-step`, ...).
  *
+ * A contract goal that the termination goals also state, with the same hypotheses (or as the first
+ * half of a `tnextL`), is taken from them rather than repeated: the termination walk runs first, and
+ * the contract's `f-sound` then takes `tgoals` too. Both walks give a step's side condition (an index
+ * in bounds, a size) the same name as a fact, so that their goals' hypotheses agree.
+ *
  * A function with a measure (`f-measure`) also gets termination goals, `f-termination-goals`, and
  * `f-termination`, which proves `f-terminates` from them: the same walk, over any run of the code
  * (`returns : <code> = o`), shows `isOkR o = true`. Each call needs a smaller measure (`decL`) and
@@ -192,7 +197,8 @@ class Goals(functions: List<CodeFunction>) {
         for (b in Contracts.terminationBinders(f).dropLast(1)) lines += "  $b"
         lines += "  : \\Sigma (result : ${ArendPrinter.inline(f.resultType)}) (${f.ref("returns")}$view result) (${f.name}-post$specArgs result)"
         lines += "  => \\let t => ${f.name}-termination$invs tgoals${terminations.joinToString("") { " ${it.name}-t" }}$view$pre (suc ($measure)) (ltN-suc ($measure))"
-        lines += "     \\in (t.1, (suc ($measure), t.2), ${f.name}-sound$invs goals${contracts.joinToString("") { " ${it.name}-c" }}$view$pre (suc ($measure), t.2))"
+        val tg = if (f.function in sharing) " tgoals" else ""
+        lines += "     \\in (t.1, (suc ($measure), t.2), ${f.name}-sound$invs goals$tg${contracts.joinToString("") { " ${it.name}-c" }}$view$pre (suc ($measure), t.2))"
         return ARaw(lines)
     }
 
@@ -203,14 +209,24 @@ class Goals(functions: List<CodeFunction>) {
     }
 
     /** `f-termination-goals`, `f-terminates-fuel` and `f-termination`, which proves `f-terminates` from the goals. */
-    fun generateTermination(f: CodeFunction): GoalResult = try {
-        if (f.tier == 2) throw GoalsUnsupported("termination of functions on the heap is not supported yet")
-        termination(f)
-    } catch (e: GoalsUnsupported) {
-        GoalResult.Skipped(e.message ?: "unsupported")
+    fun generateTermination(f: CodeFunction): GoalResult = terminationOf(f).first
+
+    /** The termination goals of [f] and their records, computed once: the contract's walk takes the goals it shares from them. */
+    private val terminations = mutableMapOf<String, Pair<GoalResult, List<Goal>>>()
+
+    private fun terminationOf(f: CodeFunction): Pair<GoalResult, List<Goal>> = terminations.getOrPut(f.function) {
+        try {
+            if (f.tier == 2) throw GoalsUnsupported("termination of functions on the heap is not supported yet")
+            termination(f)
+        } catch (e: GoalsUnsupported) {
+            GoalResult.Skipped(e.message ?: "unsupported") to emptyList()
+        }
     }
 
-    private fun termination(f: CodeFunction): GoalResult {
+    /** The functions whose contract goals take some goals from the termination goals (`tgoals`). */
+    private val sharing = mutableSetOf<String>()
+
+    private fun termination(f: CodeFunction): Pair<GoalResult, List<Goal>> {
         val callees = userCalls(f.code).distinct().filter { it != f.function }.map { q ->
             byName[q] ?: throw GoalsUnsupported("it calls ${q.substringAfterLast('.')}, which kt2ard did not translate")
         }
@@ -252,7 +268,7 @@ class Goals(functions: List<CodeFunction>) {
         val args = (listOfNotNull("invs".takeIf { hasLoops(f) }, "goals") + calleeParams.values + "fuel" + f.viewParams.map { it.name } +
             listOfNotNull("pre".takeIf { f.contract!!.hasPre }) + "enough").joinToString(" ")
         lines += "  => okR-of (${f.name}-terminates-fuel $args idp)"
-        return GoalResult.Generated(invariants(f) + listOf(ARaw(goalLines), ARaw(fuelLines), ARaw(lines)), callees)
+        return GoalResult.Generated(invariants(f) + listOf(ARaw(goalLines), ARaw(fuelLines), ARaw(lines)), callees) to walker.goals
     }
 
     // The walks
@@ -304,14 +320,24 @@ class Goals(functions: List<CodeFunction>) {
             while (n in calleeParams.values) n = "${g.name}-c'${i++}"
             calleeParams[g.function] = n
         }
-        val walker = Walker(f, Mode.SOUND, frames.keys, calleeParams)
-        val proof = walker.run()
+        // A goal the termination goals also state, with the same hypotheses, is taken from them.
+        val tgoals = if (f.contract?.hasMeasure == true && f.pure) terminationOf(f).second.takeIf { it.isNotEmpty() } else null
+        var walker = Walker(f, Mode.SOUND, frames.keys, calleeParams, tgoals)
+        var proof = walker.run()
+        if (tgoals != null && !walker.sharedUsed) {
+            walker = Walker(f, Mode.SOUND, frames.keys, calleeParams, null)
+            proof = walker.run()
+        }
+        val shares = walker.sharedUsed
+        if (shares) sharing += f.function
+        val tgoalsBinder = if (shares) " (tgoals : ${f.name}-termination-goals${invsArg(f)})" else ""
         if (f.pure) soundDone[f.function] = callees
         val goalLines = mutableListOf<String>()
         goalLines += "-- Proof goals of ${f.displayName} (${f.fileName}:${f.line}): `${f.name}-sound` proves its contract from"
         goalLines += "-- them. One per path to a return (`retL`, L = line of the return) and per call to a function with a"
         goalLines += "-- precondition (`preL`). `cL` is a condition at line L, `x!` the value of a smart cast or `!!` of"
         goalLines += "-- `x`, `rL` the result of the call at line L and `rL-post` what its contract says about it."
+        if (shares) goalLines += "-- The goals that the termination goals also state, with the same hypotheses, are taken from them (`tgoals`)."
         goalLines += "\\record ${f.name}-goals${invsBinder(f)}"
         for (g in walker.goals) renderGoal(g, goalLines)
 
@@ -320,7 +346,7 @@ class Goals(functions: List<CodeFunction>) {
         val pre = if (f.contract!!.hasPre) " (pre : ${f.name}-pre${specArgs(f)}$heap)" else ""
         val fuelLines = mutableListOf<String>()
         fuelLines += "-- The contract of ${f.displayName} for a given amount of fuel, by induction on it."
-        fuelLines += "\\func ${f.name}-sound-fuel${invsBinder(f)} (goals : ${f.name}-goals${invsArg(f)})$calleeBinders${fuelBinders(f, allParams = false)}$pre"
+        fuelLines += "\\func ${f.name}-sound-fuel${invsBinder(f)} (goals : ${f.name}-goals${invsArg(f)})$tgoalsBinder$calleeBinders${fuelBinders(f, allParams = false)}$pre"
         if (f.pure) {
             fuelLines += "  {result : ${ArendPrinter.inline(f.resultType)}}"
             fuelLines += "  (returns : ${f.function} ${callArgs(f, allParams = false)} = rOk result)"
@@ -337,11 +363,11 @@ class Goals(functions: List<CodeFunction>) {
 
         val soundLines = mutableListOf<String>()
         soundLines += "-- The contract of ${f.displayName}, from its goals" + (if (callees.isEmpty()) "." else " and the contracts of the functions it calls.")
-        soundLines += "-- `${f.name}-sound${invsArg(f)} goals${callees.joinToString("") { " " + calleeParams.getValue(it.function) }}` is a proof of `${f.name}-contract`."
-        soundLines += "\\func ${f.name}-sound${invsBinder(f)} (goals : ${f.name}-goals${invsArg(f)})$calleeBinders"
+        soundLines += "-- `${f.name}-sound${invsArg(f)} goals${if (shares) " tgoals" else ""}${callees.joinToString("") { " " + calleeParams.getValue(it.function) }}` is a proof of `${f.name}-contract`."
+        soundLines += "\\func ${f.name}-sound${invsBinder(f)} (goals : ${f.name}-goals${invsArg(f)})$tgoalsBinder$calleeBinders"
         for (b in Contracts.contractBinders(f)) soundLines += "  $b"
         soundLines += "  : ${Contracts.post(f)}"
-        val args = (listOfNotNull("invs".takeIf { hasLoops(f) }, "goals") + calleeParams.values + "returns.1" + f.viewParams.map { it.name } +
+        val args = (listOfNotNull("invs".takeIf { hasLoops(f) }, "goals", "tgoals".takeIf { shares }) + calleeParams.values + "returns.1" + f.viewParams.map { it.name } +
             listOfNotNull("heap".takeIf { !f.pure }, "pre".takeIf { f.contract!!.hasPre }) + "returns.2").joinToString(" ")
         soundLines += "  => ${f.name}-sound-fuel $args"
         return GoalResult.Generated(invariants(f) + listOf(ARaw(goalLines), ARaw(fuelLines), ARaw(soundLines)), callees)
@@ -378,12 +404,17 @@ class Goals(functions: List<CodeFunction>) {
      */
     private enum class Mode { FRAME, SOUND, TOTAL }
 
-    private data class Binder(val name: String, val type: AExpr, val implicit: Boolean)
+    /** A goal's hypothesis; [loop] is the loop whose iteration or exit introduced it. */
+    private data class Binder(val name: String, val type: AExpr, val implicit: Boolean, val loop: String? = null)
 
     private class Goal(val name: String, val binders: List<Binder>, val target: AExpr)
 
     /** A join point: `\let k (params) => body`, closing over the variables at its definition. */
-    private data class Join(val params: List<Pair<String, AExpr>>, val body: AExpr, val vars: Map<String, AExpr>, val types: Map<String, AExpr>)
+    private data class Join(
+        val params: List<Pair<String, AExpr>>, val body: AExpr, val vars: Map<String, AExpr>, val types: Map<String, AExpr>,
+        /** The loops the join point is inside: a jump from deeper inside leaves the others. */
+        val loops: Map<String, LoopCtx> = emptyMap(),
+    )
 
     /**
      * Where an inlined function returns to: [proceed] continues the caller's walk from the returned
@@ -410,10 +441,10 @@ class Goals(functions: List<CodeFunction>) {
         val ret: Return? = null,
         /** The loops this code is inside, by the code's name for their `again`. */
         val loops: Map<String, LoopCtx> = emptyMap(),
-        /** Facts already proved on this path for termination (array bounds), with their proofs. */
-        val known: Map<AExpr, AExpr> = emptyMap(),
         /** In tier 1 code, the arrays allocated so far, by reference. */
         val arrays: List<HeapArray> = emptyList(),
+        /** The loops this path has left: the goals of a later loop do without their hypotheses. */
+        val exited: Set<String> = emptySet(),
         /** The next reference an allocation returns, with a proof that `heapNext` of the heap is it; `null` inside a loop. */
         val next: Pair<Int, AExpr>? = null,
     ) {
@@ -441,7 +472,11 @@ class Goals(functions: List<CodeFunction>) {
      * the goal's variables), the proof [hold] that the current heap holds it, and the Kotlin [name]
      * of the variable that refers to it, for invariants.
      */
-    private data class HeapArray(val ref: Int, val model: AExpr, val hold: AExpr, val name: String)
+    private data class HeapArray(
+        val ref: Int, val model: AExpr, val hold: AExpr, val name: String,
+        /** Its length, which no step changes, and a proof that `alen` of the model is it. */
+        val len: AExpr, val lenProof: AExpr,
+    )
 
     private sealed interface Proof {
         data class Term(val e: AExpr) : Proof
@@ -477,8 +512,13 @@ class Goals(functions: List<CodeFunction>) {
         val mode: Mode,
         val readOnly: Set<String>,
         val calleeParams: Map<String, String>,
+        /** For a contract: the termination goals, from which it takes the goals they share. */
+        val tgoals: List<Goal>? = null,
     ) {
         val goals = mutableListOf<Goal>()
+
+        /** Whether some goal was taken from [tgoals]. */
+        var sharedUsed = false
         private val goalNames = mutableSetOf<String>()
         private val pure = f.pure
 
@@ -553,7 +593,7 @@ class Goals(functions: List<CodeFunction>) {
                     val arrays = st.arrays.map { if (it.ref == ref && it.name == "t") it.copy(name = kotlinName(code.name)) else it }
                     walk(code.body, st.copy(vars = st.vars + (code.name to value), types = st.types + (code.name to type), arrays = arrays))
                 } else {
-                    walk(code.body, st.copy(joins = st.joins + (code.name to Join(code.params, code.value, st.vars, st.types))))
+                    walk(code.body, st.copy(joins = st.joins + (code.name to Join(code.params, code.value, st.vars, st.types, st.loops))))
                 }
             is AExpr.Bind -> bind(code, st)
             is Prim -> when (code.op) {
@@ -672,7 +712,7 @@ class Goals(functions: List<CodeFunction>) {
                 val viewValues = g.viewArgs(argValues)
                 if (name == f.function) {
                     // The induction hypothesis.
-                    App(Id("${f.name}-sound-fuel"), invsIds + Id("goals") + calleeParams.values.map(::Id) + fuel + viewValues +
+                    App(Id("${f.name}-sound-fuel"), invsIds + Id("goals") + (if (tgoals != null) listOf(Id("tgoals")) else emptyList()) + calleeParams.values.map(::Id) + fuel + viewValues +
                         heapArgs(st.heap) + listOfNotNull(preProof) + call)
                 } else {
                     App(Id(calleeParams.getValue(name)), viewValues + heapArgs(st.heap) + listOfNotNull(preProof) +
@@ -750,9 +790,13 @@ class Goals(functions: List<CodeFunction>) {
             val join = st.joins.getValue(k)
             if (args.size != join.params.size) throw GoalsUnsupported("a join point applied to ${args.size} arguments")
             val values = args.map { subst(it, st) }
+            // A jump out of a loop (`break`, or the end of a `while` loop) leaves it.
+            val left = st.loops.filterKeys { it !in join.loops }.values.map { it.sig.field }
             return walk(join.body, st.copy(
                 vars = join.vars + join.params.map { it.first }.zip(values),
                 types = join.types + join.params,
+                loops = join.loops,
+                exited = st.exited + left,
             ))
         }
 
@@ -923,7 +967,7 @@ class Goals(functions: List<CodeFunction>) {
                 val names = mutableListOf<String>()
                 var vars = s.vars
                 var types = s.types
-                var ctx = s.ctx
+                var ctx = withoutExited(s.ctx, s.exited)
                 var index: AExpr? = null
                 if (isFor) {
                     val (iv, s1) = s.fresh(kotlinName(body.params[0])); s = s1
@@ -933,7 +977,7 @@ class Goals(functions: List<CodeFunction>) {
                         vars = vars + (codeParams[0] to Id(iv))
                         types = types + (codeParams[0] to Id("Int32"))
                     }
-                    ctx = ctx + Binder(iv, Id("Int32"), true)
+                    ctx = ctx + Binder(iv, Id("Int32"), true, sig.field)
                 }
                 val stateParam = codeParams[if (isFor && codeParams.size == 3) 1 else 0]
                 val comps = sig.binders.takeLast(n).map { (name, _) -> val (c, s1) = s.fresh(name); s = s1; c }
@@ -948,7 +992,7 @@ class Goals(functions: List<CodeFunction>) {
                     1 -> { vars = vars + (stateParam to Id(comps[0])); types = types + (stateParam to sig.stateTypes[0]) }
                     else -> vars = vars + (stateParam to AExpr.Tuple(comps.map(::Id)))
                 }
-                ctx = ctx + comps.zip(sig.stateTypes).map { (c, t) -> Binder(c, t, true) }
+                ctx = ctx + comps.zip(sig.stateTypes).map { (c, t) -> Binder(c, t, true, sig.field) }
                 val state = comps.map(::Id)
                 val idx = if (isFor) listOf(index!!, more) else emptyList()
                 var againName: String? = null
@@ -957,7 +1001,7 @@ class Goals(functions: List<CodeFunction>) {
                 if (total) names += "{$o}"
                 val (invName, s3) = s.fresh("inv$line"); s = s3
                 names += invName
-                ctx = ctx + Binder(invName, inv(idx, state), false)
+                ctx = ctx + Binder(invName, inv(idx, state), false, sig.field)
                 var loops = s.loops
                 if (again != null) {
                     val (ih, s4) = s.fresh("ih$line"); s = s4
@@ -966,7 +1010,8 @@ class Goals(functions: List<CodeFunction>) {
                 }
                 val (run, s5) = s.fresh("run"); s = s5
                 names += run
-                val inside = s.copy(vars = vars, types = types, ctx = ctx, loops = loops, e = Id(run))
+                val inside = s.copy(vars = vars, types = types, ctx = ctx, loops = loops, e = Id(run),
+                    exited = if (again == null) s.exited + sig.field else s.exited)
                 return LamProof(names, if (n >= 2) comps to sVar else null, walk(inner, inside))
             }
             val lams = mutableListOf(premise(body.params, body.body, body.params.last(), TRUE))
@@ -986,10 +1031,11 @@ class Goals(functions: List<CodeFunction>) {
                     listOf(App(Id("iadd"), listOf(loop.index!!, loop.step!!)), App(Id("not"), listOf(App(Id("ieq"), listOf(loop.index, loop.last!!)))))
                 } else emptyList()
                 val models = sig.arrays.map { r -> arrayAt(r, st).model }
+                val lengths = sig.arrays.map { r -> arrayAt(r, st).lenProof }
                 val invNext = App(Id("invs.${sig.field}"), loop.fixed + next + state + models)
                 if (mode != Mode.TOTAL) {
                     val inv = goal("next${sig.line}", st, invNext)
-                    return Proof.Term(App(Id(loop.ih), listOf(arg, st.heap, AExpr.Tuple(models + st.arrays.map { it.hold } + inv), st.e)))
+                    return Proof.Term(App(Id(loop.ih), listOf(arg, st.heap, AExpr.Tuple(models + lengths + st.arrays.map { it.hold } + inv), st.e)))
                 }
                 val now = if (sig.isFor) listOf(loop.index!!, TRUE) else emptyList()
                 val m = { idx: List<AExpr>, s: List<AExpr> -> App(Id("invs.${sig.field}-measure"), loop.fixed + idx + s) }
@@ -997,7 +1043,7 @@ class Goals(functions: List<CodeFunction>) {
                 val both = goal("tnext${sig.line}", st, AExpr.Sigma(listOf(invNext, down)))
                 val (name, _) = st.fresh("next${sig.line}")
                 return Proof.Let(name, both, Proof.Term(App(Id(loop.ih), listOf(arg, st.heap,
-                    AExpr.Tuple(models + st.arrays.map { it.hold } + AExpr.Proj(Id(name), 1)), AExpr.Proj(Id(name), 2), st.e))))
+                    AExpr.Tuple(models + lengths + st.arrays.map { it.hold } + AExpr.Proj(Id(name), 1)), AExpr.Proj(Id(name), 2), st.e))))
             }
             val state = components(arg, sig.stateTypes.size)
             val next = if (sig.isFor) {
@@ -1029,16 +1075,18 @@ class Goals(functions: List<CodeFunction>) {
                 types = if (elementType != null) st1.types + (code.x to elementType) else st1.types,
             ))
             val line = st.line?.toString() ?: ""
-            if (mode == Mode.TOTAL) {
-                val q = st.known[inBounds] ?: goal("bounds$line", st, inBounds)
-                return next(st.copy(e = App(Id("aGetR-total"), listOf(q, st.e)), known = st.known + (inBounds to q)))
-            }
             val (fact, st1) = st.fresh("b$line")
+            val known = st.ctx.firstOrNull { !it.implicit && it.type == inBounds }
+            if (mode == Mode.TOTAL) {
+                // Shown by a goal, and then a fact under the name the contract's walk gives it.
+                if (known != null) return next(st1.copy(e = App(Id("aGetR-total"), listOf(Id(known.name), st.e))))
+                val q = goal("bounds$line", st, inBounds)
+                return Proof.Let(fact, q, next(st1.copy(ctx = st1.ctx + Binder(fact, inBounds, false), e = App(Id("aGetR-total"), listOf(Id(fact), st.e)))))
+            }
             val (e, st2) = st1.fresh("e")
             // A read of the same element again teaches nothing new.
-            val again = st.ctx.any { !it.implicit && it.type == inBounds }
             return Proof.CaseTuple(App(Id("aGetR-step"), listOf(st.e)), listOf(fact, e),
-                next(st2.copy(ctx = if (again) st2.ctx else st2.ctx + Binder(fact, inBounds, false), e = Id(e))))
+                next(st2.copy(ctx = if (known != null) st2.ctx else st2.ctx + Binder(fact, inBounds, false), e = Id(e))))
         }
 
         // Tier 1: arrays on the private heap, by their models
@@ -1078,18 +1126,20 @@ class Goals(functions: List<CodeFunction>) {
                 lets += name to App(Id("holds-frame"), listOf(old.hold, App(Id(frame), listOf(Id("${old.ref}"), Id("idp")))))
                 old.copy(hold = Id(name))
             }
-            /** For termination: that `i` is in bounds, by a fact already proved on the path or by a goal. */
-            fun boundsGoal(i: AExpr, model: AExpr): AExpr {
-                val fact = Eq(App(Id("ltN"), listOf(i, App(Id("alen"), listOf(model)))), TRUE)
-                val q = st.known[fact] ?: goal("bounds$line", st, fact)
-                st = st.copy(known = st.known + (fact to q))
-                return q
+            /**
+             * A side condition of a step, [fact], under the name [name]: a fact on the path may already say
+             * it. A contract's walk learns it from the step (the run went on), so it only becomes a fact; a
+             * termination walk must show it, by a goal [goalBase] whose proof it binds to [name], so that
+             * both walks have the same facts. Returns the proof, and the `\let` to add if any.
+             */
+            fun side(name: String, goalBase: String, fact: AExpr, lets: MutableList<Pair<String, AExpr>>): AExpr {
+                st.ctx.firstOrNull { !it.implicit && it.type == fact }?.let { return Id(it.name) }
+                st = st.copy(ctx = st.ctx + Binder(name, fact, false))
+                if (total) lets += name to goal(goalBase + line, st.copy(ctx = st.ctx.dropLast(1)), fact)
+                return Id(name)
             }
-            fun boundsFact(i: AExpr, model: AExpr): Pair<Binder?, String> {
-                val fact = Eq(App(Id("ltN"), listOf(i, App(Id("alen"), listOf(model)))), TRUE)
-                val name = fresh("b$line")
-                return (if (st.ctx.any { !it.implicit && it.type == fact }) null else Binder(name, fact, false)) to name
-            }
+            fun inBounds(i: AExpr, model: AExpr) = Eq(App(Id("ltN"), listOf(i, App(Id("alen"), listOf(model)))), TRUE)
+            fun withLets(lets: List<Pair<String, AExpr>>, p: Proof) = lets.foldRight(p) { (nm, v), acc -> Proof.Let(nm, v, acc) }
             val int32 = Implicit(Id("Int32"))
             val front = listOf(int32, Implicit(Id("_")), Implicit(Id("cInt")), Implicit(Id("kInt")), Implicit(Id("0")), Id("intArr"))
             /** `{h} {r} {a} held`: which array a step is about, given rather than inferred from the run. */
@@ -1099,35 +1149,44 @@ class Goals(functions: List<CodeFunction>) {
                 "thaw", "newArray", "newArrayOf" -> {
                     val (n, hn) = st.next ?: throw GoalsUnsupported("an allocation inside a loop is not supported yet")
                     val names = mutableListOf<String>()
-                    val ctx = mutableListOf<Binder>()
+                    val pre = mutableListOf<Pair<String, AExpr>>()
+                    var sizes: Pair<AExpr, List<String>>? = null
                     val lemmaApp: AExpr
                     val model: AExpr
+                    val len: AExpr
+                    val given = listOf(Implicit(Id("_")), Implicit(st.heap), Implicit(Id("$n")))
                     when (op) {
                         "thaw" -> {
                             intOnly(a[0]); intOnly(a[1])
                             val xs = subst(a[2], st)
-                            val size = goal((if (total) "tsize" else "size") + line, st, Eq(App(Id("leN"), listOf(App(Id("alen"), listOf(xs)), Id("4294967296"))), TRUE))
-                            lemmaApp = App(Id("thaw-holds"), front + listOf(Implicit(xs), Implicit(Id("_")), Implicit(st.heap), Implicit(Id("$n")), st.e, hn, Id("idp"), size))
+                            // An argument has fewer than 2^31 elements: then its size is its length and is not negative.
+                            val size = goal((if (total) "tsize" else "size") + line, st, Eq(App(Id("ltN"), listOf(App(Id("alen"), listOf(xs)), Id("2147483648"))), TRUE))
+                            val fits = fresh("fits$line"); val sz = fresh("sz$line"); val pos = fresh("n$line")
+                            st = st.copy(ctx = st.ctx + Binder(sz, Eq(App(Id("alen"), listOf(xs)), App(Id("aSize"), listOf(xs))), false) +
+                                Binder(pos, Eq(App(Id("isNeg"), listOf(App(Id("aSize"), listOf(xs)))), FALSE), false))
+                            sizes = App(Id("size-facts"), listOf(xs, size)) to listOf(fits, sz, pos)
+                            lemmaApp = App(Id("thaw-holds"), front + listOf(Implicit(xs)) + given + listOf(st.e, hn, Id("idp"), Id(fits)))
                             model = xs
+                            len = App(Id("alen"), listOf(xs))
                         }
                         else -> {
                             intOnly(a[0])
-                            val len = subst(a[1], st)
+                            len = subst(a[1], st)
                             val x = if (op == "newArray") Id("0") else {
                                 val v = subst(a[2], st)
                                 (v as? App)?.takeIf { it.head == Id("vInt") && it.args.size == 1 }?.args?.single()
                                     ?: throw GoalsUnsupported("an array filled with `${ArendPrinter.inline(v)}`")
                             }
-                            val given = listOf(Implicit(Id("_")), Implicit(st.heap), Implicit(Id("$n")))
+                            val nonneg = Eq(App(Id("isNeg"), listOf(len)), FALSE)
+                            val nn = fresh("n$line")
                             lemmaApp = if (total) {
                                 // For termination the size must not be negative.
-                                val nonneg = goal("nonneg$line", st, Eq(App(Id("isNeg"), listOf(len)), FALSE))
-                                if (op == "newArray") App(Id("newArray-total"), front + listOf(Implicit(len)) + given + listOf(st.e, nonneg, hn, Id("idp")))
-                                else App(Id("newArrayOf-total"), front + listOf(Implicit(len), x) + given + listOf(st.e, nonneg, hn, Id("idp")))
+                                val q = side(nn, "nonneg", nonneg, pre)
+                                if (op == "newArray") App(Id("newArray-total"), front + listOf(Implicit(len)) + given + listOf(st.e, q, hn, Id("idp")))
+                                else App(Id("newArrayOf-total"), front + listOf(Implicit(len), x) + given + listOf(st.e, q, hn, Id("idp")))
                             } else {
-                                val nn = fresh("n$line")
                                 names += nn
-                                ctx += Binder(nn, Eq(App(Id("isNeg"), listOf(len)), FALSE), false)
+                                side(nn, "nonneg", nonneg, pre)
                                 if (op == "newArray") App(Id("newArray-holds"), front + listOf(Implicit(len)) + given + listOf(st.e, hn, Id("idp")))
                                 else App(Id("newArrayOf-holds"), front + listOf(Implicit(len), x) + given + listOf(st.e, hn, Id("idp")))
                             }
@@ -1138,42 +1197,48 @@ class Goals(functions: List<CodeFunction>) {
                     names += listOf(h2, held, frame, next, e)
                     val lets = mutableListOf<Pair<String, AExpr>>()
                     val kept = framed(null, frame, lets)
-                    val inner = st.copy(ctx = st.ctx + ctx, heap = Id(h2), e = Id(e), next = (n + 1) to Id(next),
-                        arrays = kept + HeapArray(n, model, Id(held), kotlinName(code.x)))
-                    return Proof.CaseTuple(lemmaApp, names, lets.foldRight(go(Id("$n"), Id("Ref"), inner)) { (nm, v), acc -> Proof.Let(nm, v, acc) })
+                    val inner = st.copy(heap = Id(h2), e = Id(e), next = (n + 1) to Id(next),
+                        arrays = kept + HeapArray(n, model, Id(held), kotlinName(code.x), len, Id("idp")))
+                    val step = Proof.CaseTuple(lemmaApp, names, withLets(lets, go(Id("$n"), Id("Ref"), inner)))
+                    val sized = sizes?.let { (app, ns) -> Proof.CaseTuple(app, ns, step) } ?: step
+                    return withLets(pre, sized)
                 }
                 "arrGet" -> {
                     intOnly(a[0])
                     val arr = arrayOf(a[1], st)
                     val i = subst(a[2], st)
+                    val b = fresh("b$line")
+                    val pre = mutableListOf<Pair<String, AExpr>>()
+                    val q = side(b, "bounds", inBounds(i, arr.model), pre)
+                    val value = App(Id("nth"), listOf(arr.model, i))
                     if (total) {
-                        val q = boundsGoal(i, arr.model)
-                        return go(App(Id("nth"), listOf(arr.model, i)), Id("Int32"),
-                            st.copy(e = App(Id("arrGet-total"), noCodec + at(arr) + listOf(Implicit(i), Implicit(Id("_")), Implicit(Id("_")), q, st.e))))
+                        return withLets(pre, go(value, Id("Int32"),
+                            st.copy(e = App(Id("arrGet-total"), noCodec + at(arr) + listOf(Implicit(i), Implicit(Id("_")), Implicit(Id("_")), q, st.e)))))
                     }
-                    val (fact, b) = boundsFact(i, arr.model)
                     val e = fresh("e")
                     return Proof.CaseTuple(App(Id("arrGet-holds"), noCodec + at(arr) + listOf(Implicit(i), st.e)), listOf(b, e),
-                        go(App(Id("nth"), listOf(arr.model, i)), Id("Int32"), st.copy(ctx = st.ctx + listOfNotNull(fact), e = Id(e))))
+                        go(value, Id("Int32"), st.copy(e = Id(e))))
                 }
                 "arrSet" -> {
                     intOnly(a[0])
                     val arr = arrayOf(a[1], st)
                     val i = subst(a[2], st)
                     val v = subst(a[3], st)
-                    val q = if (total) boundsGoal(i, arr.model) else null
-                    val (fact, b) = if (total) null to "" else boundsFact(i, arr.model)
+                    val b = fresh("b$line")
+                    val pre = mutableListOf<Pair<String, AExpr>>()
+                    val q = side(b, "bounds", inBounds(i, arr.model), pre)
                     val h2 = fresh("h"); val held = fresh("held"); val frame = fresh("frame"); val same = fresh("next"); val e = fresh("e")
                     val lets = mutableListOf<Pair<String, AExpr>>()
                     val others = framed(arr.ref, frame, lets)
-                    val updated = arr.copy(model = App(Id("aset"), listOf(arr.model, i, v)), hold = Id(held))
-                    val inner = st.copy(ctx = st.ctx + listOfNotNull(fact), heap = Id(h2), e = Id(e),
+                    val updated = arr.copy(model = App(Id("aset"), listOf(arr.model, i, v)), hold = Id(held),
+                        lenProof = App(Id("aset-len"), listOf(int32, Implicit(arr.model), Implicit(arr.len), arr.lenProof, i, v)))
+                    val inner = st.copy(heap = Id(h2), e = Id(e),
                         next = st.next?.let { (n, p) -> n to Id("($same *> ${ArendPrinter.inline(p)})") },
                         arrays = (others + updated).sortedBy { it.ref })
-                    val step = if (total) App(Id("arrSet-total"), front + at(arr) + listOf(Id("idp"), Implicit(i), Implicit(v), Implicit(Id("_")), Implicit(Id("_")), q!!, st.e))
+                    val step = if (total) App(Id("arrSet-total"), front + at(arr) + listOf(Id("idp"), Implicit(i), Implicit(v), Implicit(Id("_")), Implicit(Id("_")), q, st.e))
                         else App(Id("arrSet-holds"), front + at(arr) + listOf(Id("idp"), Implicit(i), Implicit(v), st.e))
-                    return Proof.CaseTuple(step, (if (total) emptyList() else listOf(b)) + listOf(h2, held, frame, same, e),
-                        lets.foldRight(go(AExpr.unit, AExpr.Sigma(emptyList()), inner)) { (nm, x), acc -> Proof.Let(nm, x, acc) })
+                    return withLets(pre, Proof.CaseTuple(step, (if (total) emptyList() else listOf(b)) + listOf(h2, held, frame, same, e),
+                        withLets(lets, go(AExpr.unit, AExpr.Sigma(emptyList()), inner))))
                 }
                 "arrSize" -> {
                     val arr = arrayOf(a[0], st)
@@ -1202,14 +1267,12 @@ class Goals(functions: List<CodeFunction>) {
                     val value = App(Id("amax"), listOf(arr.model))
                     val nonempty = Eq(App(Id("ltN"), listOf(Id("0"), App(Id("alen"), listOf(arr.model)))), TRUE)
                     val pin = listOf(Implicit(Id("_")), Implicit(st.heap), Implicit(Id("${arr.ref}")), Implicit(arr.model), arr.hold)
-                    if (total) {
-                        val q = goal("nonempty$line", st, nonempty)
-                        return go(value, Id("Int32"), st.copy(e = App(Id("arrMax-total"), pin + listOf(Implicit(Id("_")), Implicit(Id("_")), q, st.e))))
-                    }
-                    val fact = fresh("ne$line")
+                    val ne = fresh("ne$line")
+                    val pre = mutableListOf<Pair<String, AExpr>>()
+                    val q = side(ne, "nonempty", nonempty, pre)
+                    if (total) return withLets(pre, go(value, Id("Int32"), st.copy(e = App(Id("arrMax-total"), pin + listOf(Implicit(Id("_")), Implicit(Id("_")), q, st.e)))))
                     val e = fresh("e")
-                    return Proof.CaseTuple(App(Id("arrMax-holds"), pin + listOf(st.e)), listOf(fact, e),
-                        go(value, Id("Int32"), st.copy(ctx = st.ctx + Binder(fact, nonempty, false), e = Id(e))))
+                    return Proof.CaseTuple(App(Id("arrMax-holds"), pin + listOf(st.e)), listOf(ne, e), go(value, Id("Int32"), st.copy(e = Id(e))))
                 }
                 else -> throw GoalsUnsupported("`$op` is not supported yet")
             }
@@ -1258,6 +1321,7 @@ class Goals(functions: List<CodeFunction>) {
             var st = st0
             val entry = if (isFor) listOf(first!!, more!!) else emptyList()
             val writtenNow = sig.arrays.map { r -> arrayAt(r, st0).model }
+            val lengthsNow = sig.arrays.map { r -> arrayAt(r, st0).lenProof }
 
             // The motive: the models of the arrays the loop writes, every array held, and the invariant.
             val motive = run {
@@ -1269,6 +1333,7 @@ class Goals(functions: List<CodeFunction>) {
                 } else emptyList()
                 val modelVars = sig.arrays.map { r -> val (x, t) = s3.fresh(arrayAt(r, st0).name); s3 = t; r to x }.toMap()
                 val parts = modelVars.values.map { Id("($it : Arr Int32)") as AExpr } +
+                    sig.arrays.map { r -> Eq(App(Id("alen"), listOf(Id(modelVars.getValue(r)))), arrayAt(r, st0).len) } +
                     st0.arrays.map { arr -> holds(Id(hv), arr.ref, modelVars[arr.ref]?.let(::Id) ?: arr.model) } +
                     inv(idx.map(::Id), components(Id(sv), n), sig.arrays.map { Id(modelVars.getValue(it)) })
                 AExpr.Lam(idx + listOf(sv, hv), AExpr.Sigma(parts))
@@ -1298,10 +1363,10 @@ class Goals(functions: List<CodeFunction>) {
                 val fit = goal("fit$line", st.copy(ctx = st.ctx + Binder(started, invEntry, false)), Eq(App(Id("ltN"), listOf(startMeasure, fMeasure)), TRUE))
                 val enough = App(Id("ltN-below"), listOf(Implicit(startMeasure), Implicit(fMeasure), Implicit(Id("fuel")), fit, Id("enough")))
                 App(Id(if (isFor) "forK-total" else "loopK-total"), given + listOf(st.e, motive, measureMotive,
-                    AExpr.Tuple(writtenNow + st0.arrays.map { it.hold } + enter), enough))
+                    AExpr.Tuple(writtenNow + lengthsNow + st0.arrays.map { it.hold } + enter), enough))
             } else {
                 val post = App(Id("${f.name}-post"), f.specParams.map { Id(it.name) } + Id("result"))
-                App(Id(if (isFor) "forK-sound" else "loopK-sound"), given + listOf(st.e, motive, post, AExpr.Tuple(writtenNow + st0.arrays.map { it.hold } + enter)))
+                App(Id(if (isFor) "forK-sound" else "loopK-sound"), given + listOf(st.e, motive, post, AExpr.Tuple(writtenNow + lengthsNow + st0.arrays.map { it.hold } + enter)))
             }
 
             /** The lambda for an iteration (with [again]) or for the code after a `for` loop. */
@@ -1310,7 +1375,7 @@ class Goals(functions: List<CodeFunction>) {
                 val params = mutableListOf<String>()
                 var vars = s.vars
                 var types = s.types
-                var ctx = s.ctx
+                var ctx = withoutExited(s.ctx, s.exited)
                 var index: AExpr? = null
                 if (isFor) {
                     val (iv, s1) = s.fresh(kotlinName(body.params[0])); s = s1
@@ -1320,7 +1385,7 @@ class Goals(functions: List<CodeFunction>) {
                         vars = vars + (codeParams[0] to Id(iv))
                         types = types + (codeParams[0] to Id("Int32"))
                     }
-                    ctx = ctx + Binder(iv, Id("Int32"), true)
+                    ctx = ctx + Binder(iv, Id("Int32"), true, sig.field)
                 }
                 val stateParam = codeParams[if (isFor && codeParams.size == 3) 1 else 0]
                 val comps = sig.binders.dropLast(sig.arrays.size).takeLast(n).map { (name, _) -> val (c, s1) = s.fresh(name); s = s1; c }
@@ -1335,7 +1400,7 @@ class Goals(functions: List<CodeFunction>) {
                     1 -> { vars = vars + (stateParam to Id(comps[0])); types = types + (stateParam to sig.stateTypes[0]) }
                     else -> vars = vars + (stateParam to AExpr.Tuple(comps.map(::Id)))
                 }
-                ctx = ctx + comps.zip(sig.stateTypes).map { (c, t) -> Binder(c, t, true) }
+                ctx = ctx + comps.zip(sig.stateTypes).map { (c, t) -> Binder(c, t, true, sig.field) }
                 if (again != null) { val (ag, s1) = s.fresh("again"); s = s1; params += ag }
                 val (hv, s2) = s.fresh("h"); s = s2
                 params += hv
@@ -1344,12 +1409,17 @@ class Goals(functions: List<CodeFunction>) {
                 params += iName
                 // The written arrays' models, and a proof for each array that the heap holds it.
                 val models = sig.arrays.associateWith { r -> val (x, t) = s.fresh(arrayAt(r, st0).name); s = t; x }
-                ctx = ctx + models.values.map { Binder(it, arrType, true) }
+                ctx = ctx + models.values.map { Binder(it, arrType, true, sig.field) }
+                // Each written array keeps its length.
+                val lengths = sig.arrays.associateWith { r -> val (x, t) = s.fresh("${arrayAt(r, st0).name}-len"); s = t; x }
+                ctx = ctx + sig.arrays.map { r -> Binder(lengths.getValue(r), Eq(App(Id("alen"), listOf(Id(models.getValue(r)))), arrayAt(r, st0).len), false, sig.field) }
                 val heldNames = st0.arrays.map { val (x, t) = s.fresh("held"); s = t; x }
                 val (invName, s4) = s.fresh("inv$line"); s = s4
                 val idx = if (isFor) listOf(index!!, moreValue) else emptyList()
-                ctx = ctx + Binder(invName, inv(idx, comps.map(::Id), sig.arrays.map { Id(models.getValue(it)) }), false)
-                val arrays = st0.arrays.mapIndexed { k, arr -> arr.copy(model = models[arr.ref]?.let(::Id) ?: arr.model, hold = Id(heldNames[k])) }
+                ctx = ctx + Binder(invName, inv(idx, comps.map(::Id), sig.arrays.map { Id(models.getValue(it)) }), false, sig.field)
+                val arrays = st0.arrays.mapIndexed { k, arr ->
+                    arr.copy(model = models[arr.ref]?.let(::Id) ?: arr.model, hold = Id(heldNames[k]), lenProof = lengths[arr.ref]?.let(::Id) ?: arr.lenProof)
+                }
                 var loops = s.loops
                 if (again != null) {
                     val (ih, s5) = s.fresh("ih$line"); s = s5
@@ -1358,8 +1428,9 @@ class Goals(functions: List<CodeFunction>) {
                 }
                 val (run, s6) = s.fresh("run"); s = s6
                 params += run
-                val inside = s.copy(vars = vars, types = types, ctx = ctx, loops = loops, e = Id(run), heap = Id(hv), arrays = arrays, next = null)
-                val unpack = (models.values.toList() + heldNames + invName) to iName
+                val inside = s.copy(vars = vars, types = types, ctx = ctx, loops = loops, e = Id(run), heap = Id(hv), arrays = arrays, next = null,
+                    exited = if (again == null) s.exited + sig.field else s.exited)
+                val unpack = (models.values.toList() + sig.arrays.map { lengths.getValue(it) } + heldNames + invName) to iName
                 return LamProof(params, if (n >= 2) comps to sVar else null, walk(inner, inside), listOf(unpack))
             }
             val lams = mutableListOf(premise(body.params, body.body, body.params.last(), TRUE))
@@ -1451,8 +1522,17 @@ class Goals(functions: List<CodeFunction>) {
                 }
             }
             val binders = kept.reversed()
+            val args = binders.map { if (it.implicit) Implicit(Id(it.name)) else Id(it.name) }
+            // The same goal among the termination goals: its statement, or the first part of one that also
+            // asks for a smaller measure.
+            tgoals?.firstOrNull { tg -> tg.binders == binders && (tg.target == target || (tg.target as? AExpr.Sigma)?.types?.firstOrNull() == target) }?.let { tg ->
+                goalNames -= name
+                sharedUsed = true
+                val app = App(Id("tgoals.${tg.name}"), args)
+                return if (tg.target == target) app else AExpr.Proj(app, 1)
+            }
             goals += Goal(name, binders, target)
-            return App(Id("goals.$name"), binders.map { if (it.implicit) Implicit(Id(it.name)) else Id(it.name) })
+            return App(Id("goals.$name"), args)
         }
     }
 
@@ -1569,6 +1649,21 @@ class Goals(functions: List<CodeFunction>) {
     }
 
     private fun payload(t: AExpr): AExpr? = if (t is App && t.head == Id("Maybe") && t.args.size == 1) t.args[0] else null
+
+    /**
+     * [ctx] without what loops already left introduced: their variables, and every fact that mentions
+     * one. A later loop's invariant carries what it needs of them.
+     */
+    private fun withoutExited(ctx: List<Binder>, exited: Set<String>): List<Binder> {
+        if (exited.isEmpty()) return ctx
+        val dropped = ctx.filter { it.loop != null && it.loop in exited }.map { it.name }.toMutableSet()
+        var changed = true
+        while (changed) {
+            changed = false
+            for (b in ctx) if (b.name !in dropped && !b.implicit && tokens(b.type).any { it in dropped }) { dropped += b.name; changed = true }
+        }
+        return ctx.filter { it.name !in dropped }
+    }
 
     /**
      * The identifiers [e] mentions, which decide the binders a goal keeps. An identifier node can be

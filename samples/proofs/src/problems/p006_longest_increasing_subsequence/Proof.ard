@@ -28,6 +28,7 @@
 \import Kt.Control
 \import Kt.Tries
 \import Kt.Arrays
+\import Kt.Loops
 \import Kt.Stdlib
 \import problems.p006_longest_increasing_subsequence.Solution
 \import problems.p006_longest_increasing_subsequence.Spec

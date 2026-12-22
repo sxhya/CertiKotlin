@@ -287,38 +287,3 @@
   | suc f, true => iteration i s h _ start
       (\lam s' h' next => forK-runs I P m iteration dec done f (iadd i step) (not (ieq i last)) s' h' next
         (ltN-below (dec i s h start) enough))
-
--- | The step of `for (i in a downTo b)`: `iadd` subtracts (Kt.Int32), so `i + (-1)` is `i - 1`.
-\func iadd-down {i : Int32} (p : ltN 0 i = true) : iadd i (neg32 1) = {Nat} natPred i => idec-small p
-
--- | A measure for `for (i in a downTo 0)`: the values left, `i + 1` at the value `i` and none after
--- the last iteration.
-\func downTo-left (i : Nat) (more : Bool) : Nat => if more (suc i) 0
-
--- | The values left after the iteration at `i`: `i` in both cases.
-\func downTo-left-next {i : Int32} : downTo-left (iadd i (neg32 1)) (not (ieq i 0)) = i
-  => \case eqN i 0 \as b, idp : eqN i 0 = b \with {
-    | true, q => transport (\lam c => downTo-left (iadd i (neg32 1)) (not c) = i) (inv q) (inv (eqN-eq q))
-    | false, q =>
-      \let p : ltN 0 i = true => leN-neq-lt {0} {i} (leN-0 {i}) (eqN-sym {0} {i} *> q)
-      \in transport (\lam c => downTo-left (iadd i (neg32 1)) (not c) = i) (inv q) (pmap suc (iadd-down {i} p) *> suc-natPred-pos p)
-  }
-
--- | The bound on the next value of a `downTo 0` loop below `n`, for an invariant that states it as
--- `if more (ltN i n) true`: by cases on whether this is the last iteration.
-\func downTo-bound-next (i : Int32) {n : Nat} (lt : ltN i n = true) : if (not (ieq i 0)) (ltN (iadd i (neg32 1)) n) true = true
-  => \case eqN i 0 \as b, idp : eqN i 0 = b \with {
-    | true, q => transport (\lam c => if (not c) (ltN (iadd i (neg32 1)) n) true = true) (inv q) idp
-    | false, q =>
-      \let p : ltN 0 i = true => leN-neq-lt {0} {i} (leN-0 {i}) (eqN-sym {0} {i} *> q)
-      \in transport (\lam c => if (not c) (ltN (iadd i (neg32 1)) n) true = true) (inv q)
-            (transport (\lam (z : Nat) => ltN z n = true) (inv (iadd-down {i} p)) (leN-ltN-trans (natPred-le {i}) lt))
-  }
-
--- | The bound on the next value of `for (i in a until n)`, for an invariant that states it as
--- `if more (ltN i n) (eqN i n)`: `b` says whether `i` was the last value, `n - 1`.
-\func until-bound-next {i n : Nat} (lt : ltN i n = true) (b : Bool) (q : eqN i (natPred n) = b)
-  : if (not b) (ltN (suc i) n) (eqN (suc i) n) = true \elim n, b
-  | 0, _ => absurd (false/=true (inv (ltN-0-right {i}) *> lt))
-  | suc n, true => q
-  | suc n, false => leN-neq-lt {i} {n} (ltN-to-leN lt) q

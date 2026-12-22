@@ -321,7 +321,6 @@
 
 \func lca-goals : lowestCommonAncestor-goals \cowith
   | ret16 {root} {p} {q} pre c16 => nothing-post (is-nothing c16)
-  | pre19 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 => absurd (p-null pre c17)
   | pre20 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post => absurd (p-null pre c17)
   | ret21 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1 => absurd (p-null pre c17)
   | ret22 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (p-null pre c17)
@@ -329,7 +328,6 @@
   | ret22'2 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c22 => absurd (p-null pre c17)
   | ret22'3 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post {r20} r20-post c21 c22 => absurd (p-null pre c17)
   | ret17 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 => absurd (p-null pre c17)
-  | pre19'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 => absurd (p-null pre c17)
   | pre20'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post => absurd (p-null pre c17)
   | ret21'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1 => absurd (p-null pre c17)
   | ret22'4 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (p-null pre c17)
@@ -337,7 +335,6 @@
   | ret22'6 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c22 => absurd (p-null pre c17)
   | ret22'7 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post {r20} r20-post c21 c22 => absurd (p-null pre c17)
   | ret17'1 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 => found-p pre root!-is p!-is c17'1
-  | pre19'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 => absurd (q-null pre c17'2)
   | pre20'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post => absurd (q-null pre c17'2)
   | ret21'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1 => absurd (q-null pre c17'2)
   | ret22'8 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (q-null pre c17'2)
@@ -345,7 +342,6 @@
   | ret22'10 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c22 => absurd (q-null pre c17'2)
   | ret22'11 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post {r20} r20-post c21 c22 => absurd (q-null pre c17'2)
   | ret17'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 => found-q pre root!-is q!-is c17'3
-  | pre19'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 => pre-sub root!-is pre uv-left (\lam h => subLeft root!-is h)
   | pre20'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post => pre-sub root!-is pre uv-right (\lam h => subRight root!-is h)
   | ret21'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1 => split-goal pre root!-is p!-is q!-is r19-post r20-post (not-true c21) (not-true c21'1)
   | ret22'12 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c21'1 c22 => absurd (false/=true (inv (not-true c21) *> c22))
@@ -353,7 +349,7 @@
   | ret22'14 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c22 => keep-right pre root!-is p!-is q!-is c17'1 c17'3 (transport (lowestCommonAncestor-post (TreeNode.left root!) p q) (is-nothing c22) r19-post) r20-post
   | ret22'15 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post {r20} r20-post c21 c22 => absurd (false/=true (inv c22 *> not-false c21))
 
-\func lowestCommonAncestor-proof : lowestCommonAncestor-contract => lowestCommonAncestor-sound lca-goals
+\func lowestCommonAncestor-proof : lowestCommonAncestor-contract => lowestCommonAncestor-sound lca-goals lca-termination-goals
 
 -- Termination: every call is on a smaller tree
 

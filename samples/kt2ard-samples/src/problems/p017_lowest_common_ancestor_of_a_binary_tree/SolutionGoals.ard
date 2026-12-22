@@ -25,16 +25,11 @@
 -- them. One per path to a return (`retL`, L = line of the return) and per call to a function with a
 -- precondition (`preL`). `cL` is a condition at line L, `x!` the value of a smart cast or `!!` of
 -- `x`, `rL` the result of the call at line L and `rL-post` what its contract says about it.
+-- The goals that the termination goals also state, with the same hypotheses, are taken from them (`tgoals`).
 \record lowestCommonAncestor-goals
   | ret16 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
       (c16 : isNothing root = true)
       -> lowestCommonAncestor-post root p q nothing
-  | pre19 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
-      (c16 : isNothing root = false)
-      {root! : TreeNode} (root!-is : root = just root!)
-      (c17 : isNothing p = true)
-      (c17'1 : isNothing q = true)
-      -> lowestCommonAncestor-pre (TreeNode.left root!) p q
   | pre20 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
       (c16 : isNothing root = false)
       {root! : TreeNode} (root!-is : root = just root!)
@@ -102,14 +97,6 @@
       {q! : TreeNode} (q!-is : q = just q!)
       (c17'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = true)
       -> lowestCommonAncestor-post root p q (just root!)
-  | pre19'1 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
-      (c16 : isNothing root = false)
-      {root! : TreeNode} (root!-is : root = just root!)
-      (c17 : isNothing p = true)
-      (c17'1 : isNothing q = false)
-      {q! : TreeNode} (q!-is : q = just q!)
-      (c17'2 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
-      -> lowestCommonAncestor-pre (TreeNode.left root!) p q
   | pre20'1 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
       (c16 : isNothing root = false)
       {root! : TreeNode} (root!-is : root = just root!)
@@ -188,14 +175,6 @@
       {p! : TreeNode} (p!-is : p = just p!)
       (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = true)
       -> lowestCommonAncestor-post root p q (just root!)
-  | pre19'2 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
-      (c16 : isNothing root = false)
-      {root! : TreeNode} (root!-is : root = just root!)
-      (c17 : isNothing p = false)
-      {p! : TreeNode} (p!-is : p = just p!)
-      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
-      (c17'2 : isNothing q = true)
-      -> lowestCommonAncestor-pre (TreeNode.left root!) p q
   | pre20'2 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
       (c16 : isNothing root = false)
       {root! : TreeNode} (root!-is : root = just root!)
@@ -277,16 +256,6 @@
       {q! : TreeNode} (q!-is : q = just q!)
       (c17'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = true)
       -> lowestCommonAncestor-post root p q (just root!)
-  | pre19'3 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
-      (c16 : isNothing root = false)
-      {root! : TreeNode} (root!-is : root = just root!)
-      (c17 : isNothing p = false)
-      {p! : TreeNode} (p!-is : p = just p!)
-      (c17'1 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val p!)) = false)
-      (c17'2 : isNothing q = false)
-      {q! : TreeNode} (q!-is : q = just q!)
-      (c17'3 : eqMaybe ieq (just (TreeNode.val root!)) (just (TreeNode.val q!)) = false)
-      -> lowestCommonAncestor-pre (TreeNode.left root!) p q
   | pre20'3 : \Pi {root p q : Maybe TreeNode} (pre : lowestCommonAncestor-pre root p q)
       (c16 : isNothing root = false)
       {root! : TreeNode} (root!-is : root = just root!)
@@ -372,7 +341,7 @@
       -> lowestCommonAncestor-post root p q r19
 
 -- The contract of Solution.lowestCommonAncestor for a given amount of fuel, by induction on it.
-\func lowestCommonAncestor-sound-fuel (goals : lowestCommonAncestor-goals) (fuel : Nat) (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode) (pre : lowestCommonAncestor-pre root p q)
+\func lowestCommonAncestor-sound-fuel (goals : lowestCommonAncestor-goals) (tgoals : lowestCommonAncestor-termination-goals) (fuel : Nat) (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode) (pre : lowestCommonAncestor-pre root p q)
   {result : Maybe TreeNode}
   (returns : Solution.lowestCommonAncestor fuel mkSolution root p q = rOk result)
   : lowestCommonAncestor-post root p q result \elim fuel
@@ -396,11 +365,11 @@
                     \let e'5 => smartCastR-known root!-is e'4 \in
                     \case bindR-inv e'5 \with {
                       | (r19, call19, e'6) =>
-                        \let r19-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.left root!) p q (goals.pre19 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1) call19 \in
+                        \let r19-post => lowestCommonAncestor-sound-fuel goals tgoals fuel (TreeNode.left root!) p q (tgoals.tpre19 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1) call19 \in
                         \let e'7 => smartCastR-known root!-is e'6 \in
                         \case bindR-inv e'7 \with {
                           | (r20, call20, e'8) =>
-                            \let r20-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.right root!) p q (goals.pre20 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post) call20 \in
+                            \let r20-post => lowestCommonAncestor-sound-fuel goals tgoals fuel (TreeNode.right root!) p q (goals.pre20 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {r19} r19-post) call20 \in
                             \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
                               | true, c21 =>
                                 \let e'9 => ifR-true e'8 c21 \in
@@ -447,11 +416,11 @@
                             \let e'7 => smartCastR-known root!-is e'6 \in
                             \case bindR-inv e'7 \with {
                               | (r19, call19, e'8) =>
-                                \let r19-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.left root!) p q (goals.pre19'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2) call19 \in
+                                \let r19-post => lowestCommonAncestor-sound-fuel goals tgoals fuel (TreeNode.left root!) p q (tgoals.tpre19'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2) call19 \in
                                 \let e'9 => smartCastR-known root!-is e'8 \in
                                 \case bindR-inv e'9 \with {
                                   | (r20, call20, e'10) =>
-                                    \let r20-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.right root!) p q (goals.pre20'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post) call20 \in
+                                    \let r20-post => lowestCommonAncestor-sound-fuel goals tgoals fuel (TreeNode.right root!) p q (goals.pre20'1 {root} {p} {q} pre c16 {root!} root!-is c17 c17'1 {q!} q!-is c17'2 {r19} r19-post) call20 \in
                                     \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
                                       | true, c21 =>
                                         \let e'11 => ifR-true e'10 c21 \in
@@ -505,11 +474,11 @@
                             \let e'7 => smartCastR-known root!-is e'6 \in
                             \case bindR-inv e'7 \with {
                               | (r19, call19, e'8) =>
-                                \let r19-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.left root!) p q (goals.pre19'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2) call19 \in
+                                \let r19-post => lowestCommonAncestor-sound-fuel goals tgoals fuel (TreeNode.left root!) p q (tgoals.tpre19'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2) call19 \in
                                 \let e'9 => smartCastR-known root!-is e'8 \in
                                 \case bindR-inv e'9 \with {
                                   | (r20, call20, e'10) =>
-                                    \let r20-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.right root!) p q (goals.pre20'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post) call20 \in
+                                    \let r20-post => lowestCommonAncestor-sound-fuel goals tgoals fuel (TreeNode.right root!) p q (goals.pre20'2 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {r19} r19-post) call20 \in
                                     \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
                                       | true, c21 =>
                                         \let e'11 => ifR-true e'10 c21 \in
@@ -556,11 +525,11 @@
                                     \let e'9 => smartCastR-known root!-is e'8 \in
                                     \case bindR-inv e'9 \with {
                                       | (r19, call19, e'10) =>
-                                        \let r19-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.left root!) p q (goals.pre19'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3) call19 \in
+                                        \let r19-post => lowestCommonAncestor-sound-fuel goals tgoals fuel (TreeNode.left root!) p q (tgoals.tpre19'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3) call19 \in
                                         \let e'11 => smartCastR-known root!-is e'10 \in
                                         \case bindR-inv e'11 \with {
                                           | (r20, call20, e'12) =>
-                                            \let r20-post => lowestCommonAncestor-sound-fuel goals fuel (TreeNode.right root!) p q (goals.pre20'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post) call20 \in
+                                            \let r20-post => lowestCommonAncestor-sound-fuel goals tgoals fuel (TreeNode.right root!) p q (goals.pre20'3 {root} {p} {q} pre c16 {root!} root!-is c17 {p!} p!-is c17'1 c17'2 {q!} q!-is c17'3 {r19} r19-post) call20 \in
                                             \case not (isNothing r19) \as cond!, idp : not (isNothing r19) = cond! \with {
                                               | true, c21 =>
                                                 \let e'13 => ifR-true e'12 c21 \in
@@ -603,14 +572,14 @@
     }
 
 -- The contract of Solution.lowestCommonAncestor, from its goals.
--- `lowestCommonAncestor-sound goals` is a proof of `lowestCommonAncestor-contract`.
-\func lowestCommonAncestor-sound (goals : lowestCommonAncestor-goals)
+-- `lowestCommonAncestor-sound goals tgoals` is a proof of `lowestCommonAncestor-contract`.
+\func lowestCommonAncestor-sound (goals : lowestCommonAncestor-goals) (tgoals : lowestCommonAncestor-termination-goals)
   (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode)
   (pre : lowestCommonAncestor-pre root p q)
   {result : Maybe TreeNode}
   (returns : Solution.lowestCommonAncestor-returns root p q result)
   : lowestCommonAncestor-post root p q result
-  => lowestCommonAncestor-sound-fuel goals returns.1 root p q pre returns.2
+  => lowestCommonAncestor-sound-fuel goals tgoals returns.1 root p q pre returns.2
 
 -- Termination of Solution.lowestCommonAncestor: from arguments satisfying the precondition, it returns when it may make more nested
 -- calls than `lowestCommonAncestor-measure` says (so the measure bounds the depth of its stack).
@@ -1012,4 +981,4 @@
   (pre : lowestCommonAncestor-pre root p q)
   : \Sigma (result : Maybe TreeNode) (Solution.lowestCommonAncestor-returns root p q result) (lowestCommonAncestor-post root p q result)
   => \let t => lowestCommonAncestor-termination tgoals root p q pre (suc (lowestCommonAncestor-measure root p q)) (ltN-suc (lowestCommonAncestor-measure root p q))
-     \in (t.1, (suc (lowestCommonAncestor-measure root p q), t.2), lowestCommonAncestor-sound goals root p q pre (suc (lowestCommonAncestor-measure root p q), t.2))
+     \in (t.1, (suc (lowestCommonAncestor-measure root p q), t.2), lowestCommonAncestor-sound goals tgoals root p q pre (suc (lowestCommonAncestor-measure root p q), t.2))

@@ -19,6 +19,7 @@
 \import Kt.Tries
 \import Kt.Ring
 \import Kt.Arrays
+\import Kt.Loops
 \import problems.p004_product_of_array_except_self.Solution
 \import problems.p004_product_of_array_except_self.Spec
 

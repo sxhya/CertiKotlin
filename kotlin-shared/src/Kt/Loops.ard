@@ -91,3 +91,151 @@
   | suc f, true => iteration i s _ start
       (\lam s' next => forR-returns I P m iteration dec done f (iadd i step) (not (ieq i last)) s' next
         (ltN-below (dec i s start) enough))
+
+-- Index helpers of `for` loops
+
+-- | The step of `for (i in a downTo b)`: `iadd` subtracts (Kt.Int32), so `i + (-1)` is `i - 1`.
+\func iadd-down {i : Int32} (p : ltN 0 i = true) : iadd i (neg32 1) = {Nat} natPred i => idec-small p
+
+-- | A measure for `for (i in a downTo 0)`: the values left, `i + 1` at the value `i` and none after
+-- the last iteration.
+\func downTo-left (i : Nat) (more : Bool) : Nat => if more (suc i) 0
+
+-- | The values left after the iteration at `i`: `i` in both cases.
+\func downTo-left-next {i : Int32} : downTo-left (iadd i (neg32 1)) (not (ieq i 0)) = i
+  => \case eqN i 0 \as b, idp : eqN i 0 = b \with {
+    | true, q => transport (\lam c => downTo-left (iadd i (neg32 1)) (not c) = i) (inv q) (inv (eqN-eq q))
+    | false, q =>
+      \let p : ltN 0 i = true => leN-neq-lt {0} {i} (leN-0 {i}) (eqN-sym {0} {i} *> q)
+      \in transport (\lam c => downTo-left (iadd i (neg32 1)) (not c) = i) (inv q) (pmap suc (iadd-down {i} p) *> suc-natPred-pos p)
+  }
+
+-- | The bound on the next value of a `downTo 0` loop below `n`, for an invariant that states it as
+-- `if more (ltN i n) true`: by cases on whether this is the last iteration.
+\func downTo-bound-next (i : Int32) {n : Nat} (lt : ltN i n = true) : if (not (ieq i 0)) (ltN (iadd i (neg32 1)) n) true = true
+  => \case eqN i 0 \as b, idp : eqN i 0 = b \with {
+    | true, q => transport (\lam c => if (not c) (ltN (iadd i (neg32 1)) n) true = true) (inv q) idp
+    | false, q =>
+      \let p : ltN 0 i = true => leN-neq-lt {0} {i} (leN-0 {i}) (eqN-sym {0} {i} *> q)
+      \in transport (\lam c => if (not c) (ltN (iadd i (neg32 1)) n) true = true) (inv q)
+            (transport (\lam (z : Nat) => ltN z n = true) (inv (iadd-down {i} p)) (leN-ltN-trans (natPred-le {i}) lt))
+  }
+
+-- | The bound on the next value of `for (i in a until n)`, for an invariant that states it as
+-- `if more (ltN i n) (eqN i n)`: `b` says whether `i` was the last value, `n - 1`.
+\func until-bound-next {i n : Nat} (lt : ltN i n = true) (b : Bool) (q : eqN i (natPred n) = b)
+  : if (not b) (ltN (suc i) n) (eqN (suc i) n) = true \elim n, b
+  | 0, _ => absurd (false/=true (inv (ltN-0-right {i}) *> lt))
+  | suc n, true => q
+  | suc n, false => leN-neq-lt {i} {n} (ltN-to-leN lt) q
+
+-- Counting loops
+--
+-- The goals of a `for` loop over an `Int` range speak of its value `i : Int32` and whether there is
+-- one (`more`) after the code's own steps: `iadd i 1`, `not (ieq i (isub hi 1))`. These helpers turn
+-- them into natural numbers for ranges with non-negative bounds below 2^31. An invariant says where
+-- the loop is with `UntilAt` (`lo until hi`) or `UpToAt` (`lo..hi`), or counts the values left of a
+-- `downTo 0` loop with `downTo-left`; the `-start` and `-next` lemmas prove it at the start and after
+-- an iteration, `-left` is a measure that the `-down` lemmas show goes down, and `-value` is the next
+-- value as a natural number.
+
+-- | Where `for (i in lo until hi)` is: `lo <= i`, and with a next value `i < hi`, without one `i` is
+-- `natMax lo hi` (`hi` after the last iteration, `lo` if there was none).
+\func UntilAt (lo hi i : Nat) (more : Bool) : Bool => leN lo i and if more (ltN i hi) (eqN i (natMax lo hi))
+
+\func until-start {lo hi : Int32} (plo : isNeg lo = false) (phi : isNeg hi = false) : UntilAt lo hi lo (ilt lo hi) = true
+  => transport (\lam b => UntilAt lo hi lo b = true) (inv (ilt-small plo phi))
+       (\case ltN lo hi \as b, idp : ltN lo hi = b \return (leN lo lo and if b (ltN lo hi) (eqN lo (natMax lo hi))) = true \with {
+          | true, q => true-and (leN-refl {lo}) q
+          | false, q => true-and (leN-refl {lo}) (transport (\lam z => eqN lo z = true) (inv (natMax-eq-l {lo} {hi} (leN-intro {hi} {lo} q))) (eqN-refl {lo}))
+       })
+
+\func until-value {lo hi : Int32} (phi : isNeg hi = false) {i : Int32} (p : UntilAt lo hi i true = true) : iadd i 1 = {Nat} suc i
+  => iinc-small {i} {hi} (leN-of-ltN (and-true p).2) (small-lt phi)
+
+\func until-next {lo hi : Int32} (phi : isNeg hi = false) {i : Int32} (p : UntilAt lo hi i true = true)
+  : UntilAt lo hi (iadd i 1) (not (ieq i (isub hi 1))) = true
+  => \let | lo-i : leN lo i = true => (and-true p).1
+          | i-hi : ltN i hi = true => (and-true p).2
+          | last : isub hi 1 = {Nat} natPred hi => isub-small {hi} {1} (leN-trans {1} {suc i} {hi} (leN-suc-suc {0} {i} (leN-0 {i})) (ltN-to-leN i-hi)) *> natSub-1 {hi}
+          | top : natMax lo hi = hi => natMax-eq-r {lo} {hi} (leN-of-ltN (leN-ltN-trans lo-i i-hi))
+     \in transport (\lam (z : Nat) => UntilAt lo hi z (not (eqN i (isub hi 1))) = true) (inv (until-value phi p))
+          (transport (\lam (z : Nat) => UntilAt lo hi (suc i) (not (eqN i z)) = true) (inv last)
+            (true-and (leN-trans {lo} {i} {suc i} lo-i (leN-suc {i}))
+              (transport (\lam z => if (not (eqN i (natPred hi))) (ltN (suc i) hi) (eqN (suc i) z) = true) (inv top)
+                 (until-bound-next i-hi (eqN i (natPred hi)) idp))))
+
+-- | The values `lo until hi` has left after `i`, while there is a next value.
+\func until-left (hi i : Nat) (more : Bool) : Nat => if more (natSub hi i) 0
+
+\func until-down {lo hi : Int32} (phi : isNeg hi = false) {i : Int32} (p : UntilAt lo hi i true = true)
+  : ltN (until-left hi (iadd i 1) (not (ieq i (isub hi 1)))) (until-left hi i true) = true
+  => \let | i-hi : ltN i hi = true => (and-true p).2
+          | last : isub hi 1 = {Nat} natPred hi => isub-small {hi} {1} (leN-trans {1} {suc i} {hi} (leN-suc-suc {0} {i} (leN-0 {i})) (ltN-to-leN i-hi)) *> natSub-1 {hi}
+     \in transport (\lam (z : Nat) => ltN (until-left hi z (not (eqN i (isub hi 1)))) (natSub hi i) = true) (inv (until-value phi p))
+          (transport (\lam (z : Nat) => ltN (until-left hi (suc i) (not (eqN i z))) (natSub hi i) = true) (inv last)
+            (\case eqN i (natPred hi) \as b \return ltN (if (not b) (natSub hi (suc i)) 0) (natSub hi i) = true \with {
+              | true => natSub-pos i-hi
+              | false => natSub-suc-ltN i-hi
+            }))
+
+-- | Where `for (i in lo..hi)` is: `lo <= i`, and with a next value `i <= hi`, without one `i` is
+-- `natMax lo (hi + 1)`.
+\func UpToAt (lo hi i : Nat) (more : Bool) : Bool => leN lo i and if more (leN i hi) (eqN i (natMax lo (suc hi)))
+
+\func upto-start {lo hi : Int32} (plo : isNeg lo = false) (phi : isNeg hi = false) : UpToAt lo hi lo (ile lo hi) = true
+  => transport (\lam b => UpToAt lo hi lo (not b) = true) (inv (ilt-small phi plo))
+       (\case ltN hi lo \as b, idp : ltN hi lo = b \return (leN lo lo and if (not b) (leN lo hi) (eqN lo (natMax lo (suc hi)))) = true \with {
+          | false, q => true-and (leN-refl {lo}) (leN-intro {lo} {hi} q)
+          | true, q => true-and (leN-refl {lo}) (transport (\lam z => eqN lo z = true) (inv (natMax-eq-l {lo} {suc hi} (ltN-to-leN q))) (eqN-refl {lo}))
+       })
+
+\func upto-value {lo hi : Int32} (hb : ltN (suc hi) 2147483648 = true) {i : Int32} (p : UpToAt lo hi i true = true) : iadd i 1 = {Nat} suc i
+  => iinc-small {i} {hi} (and-true p).2 (ltN-trans {hi} {suc hi} {2147483648} (ltN-suc hi) hb)
+
+\func upto-next {lo hi : Int32} (hb : ltN (suc hi) 2147483648 = true) {i : Int32} (p : UpToAt lo hi i true = true)
+  : UpToAt lo hi (iadd i 1) (not (ieq i hi)) = true
+  => \let | lo-i : leN lo i = true => (and-true p).1
+          | i-hi : leN i hi = true => (and-true p).2
+     \in transport (\lam (z : Nat) => UpToAt lo hi z (not (eqN i hi)) = true) (inv (upto-value hb p))
+          (true-and (leN-trans {lo} {i} {suc i} lo-i (leN-suc {i}))
+            (\case eqN i hi \as b, idp : eqN i hi = b \return if (not b) (leN (suc i) hi) (eqN (suc i) (natMax lo (suc hi))) = true \with {
+              | true, q => \let e : i = {Nat} hi => eqN-eq q
+                           \in transport (\lam z => eqN (suc i) z = true) (inv (natMax-eq-r {lo} {suc hi} (leN-trans {lo} {i} {suc hi} lo-i (transport (\lam z => leN i (suc z) = true) e (leN-suc {i})))))
+                                 (transport (\lam (z : Nat) => eqN (suc i) (suc z) = true) e (eqN-refl {suc i}))
+              | false, q => ltN-to-leN (leN-neq-lt i-hi q)
+            }))
+
+-- | The values `lo..hi` has left after `i`, while there is a next value.
+\func upto-left (hi i : Nat) (more : Bool) : Nat => if more (natSub (suc hi) i) 0
+
+\func upto-down {lo hi : Int32} (hb : ltN (suc hi) 2147483648 = true) {i : Int32} (p : UpToAt lo hi i true = true)
+  : ltN (upto-left hi (iadd i 1) (not (ieq i hi))) (upto-left hi i true) = true
+  => \let i-hi : ltN i (suc hi) = true => leN-ltN-trans (and-true p).2 (ltN-suc hi)
+     \in transport (\lam (z : Nat) => ltN (upto-left hi z (not (eqN i hi))) (natSub (suc hi) i) = true) (inv (upto-value hb p))
+          (\case eqN i hi \as b \return ltN (if (not b) (natSub (suc hi) (suc i)) 0) (natSub (suc hi) i) = true \with {
+            | true => natSub-pos i-hi
+            | false => natSub-suc-ltN i-hi
+          })
+
+
+-- | `for (i in t - 1 downTo 0)` (as `for (i in xs.size - 1 downTo 0)`) starts with `t` values left.
+\func downTo-start {t : Int32} (pt : isNeg t = false) : downTo-left (isub t 1) (ige (isub t 1) 0) = {Nat} t
+  => \case eqN t 0 \as b, idp : eqN t 0 = b \with {
+    | true, q => transport (\lam (z : Int32) => downTo-left (isub z 1) (ige (isub z 1) 0) = {Nat} z) (inv (downTo-start.zero q)) idp
+    | false, q => \let | pos : ltN 0 t = true => leN-neq-lt {0} {t} (leN-0 {t}) (eqN-sym {0} {t} *> q)
+                       | first : isub t 1 = {Nat} natPred t => isub-small {t} {1} (ltN-to-leN pos) *> natSub-1 {t}
+                       | small : isNeg (isub t 1) = false => small-of (transport (\lam (z : Nat) => ltN z 2147483648 = true) (inv first)
+                                   (leN-ltN-trans (natPred-le {t}) (small-lt pt)))
+                       | more : ige (isub t 1) 0 = true => transport (\lam s => not (iltSign s false (ltN (isub t 1) 0)) = true) (inv small)
+                                   (pmap not (ltN-0-right {isub t 1}))
+                  \in transport (\lam c => downTo-left (isub t 1) c = {Nat} t) (inv more) (pmap suc first *> suc-natPred-pos pos)
+  }
+  \where
+    \func zero {t : Int32} (q : eqN t 0 = true) : t = 0 \elim t
+      | 0 => idp
+      | suc _ => absurd (false/=true q)
+
+-- | A `downTo 0` loop has fewer values left after each iteration.
+\func downTo-down {i : Int32} : ltN (downTo-left (iadd i (neg32 1)) (not (ieq i 0))) (downTo-left i true) = true
+  => transport (\lam z => ltN z (suc i) = true) (inv downTo-left-next) (ltN-suc i)

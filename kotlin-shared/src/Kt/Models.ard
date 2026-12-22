@@ -525,3 +525,16 @@
     | suc n, p => (transport (\lam z => ltN 0 z = true) (inv p) idp, pmap (bind __ k') (inv (arrMax-run H p)) *> e)
     | 0, p => absurd (notOk (pmap (bind __ k') (inv (pmap (\lam o => arrMax.at o h) H.2 *> pmap (\lam z => arrMax.sized kInt H.1 z h) p)) *> e) idp)
   }
+
+-- Sizes and lengths
+
+-- | An array of the JVM has fewer than 2^31 elements. Then it fits a heap array, its size is its
+-- length, and the size is not negative.
+\func size-facts {A : \Type} (xs : Arr A) (q : ltN (alen xs) 2147483648 = true)
+  : \Sigma (leN (alen xs) 4294967296 = true) (alen xs = aSize xs) (isNeg (aSize xs) = false)
+  => \let e : aSize xs = {Nat} alen xs => aSize-small (ltN-trans {alen xs} {2147483648} {4294967296} q idp)
+     \in (leN-of-ltN (ltN-trans {alen xs} {2147483648} {4294967296} q idp), inv e, small-of (transport (\lam z => ltN z 2147483648 = true) (inv e) q))
+
+-- | A write keeps the length.
+\func aset-len {A : \Type} {xs : Arr A} {n : Nat} (p : alen xs = n) (i : Nat) (v : A) : alen (aset xs i v) = n
+  => alen-aset xs i v *> p

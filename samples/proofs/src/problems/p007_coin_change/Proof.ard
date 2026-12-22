@@ -29,6 +29,7 @@
 \import Kt.Control
 \import Kt.Tries
 \import Kt.Arrays
+\import Kt.Loops
 \import problems.p007_coin_change.Solution
 \import problems.p007_coin_change.Spec
 

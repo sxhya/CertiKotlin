@@ -224,9 +224,16 @@ The rest of what goes in a specification:
   implementation, `invs`, as a parameter. A loop's goals are `enterL`, its invariant at the start,
   and `nextL`, the invariant of each state an iteration goes on with. An iteration starts from the
   invariant (`invL`) and the facts on the path to the loop, and so does the code after a `for` loop,
-  with no value left; a return inside the loop or after it is a `retL` goal as before. An array read
-  (`aGet`) adds the fact that its index is in bounds, `bL : ltN i (alen xs) = true`. `f-sound`
-  applies `loopR-sound` or `forR-sound` (`Kt.Lemmas`) to the generated walk through an iteration.
+  with no value left; a return inside the loop or after it is a `retL` goal as before. Once a loop
+  is left, the goals of a later loop do without its variables and invariant, and without the facts
+  that mention them: the later loop's invariant carries what it needs. An array read (`aGet`) adds
+  the fact that its index is in bounds, `bL : ltN i (alen xs) = true`. `f-sound` applies
+  `loopR-sound` or `forR-sound` (`Kt.Lemmas`) to the generated walk through an iteration.
+  `Kt.Loops` has helpers in the terms of these goals for the loops over `Int` ranges: `UntilAt`
+  with `until-start`, `until-next`, `until-value` and the measure `until-left` for
+  `for (i in lo until hi)`, `UpToAt` and `upto-*` for `lo..hi`, and the measure `downTo-left`
+  with `downTo-start` (a loop `t - 1 downTo 0` starts with `t` values left) and `downTo-down` for
+  `downTo 0`.
   Loops of tier 2 are not supported yet.
 - **Tier 1: arrays as models.** A tier 1 function runs on a private heap, but its goals never
   mention it: each array the body allocates is a *model*, an `Arr` value (`Kt.Models`). `thaw xs`
@@ -234,9 +241,12 @@ The rest of what goes in a specification:
   write `a[i] = v` makes the model `aset a i v`; a read is `nth a i`, `size` `aSize a`, `max()`
   `amax a`; and the frozen result `b` comes with `same : SameArr b a`, the same length and
   elements. Reads and writes add the fact that the index was in bounds (`bL`), an allocation that
-  the size was not negative (`nL`), and `max()` that the array was not empty; `thaw` asks that the
-  argument fit (`sizeL`). A loop's invariant also takes the models of the arrays it writes, by their
-  Kotlin names, and its measure does not. The generated proof carries, for each array, a proof
+  the size was not negative (`nL`), and `max()` that the array was not empty. `thaw` asks that the
+  argument have fewer than 2^31 elements, as a JVM array does (`sizeL`), and adds that its size is
+  then its length and not negative (`szL : alen xs = aSize xs`, `nL`), which settles
+  `IntArray(xs.size)`. A loop's invariant also takes the models of the arrays it writes, by their
+  Kotlin names, and its measure does not; the goals inside the loop know each such array's length
+  (`res-len : alen res = aSize nums`). The generated proof carries, for each array, a proof
   `Holds cInt kInt h r a` that the current heap holds the model at its reference, and steps with
   the lemmas of `Kt.Models` (`thaw-holds`, `arrSet-holds`, `forK-sound`, ...). Only `Int` arrays,
   allocations outside loops, and a first allocation whose size depends on the arguments are
@@ -256,10 +266,15 @@ The rest of what goes in a specification:
   each state an iteration goes on with must satisfy the invariant and have a smaller measure, one
   goal for both (`tnextL`, a `\Sigma`). The proof applies `loopR-total` or `forR-total`. An array
   read needs its index in bounds (`boundsL`); in tier 1 an allocation needs a size that is not
-  negative (`nonnegL`), `thaw` an argument that fits (`tsizeL`), and `max()` an array that is not
-  empty (`nonemptyL`). Calls to functions without contracts are not inlined here yet, and functions
+  negative (`nonnegL`), `thaw` an argument with fewer than 2^31 elements (`tsizeL`), and `max()`
+  an array that is not empty (`nonemptyL`). Each of these is then a fact on the path, under the
+  name the contract's walk gives it. Calls to functions without contracts are not inlined here yet, and functions
   of tier 2 are not supported yet.
-- **Both.** A function of tier 0 or 1 with both kinds of goals also gets `f-total invs goals tgoals ...`
+- **Both.** For a function with both kinds of goals, a contract goal that the termination goals
+  state too, with the same hypotheses (an invariant at the start, `thaw`'s size, a callee's
+  precondition) or as the first half of a `tnextL`, is not repeated: the contract's proof takes it
+  from the termination goals, and `f-sound` then also takes them, `f-sound invs goals tgoals`. The
+  contract's own goals are mostly its returns. Such a function of tier 0 or 1 also gets `f-total invs goals tgoals ...`
   (`invs` only with loops; then the contracts and the termination of its callees): on arguments
   satisfying `f-pre` it returns a result satisfying `f-post`, `\Sigma (result : R) (f-returns x
   result) (f-post x result)`. That is the shape of every sample's `statement`, so with `f-pre` its
