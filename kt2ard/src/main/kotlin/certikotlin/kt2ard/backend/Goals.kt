@@ -73,12 +73,16 @@ sealed interface GoalResult {
  * with the walk through an iteration as the lemma's premise. Array reads add the fact that the
  * index is in bounds, or, for termination, ask for it (`boundsL`).
  *
+ * A tier 1 body runs on a private heap, which its goals never mention: each array it allocates is a
+ * model, an `Arr` value that a write replaces by `aset a i v` (Kt.Models), and the generated proof
+ * keeps for each array a proof that the current heap holds its model ([HeapArray]).
+ *
  * Supported so far: conditions, local values, join points, field reads of `Int` and nullable
- * references, smart casts, `!!`, array reads and loops in tier 0, calls to functions with contracts
- * (other than mutual recursion) and to non-recursive functions without. Loops on a heap, writes,
- * other library calls, calls between tiers and tier 1 bodies make generation skip the function,
- * which then keeps only its contract. Termination goals are for tier 0 only, and do not inline
- * callees.
+ * references, smart casts, `!!`, array reads and loops in tier 0, `Int` arrays and their loops in
+ * tier 1, calls to functions with contracts (other than mutual recursion) and to non-recursive
+ * functions without. Loops of tier 2, other writes and library calls, and calls between tiers make
+ * generation skip the function, which then keeps only its contract. Termination goals are for tiers
+ * 0 and 1, and do not inline callees.
  */
 class Goals(functions: List<CodeFunction>) {
     private val byName = functions.associateBy { it.function }
@@ -97,6 +101,8 @@ class Goals(functions: List<CodeFunction>) {
         val envTypes: List<AExpr>,
         val stateTypes: List<AExpr>,
         val binders: List<Pair<String, AExpr>>,
+        /** In tier 1 code, the arrays the loop writes, by reference: their models are part of its state. */
+        val arrays: List<Int> = emptyList(),
     )
 
     /** The loops met so far, by their code, so that each gets one field whichever path reaches it. */
@@ -121,11 +127,11 @@ class Goals(functions: List<CodeFunction>) {
         lines += "-- predicate on the parameters, the locals the loop reads, the value of a `for` loop and whether"
         lines += "-- there is one (`more`), and the loop's variables" + (if (withMeasure) "; `loopL-measure` must go down with each iteration." else ".")
         lines += "\\record ${f.name}-invariants"
+        fun pi(bs: List<Pair<String, AExpr>>) = bs.joinToString(" ") { (n, t) -> "($n : ${ArendPrinter.inline(t)})" }.let { if (it.isEmpty()) "" else "\\Pi $it -> " }
         for (l in loops) {
-            val pis = l.binders.joinToString(" ") { (n, t) -> "($n : ${ArendPrinter.inline(t)})" }
-            val pi = if (pis.isEmpty()) "" else "\\Pi $pis -> "
-            lines += "  | ${l.field} : $pi\\Type"
-            if (withMeasure) lines += "  | ${l.field}-measure : ${pi}Nat"
+            lines += "  | ${l.field} : ${pi(l.binders)}\\Type"
+            // A measure does not depend on the arrays the loop writes.
+            if (withMeasure) lines += "  | ${l.field}-measure : ${pi(l.binders.dropLast(l.arrays.size))}Nat"
         }
         return listOf(ARaw(lines))
     }
@@ -191,7 +197,6 @@ class Goals(functions: List<CodeFunction>) {
     }
 
     fun generate(f: CodeFunction): GoalResult = try {
-        if (f.tier == 1) throw GoalsUnsupported("its body runs on a private heap (tier 1), which goal generation does not support yet")
         sound(f)
     } catch (e: GoalsUnsupported) {
         GoalResult.Skipped(e.message ?: "unsupported")
@@ -199,10 +204,7 @@ class Goals(functions: List<CodeFunction>) {
 
     /** `f-termination-goals`, `f-terminates-fuel` and `f-termination`, which proves `f-terminates` from the goals. */
     fun generateTermination(f: CodeFunction): GoalResult = try {
-        when (f.tier) {
-            1 -> throw GoalsUnsupported("its body runs on a private heap (tier 1), which goal generation does not support yet")
-            2 -> throw GoalsUnsupported("termination of functions on the heap is not supported yet")
-        }
+        if (f.tier == 2) throw GoalsUnsupported("termination of functions on the heap is not supported yet")
         termination(f)
     } catch (e: GoalsUnsupported) {
         GoalResult.Skipped(e.message ?: "unsupported")
@@ -410,6 +412,10 @@ class Goals(functions: List<CodeFunction>) {
         val loops: Map<String, LoopCtx> = emptyMap(),
         /** Facts already proved on this path for termination (array bounds), with their proofs. */
         val known: Map<AExpr, AExpr> = emptyMap(),
+        /** In tier 1 code, the arrays allocated so far, by reference. */
+        val arrays: List<HeapArray> = emptyList(),
+        /** The next reference an allocation returns, with a proof that `heapNext` of the heap is it; `null` inside a loop. */
+        val next: Pair<Int, AExpr>? = null,
     ) {
         fun fresh(base: String): Pair<String, State> {
             var n = base
@@ -429,6 +435,13 @@ class Goals(functions: List<CodeFunction>) {
         val sig: LoopSig, val ih: String, val fixed: List<AExpr>,
         val index: AExpr?, val last: AExpr?, val step: AExpr?, val current: List<AExpr>,
     )
+
+    /**
+     * An array that tier 1 code allocated: its reference [ref], its [model] (an `Arr Int32` in terms of
+     * the goal's variables), the proof [hold] that the current heap holds it, and the Kotlin [name]
+     * of the variable that refers to it, for invariants.
+     */
+    private data class HeapArray(val ref: Int, val model: AExpr, val hold: AExpr, val name: String)
 
     private sealed interface Proof {
         data class Term(val e: AExpr) : Proof
@@ -456,7 +469,8 @@ class Goals(functions: List<CodeFunction>) {
     }
 
     /** `\lam params => body`, where [destructure] (names, variable) unpacks a tuple first: `\let (a, b) => s \in`. */
-    private data class LamProof(val params: List<String>, val destructure: Pair<List<String>, String>?, val body: Proof)
+    private data class LamProof(val params: List<String>, val destructure: Pair<List<String>, String>?, val body: Proof,
+                                val more: List<Pair<List<String>, String>> = emptyList())
 
     private inner class Walker(
         val f: CodeFunction,
@@ -468,13 +482,16 @@ class Goals(functions: List<CodeFunction>) {
         private val goalNames = mutableSetOf<String>()
         private val pure = f.pure
 
+        /** A function of tier 1: its contract is about values, but its body runs on a private heap. */
+        private val local = f.tier == 1
+
         /** `invs`, which a recursive call passes on, for a function with loops. */
         val invsIds: List<AExpr> = if (hasLoops(f)) listOf(Id("invs")) else emptyList()
 
         /** The heap, as an argument of specifications: none for a function of values. */
         private fun heapArgs(h: AExpr): List<AExpr> = if (pure) emptyList() else listOf(h)
 
-        private fun lemma(name: String) = if (pure) "${name}R" else name
+        private fun lemma(name: String) = if (pure && !local) "${name}R" else name
 
         fun run(): Proof {
             // A frame lemma quantifies over all parameters; a contract over those of the view.
@@ -494,7 +511,24 @@ class Goals(functions: List<CodeFunction>) {
                 joins = emptyMap(), heap = Id("heap"), ctx = ctx, casts = emptyMap(), used = used,
                 e = Id("returns"), line = null,
             )
-            return walk(f.code, st)
+            if (!local) return walk(f.code, st)
+            // A tier 1 body: `runLocal m` returned, so `m` returned from the empty heap.
+            if (mode == Mode.FRAME) throw GoalsUnsupported("frame lemmas are for heap functions")
+            var body = f.code
+            while (body is AExpr.At) body = body.e
+            val m = (body as? App)?.takeIf { it.head == Id("runLocal") && it.args.size == 1 }?.args?.single()
+                ?: throw GoalsUnsupported("a tier 1 body that is not `runLocal`")
+            if (mode == Mode.TOTAL) {
+                // Every run of the body from the empty heap returns.
+                val (o, st1) = st.fresh("o")
+                val (e, st2) = st1.fresh("e")
+                return Proof.Apply(App(Id("runLocal-total"), listOf(Id("returns"))),
+                    listOf(LamProof(listOf("{$o}", e), null, walk(m, st2.copy(heap = Id("emptyHeap"), e = Id(e), next = 0 to Id("idp"))))))
+            }
+            val (hf, st1) = st.fresh("heap'")
+            val (e, st2) = st1.fresh("e")
+            return Proof.CaseTuple(App(Id("runLocal-inv"), listOf(Id("returns"))), listOf(hf, e),
+                walk(m, st2.copy(heap = Id("emptyHeap"), e = Id(e), next = 0 to Id("idp"))))
         }
 
         private fun walk(code: AExpr, st: State): Proof {
@@ -513,7 +547,11 @@ class Goals(functions: List<CodeFunction>) {
             is AExpr.Let ->
                 if (code.strict) {
                     val type = code.type ?: throw GoalsUnsupported("an untyped local")
-                    walk(code.body, st.copy(vars = st.vars + (code.name to subst(code.value, st)), types = st.types + (code.name to type)))
+                    val value = subst(code.value, st)
+                    // An array first bound to a temporary (`t'1`) is named after the Kotlin variable that keeps it.
+                    val ref = if (type == Id("Ref")) (value as? Id)?.text?.toIntOrNull() else null
+                    val arrays = st.arrays.map { if (it.ref == ref && it.name == "t") it.copy(name = kotlinName(code.name)) else it }
+                    walk(code.body, st.copy(vars = st.vars + (code.name to value), types = st.types + (code.name to type), arrays = arrays))
                 } else {
                     walk(code.body, st.copy(joins = st.joins + (code.name to Join(code.params, code.value, st.vars, st.types))))
                 }
@@ -528,8 +566,11 @@ class Goals(functions: List<CodeFunction>) {
             is AExpr.Jump -> jump(code.join, code.args, st)
             is App -> {
                 val loop = (code.head as? Id)?.let { st.loops[it.text] }
-                    ?: throw GoalsUnsupported("`${ArendPrinter.inline(code.head)}` is not supported yet")
-                again(loop, code, st)
+                when {
+                    loop != null -> again(loop, code, st)
+                    local && code.head == Id("freeze") && code.args.size == 3 -> freezeEnd(code, st)
+                    else -> throw GoalsUnsupported("`${ArendPrinter.inline(code.head)}` is not supported yet")
+                }
             }
             is Id -> throw GoalsUnsupported("`${code.text}` is not supported yet")
             else -> throw GoalsUnsupported("${code::class.simpleName} is not supported yet")
@@ -544,7 +585,8 @@ class Goals(functions: List<CodeFunction>) {
                 ctx = st1.ctx + Binder(fact, Eq(cond, value), false),
                 e = App(Id(step), listOf(st.e, Id(fact))),
             )
-            return Proof.CaseBool(cond, fact, walk(t, side(TRUE, if (pure) "ifR-true" else "if-true")), walk(e, side(FALSE, if (pure) "ifR-false" else "if-false")))
+            val (onTrue, onFalse) = if (pure && !local) "ifR-true" to "ifR-false" else "if-true" to "if-false"
+            return Proof.CaseBool(cond, fact, walk(t, side(TRUE, onTrue)), walk(e, side(FALSE, onFalse)))
         }
 
         private fun bind(code: AExpr.Bind, st0: State): Proof {
@@ -558,7 +600,8 @@ class Goals(functions: List<CodeFunction>) {
                 m is Prim && m.op == PrimOp.GET_FIELD && !pure -> read(m.args, code, st)
                 m is Prim && (m.op == PrimOp.SMART_CAST || m.op == PrimOp.NOT_NULL) -> cast(m, m.args.single(), code, st)
                 m is Prim && m.op == PrimOp.PURE -> walk(code.k, st.copy(vars = st.vars + (code.x to subst(m.args.last(), st))))
-                m is App && m.head == Id("aGet") && m.args.size == 2 && pure -> arrayRead(m.args[0], m.args[1], code, st)
+                m is App && m.head == Id("aGet") && m.args.size == 2 && pure && !local -> arrayRead(m.args[0], m.args[1], code, st)
+                m is App && local && (m.head as? Id)?.text in HEAP_OPS -> heapStep(m, code, st)
                 m is AExpr.Call -> call(m, code, st)
                 m is Prim -> throw GoalsUnsupported("`${m.name}` is not supported yet")
                 else -> throw GoalsUnsupported("`${ArendPrinter.inline((m as? App)?.head ?: m)}` is not supported yet")
@@ -714,7 +757,7 @@ class Goals(functions: List<CodeFunction>) {
         }
 
         private fun leaf(value: AExpr, st: State): Proof {
-            if (mode == Mode.TOTAL) return Proof.Term(App(Id("okR-leaf"), listOf(st.e)))
+            if (mode == Mode.TOTAL) return Proof.Term(App(Id(if (local) "ok-leaf" else "okR-leaf"), listOf(st.e)))
             if (mode == Mode.FRAME) {
                 if (st.heap != Id("heap")) throw GoalsUnsupported("the heap changes")
                 return Proof.Term(App(Id("ok-heap"), listOf(st.e)))
@@ -722,6 +765,12 @@ class Goals(functions: List<CodeFunction>) {
             val v = subst(value, st)
             st.ret?.let { return it.proceed(v, st.e, st) }
             val specArgs = f.specParams.map { Id(it.name) }
+            if (local) {
+                // The heap is private: the postcondition speaks of the value only.
+                val goalProof = goal("ret${st.line ?: ""}", st, App(Id("${f.name}-post"), specArgs + v))
+                val motive = AExpr.Lam(listOf("r", "_"), App(Id("${f.name}-post"), specArgs + Id("r")))
+                return Proof.Term(App(Id("ok-end"), listOf(motive, st.e, goalProof)))
+            }
             if (pure) {
                 val goalProof = goal("ret${st.line ?: ""}", st, App(Id("${f.name}-post"), specArgs + v))
                 val motive = App(Id("${f.name}-post"), specArgs)
@@ -814,6 +863,7 @@ class Goals(functions: List<CodeFunction>) {
          * down with each iteration (`downL`).
          */
         private fun loop(code: Prim, st0: State): Proof {
+            if (local) return loopLocal(code, st0)
             if (!pure) throw GoalsUnsupported("loops in heap code are not supported yet")
             if (mode == Mode.FRAME) throw GoalsUnsupported("loops are not supported in frame lemmas yet")
             if (st0.ret != null) throw GoalsUnsupported("a loop in an inlined callee is not supported yet")
@@ -929,6 +979,26 @@ class Goals(functions: List<CodeFunction>) {
         private fun again(loop: LoopCtx, code: App, st: State): Proof {
             val arg = subst(code.args.singleOrNull() ?: throw GoalsUnsupported("a loop's `again` with ${code.args.size} arguments"), st)
             val sig = loop.sig
+            if (local) {
+                // The arrays the loop writes go on with their current models, and every array is still held.
+                val state = components(arg, sig.stateTypes.size)
+                val next = if (sig.isFor) {
+                    listOf(App(Id("iadd"), listOf(loop.index!!, loop.step!!)), App(Id("not"), listOf(App(Id("ieq"), listOf(loop.index, loop.last!!)))))
+                } else emptyList()
+                val models = sig.arrays.map { r -> arrayAt(r, st).model }
+                val invNext = App(Id("invs.${sig.field}"), loop.fixed + next + state + models)
+                if (mode != Mode.TOTAL) {
+                    val inv = goal("next${sig.line}", st, invNext)
+                    return Proof.Term(App(Id(loop.ih), listOf(arg, st.heap, AExpr.Tuple(models + st.arrays.map { it.hold } + inv), st.e)))
+                }
+                val now = if (sig.isFor) listOf(loop.index!!, TRUE) else emptyList()
+                val m = { idx: List<AExpr>, s: List<AExpr> -> App(Id("invs.${sig.field}-measure"), loop.fixed + idx + s) }
+                val down = Eq(App(Id("ltN"), listOf(m(next, state), m(now, loop.current))), TRUE)
+                val both = goal("tnext${sig.line}", st, AExpr.Sigma(listOf(invNext, down)))
+                val (name, _) = st.fresh("next${sig.line}")
+                return Proof.Let(name, both, Proof.Term(App(Id(loop.ih), listOf(arg, st.heap,
+                    AExpr.Tuple(models + st.arrays.map { it.hold } + AExpr.Proj(Id(name), 1)), AExpr.Proj(Id(name), 2), st.e))))
+            }
             val state = components(arg, sig.stateTypes.size)
             val next = if (sig.isFor) {
                 listOf(App(Id("iadd"), listOf(loop.index!!, loop.step!!)), App(Id("not"), listOf(App(Id("ieq"), listOf(loop.index, loop.last!!)))))
@@ -971,6 +1041,348 @@ class Goals(functions: List<CodeFunction>) {
                 next(st2.copy(ctx = if (again) st2.ctx else st2.ctx + Binder(fact, inBounds, false), e = Id(e))))
         }
 
+        // Tier 1: arrays on the private heap, by their models
+
+        private fun arrayAt(ref: Int, st: State): HeapArray =
+            st.arrays.firstOrNull { it.ref == ref } ?: throw GoalsUnsupported("array $ref is not allocated here")
+
+        private fun arrayOf(ref: AExpr, st: State): HeapArray {
+            val n = (subst(ref, st) as? Id)?.text?.toIntOrNull()
+                ?: throw GoalsUnsupported("an array reference `${ArendPrinter.inline(ref)}` that is not known here")
+            return arrayAt(n, st)
+        }
+
+        private fun intOnly(codecOrKind: AExpr) {
+            if (codecOrKind != Id("cInt") && codecOrKind != Id("kInt")) throw GoalsUnsupported("arrays of other elements than `Int` are not supported yet")
+        }
+
+        /**
+         * A heap operation of tier 1 code, `op ... >>= \lam x => k`, on the arrays' models: an allocation
+         * adds an array (`thaw xs` holds `xs`, `IntArray(n)` holds `aFill 0 n`, `IntArray(n) { v }`
+         * `aFill v n`), a read gives `nth a i` and a write makes the model `aset a i v` (both with the
+         * fact `bL` that the index was in bounds), `size` is `aSize a`, and `freeze` an array `b` with the
+         * fact `SameArr b a`. The proof applies the step lemmas of `Kt.Models` and keeps, for each array,
+         * a proof that the current heap holds it.
+         */
+        private fun heapStep(m: App, code: AExpr.Bind, st0: State): Proof {
+            val total = mode == Mode.TOTAL
+            var st = st0
+            // Steps before the first line of code get the function's line, so that goal names stay apart.
+            val line = (st.line ?: f.line).toString()
+            val a = m.args
+            fun fresh(base: String): String { val (n, s1) = st.fresh(base); st = s1; return n }
+            fun go(value: AExpr, type: AExpr, s: State) = walk(code.k, s.copy(vars = s.vars + (code.x to value), types = s.types + (code.x to type)))
+            /** The arrays other than [except], still held after a step whose frame lemma is [frame]. */
+            fun framed(except: Int?, frame: String, lets: MutableList<Pair<String, AExpr>>): List<HeapArray> = st.arrays.filter { it.ref != except }.map { old ->
+                val name = fresh("held")
+                lets += name to App(Id("holds-frame"), listOf(old.hold, App(Id(frame), listOf(Id("${old.ref}"), Id("idp")))))
+                old.copy(hold = Id(name))
+            }
+            /** For termination: that `i` is in bounds, by a fact already proved on the path or by a goal. */
+            fun boundsGoal(i: AExpr, model: AExpr): AExpr {
+                val fact = Eq(App(Id("ltN"), listOf(i, App(Id("alen"), listOf(model)))), TRUE)
+                val q = st.known[fact] ?: goal("bounds$line", st, fact)
+                st = st.copy(known = st.known + (fact to q))
+                return q
+            }
+            fun boundsFact(i: AExpr, model: AExpr): Pair<Binder?, String> {
+                val fact = Eq(App(Id("ltN"), listOf(i, App(Id("alen"), listOf(model)))), TRUE)
+                val name = fresh("b$line")
+                return (if (st.ctx.any { !it.implicit && it.type == fact }) null else Binder(name, fact, false)) to name
+            }
+            val int32 = Implicit(Id("Int32"))
+            val front = listOf(int32, Implicit(Id("_")), Implicit(Id("cInt")), Implicit(Id("kInt")), Implicit(Id("0")), Id("intArr"))
+            /** `{h} {r} {a} held`: which array a step is about, given rather than inferred from the run. */
+            fun at(arr: HeapArray) = listOf(Implicit(st.heap), Implicit(Id("${arr.ref}")), Implicit(arr.model), arr.hold)
+            val noCodec = listOf(int32, Implicit(Id("_")), Implicit(Id("cInt")), Implicit(Id("kInt")))
+            when (val op = (m.head as Id).text) {
+                "thaw", "newArray", "newArrayOf" -> {
+                    val (n, hn) = st.next ?: throw GoalsUnsupported("an allocation inside a loop is not supported yet")
+                    val names = mutableListOf<String>()
+                    val ctx = mutableListOf<Binder>()
+                    val lemmaApp: AExpr
+                    val model: AExpr
+                    when (op) {
+                        "thaw" -> {
+                            intOnly(a[0]); intOnly(a[1])
+                            val xs = subst(a[2], st)
+                            val size = goal((if (total) "tsize" else "size") + line, st, Eq(App(Id("leN"), listOf(App(Id("alen"), listOf(xs)), Id("4294967296"))), TRUE))
+                            lemmaApp = App(Id("thaw-holds"), front + listOf(Implicit(xs), Implicit(Id("_")), Implicit(st.heap), Implicit(Id("$n")), st.e, hn, Id("idp"), size))
+                            model = xs
+                        }
+                        else -> {
+                            intOnly(a[0])
+                            val len = subst(a[1], st)
+                            val x = if (op == "newArray") Id("0") else {
+                                val v = subst(a[2], st)
+                                (v as? App)?.takeIf { it.head == Id("vInt") && it.args.size == 1 }?.args?.single()
+                                    ?: throw GoalsUnsupported("an array filled with `${ArendPrinter.inline(v)}`")
+                            }
+                            val given = listOf(Implicit(Id("_")), Implicit(st.heap), Implicit(Id("$n")))
+                            lemmaApp = if (total) {
+                                // For termination the size must not be negative.
+                                val nonneg = goal("nonneg$line", st, Eq(App(Id("isNeg"), listOf(len)), FALSE))
+                                if (op == "newArray") App(Id("newArray-total"), front + listOf(Implicit(len)) + given + listOf(st.e, nonneg, hn, Id("idp")))
+                                else App(Id("newArrayOf-total"), front + listOf(Implicit(len), x) + given + listOf(st.e, nonneg, hn, Id("idp")))
+                            } else {
+                                val nn = fresh("n$line")
+                                names += nn
+                                ctx += Binder(nn, Eq(App(Id("isNeg"), listOf(len)), FALSE), false)
+                                if (op == "newArray") App(Id("newArray-holds"), front + listOf(Implicit(len)) + given + listOf(st.e, hn, Id("idp")))
+                                else App(Id("newArrayOf-holds"), front + listOf(Implicit(len), x) + given + listOf(st.e, hn, Id("idp")))
+                            }
+                            model = App(Id("aFill"), listOf(int32, x, len))
+                        }
+                    }
+                    val h2 = fresh("h"); val held = fresh("held"); val frame = fresh("frame"); val next = fresh("next"); val e = fresh("e")
+                    names += listOf(h2, held, frame, next, e)
+                    val lets = mutableListOf<Pair<String, AExpr>>()
+                    val kept = framed(null, frame, lets)
+                    val inner = st.copy(ctx = st.ctx + ctx, heap = Id(h2), e = Id(e), next = (n + 1) to Id(next),
+                        arrays = kept + HeapArray(n, model, Id(held), kotlinName(code.x)))
+                    return Proof.CaseTuple(lemmaApp, names, lets.foldRight(go(Id("$n"), Id("Ref"), inner)) { (nm, v), acc -> Proof.Let(nm, v, acc) })
+                }
+                "arrGet" -> {
+                    intOnly(a[0])
+                    val arr = arrayOf(a[1], st)
+                    val i = subst(a[2], st)
+                    if (total) {
+                        val q = boundsGoal(i, arr.model)
+                        return go(App(Id("nth"), listOf(arr.model, i)), Id("Int32"),
+                            st.copy(e = App(Id("arrGet-total"), noCodec + at(arr) + listOf(Implicit(i), Implicit(Id("_")), Implicit(Id("_")), q, st.e))))
+                    }
+                    val (fact, b) = boundsFact(i, arr.model)
+                    val e = fresh("e")
+                    return Proof.CaseTuple(App(Id("arrGet-holds"), noCodec + at(arr) + listOf(Implicit(i), st.e)), listOf(b, e),
+                        go(App(Id("nth"), listOf(arr.model, i)), Id("Int32"), st.copy(ctx = st.ctx + listOfNotNull(fact), e = Id(e))))
+                }
+                "arrSet" -> {
+                    intOnly(a[0])
+                    val arr = arrayOf(a[1], st)
+                    val i = subst(a[2], st)
+                    val v = subst(a[3], st)
+                    val q = if (total) boundsGoal(i, arr.model) else null
+                    val (fact, b) = if (total) null to "" else boundsFact(i, arr.model)
+                    val h2 = fresh("h"); val held = fresh("held"); val frame = fresh("frame"); val same = fresh("next"); val e = fresh("e")
+                    val lets = mutableListOf<Pair<String, AExpr>>()
+                    val others = framed(arr.ref, frame, lets)
+                    val updated = arr.copy(model = App(Id("aset"), listOf(arr.model, i, v)), hold = Id(held))
+                    val inner = st.copy(ctx = st.ctx + listOfNotNull(fact), heap = Id(h2), e = Id(e),
+                        next = st.next?.let { (n, p) -> n to Id("($same *> ${ArendPrinter.inline(p)})") },
+                        arrays = (others + updated).sortedBy { it.ref })
+                    val step = if (total) App(Id("arrSet-total"), front + at(arr) + listOf(Id("idp"), Implicit(i), Implicit(v), Implicit(Id("_")), Implicit(Id("_")), q!!, st.e))
+                        else App(Id("arrSet-holds"), front + at(arr) + listOf(Id("idp"), Implicit(i), Implicit(v), st.e))
+                    return Proof.CaseTuple(step, (if (total) emptyList() else listOf(b)) + listOf(h2, held, frame, same, e),
+                        lets.foldRight(go(AExpr.unit, AExpr.Sigma(emptyList()), inner)) { (nm, x), acc -> Proof.Let(nm, x, acc) })
+                }
+                "arrSize" -> {
+                    val arr = arrayOf(a[0], st)
+                    return go(App(Id("aSize"), listOf(arr.model)), Id("Int32"), st.copy(e = App(Id("arrSize-holds"), noCodec + at(arr) + listOf(st.e))))
+                }
+                "freeze" -> {
+                    intOnly(a[0])
+                    val arr = arrayOf(a[2], st)
+                    val b = fresh(kotlinName(code.x)); val same = fresh("same"); val e = fresh("e")
+                    val arrType = App(Id("Arr"), listOf(Id("Int32")))
+                    return Proof.CaseTuple(App(Id(if (total) "freeze-total-bind" else "freeze-holds-bind"), front + at(arr) + listOf(st.e)), listOf(b, same, e),
+                        go(Id(b), arrType, st.copy(ctx = st.ctx + Binder(b, arrType, true) + Binder(same, App(Id("SameArr"), listOf(Id(b), arr.model)), false), e = Id(e))))
+                }
+                "arrIsEmpty", "arrIsNotEmpty", "arrLastIndex" -> {
+                    val arr = arrayOf(a[0], st)
+                    val (value, type) = when (op) {
+                        "arrIsEmpty" -> App(Id("aIsEmpty"), listOf(arr.model)) to Id("Bool")
+                        "arrIsNotEmpty" -> App(Id("aIsNotEmpty"), listOf(arr.model)) to Id("Bool")
+                        else -> App(Id("aLastIndex"), listOf(arr.model)) to Id("Int32")
+                    }
+                    return go(value, type, st.copy(e = App(Id("$op-holds"), noCodec + at(arr) + listOf(st.e))))
+                }
+                "arrMax" -> {
+                    // `max()`: the array was not empty (a fact, or for termination a goal), and the result is `amax`.
+                    val arr = arrayOf(a[0], st)
+                    val value = App(Id("amax"), listOf(arr.model))
+                    val nonempty = Eq(App(Id("ltN"), listOf(Id("0"), App(Id("alen"), listOf(arr.model)))), TRUE)
+                    val pin = listOf(Implicit(Id("_")), Implicit(st.heap), Implicit(Id("${arr.ref}")), Implicit(arr.model), arr.hold)
+                    if (total) {
+                        val q = goal("nonempty$line", st, nonempty)
+                        return go(value, Id("Int32"), st.copy(e = App(Id("arrMax-total"), pin + listOf(Implicit(Id("_")), Implicit(Id("_")), q, st.e))))
+                    }
+                    val fact = fresh("ne$line")
+                    val e = fresh("e")
+                    return Proof.CaseTuple(App(Id("arrMax-holds"), pin + listOf(st.e)), listOf(fact, e),
+                        go(value, Id("Int32"), st.copy(ctx = st.ctx + Binder(fact, nonempty, false), e = Id(e))))
+                }
+                else -> throw GoalsUnsupported("`$op` is not supported yet")
+            }
+        }
+
+        /** `freeze` as the last step of a tier 1 body: the result has the elements of the array's model (`same`). */
+        private fun freezeEnd(code: App, st0: State): Proof {
+            intOnly(code.args[0])
+            val arr = arrayOf(code.args[2], st0)
+            // A held array always freezes.
+            val pin = listOf(Implicit(Id("Int32")), Implicit(Id("cInt")), Implicit(Id("kInt")), Implicit(Id("0")))
+            val where = listOf(Implicit(st0.heap), Implicit(Id("${arr.ref}")), Implicit(arr.model), arr.hold)
+            if (mode == Mode.TOTAL) return Proof.Term(App(Id("freeze-total"), pin + where + st0.e))
+            val (same, st) = st0.fresh("same")
+            val arrType = App(Id("Arr"), listOf(Id("Int32")))
+            val ctx = st.ctx + Binder("result", arrType, true) + Binder(same, App(Id("SameArr"), listOf(Id("result"), arr.model)), false)
+            val g = goal("ret${st.line ?: ""}", st.copy(ctx = ctx), App(Id("${f.name}-post"), f.specParams.map { Id(it.name) } + Id("result")))
+            return Proof.Let(same, App(Id("freeze-holds"), pin + Id("intArr") + where + st.e), Proof.Term(g))
+        }
+
+        /**
+         * A loop of tier 1 code, by `forK-sound`/`loopK-sound`: its invariant also takes the models of the
+         * arrays the loop writes, and the proof carries, from one iteration to the next, that the heap holds
+         * every array.
+         */
+        private fun loopLocal(code: Prim, st0: State): Proof {
+            val total = mode == Mode.TOTAL
+            if (st0.ret != null) throw GoalsUnsupported("a loop in an inlined callee is not supported yet")
+            val isFor = code.op == PrimOp.FOR
+            val a = code.args
+            val stateType = (a[0] as? Implicit)?.arg ?: throw GoalsUnsupported("a loop without its state type")
+            val body = a[if (isFor) 8 else 4] as? AExpr.Lam ?: throw GoalsUnsupported("a loop body that is not a lambda")
+            val exit = if (isFor) a[9] as? AExpr.Lam ?: throw GoalsUnsupported("a loop exit that is not a lambda") else null
+            val sig = signature(code, isFor, stateType, body, st0)
+            val n = sig.stateTypes.size
+            val line = sig.line
+            val fixed = f.specParams.map { Id(it.name) } + sig.env.map { subst(Id(it), st0) }
+            val first = if (isFor) subst(a[3], st0) else null
+            val more = if (isFor) subst(a[4], st0) else null
+            val last = if (isFor) subst(a[5], st0) else null
+            val stepValue = if (isFor) subst(a[6], st0) else null
+            val init = components(subst(a[if (isFor) 7 else 3], st0), n)
+            val arrType = App(Id("Arr"), listOf(Id("Int32")))
+            fun inv(idx: List<AExpr>, state: List<AExpr>, models: List<AExpr>) = App(Id("invs.${sig.field}"), fixed + idx + state + models)
+            fun holds(h: AExpr, ref: Int, model: AExpr) = App(Id("Holds"), listOf(Id("cInt"), Id("kInt"), h, Id("$ref"), model))
+            var st = st0
+            val entry = if (isFor) listOf(first!!, more!!) else emptyList()
+            val writtenNow = sig.arrays.map { r -> arrayAt(r, st0).model }
+
+            // The motive: the models of the arrays the loop writes, every array held, and the invariant.
+            val motive = run {
+                val (sv, s1) = st.fresh("s")
+                val (hv, s2) = s1.fresh("h")
+                var s3 = s2
+                val idx = if (isFor) {
+                    val (iv, t1) = s3.fresh("i"); val (mv, t2) = t1.fresh("more"); s3 = t2; listOf(iv, mv)
+                } else emptyList()
+                val modelVars = sig.arrays.map { r -> val (x, t) = s3.fresh(arrayAt(r, st0).name); s3 = t; r to x }.toMap()
+                val parts = modelVars.values.map { Id("($it : Arr Int32)") as AExpr } +
+                    st0.arrays.map { arr -> holds(Id(hv), arr.ref, modelVars[arr.ref]?.let(::Id) ?: arr.model) } +
+                    inv(idx.map(::Id), components(Id(sv), n), sig.arrays.map { Id(modelVars.getValue(it)) })
+                AExpr.Lam(idx + listOf(sv, hv), AExpr.Sigma(parts))
+            }
+            val invEntry = inv(entry, init, writtenNow)
+            var enter = goal((if (total) "tenter" else "enter") + line, st, invEntry)
+            var entered: Pair<String, AExpr>? = null
+            // The types, and a `for` loop's last value and step, are given: Arend would solve them from the run
+            // only after it checks the iterations, which need them.
+            val given = listOf(Implicit(stateType), Implicit(f.resultType)) +
+                (if (isFor) listOf(Implicit(Id("_")), Implicit(Id("_")), Implicit(Id("_")), Implicit(Id("_")), Implicit(Id("_")), Implicit(last!!), Implicit(stepValue!!)) else emptyList())
+            val head = if (total) {
+                // The measure at the start fits below the function's, given the invariant there.
+                val (started, s1) = st.fresh("start$line"); st = s1
+                entered = started to enter
+                enter = Id(started)
+                val measureMotive = run {
+                    val (sv, t1) = st.fresh("s")
+                    if (!isFor) AExpr.Lam(listOf(sv), App(Id("invs.${sig.field}-measure"), fixed + components(Id(sv), n)))
+                    else {
+                        val (iv, t2) = t1.fresh("i"); val (mv, _) = t2.fresh("more")
+                        AExpr.Lam(listOf(iv, mv, sv), App(Id("invs.${sig.field}-measure"), fixed + listOf(Id(iv), Id(mv)) + components(Id(sv), n)))
+                    }
+                }
+                val fMeasure = App(Id("${f.name}-measure"), f.specParams.map { Id(it.name) })
+                val startMeasure = App(Id("invs.${sig.field}-measure"), fixed + entry + init)
+                val fit = goal("fit$line", st.copy(ctx = st.ctx + Binder(started, invEntry, false)), Eq(App(Id("ltN"), listOf(startMeasure, fMeasure)), TRUE))
+                val enough = App(Id("ltN-below"), listOf(Implicit(startMeasure), Implicit(fMeasure), Implicit(Id("fuel")), fit, Id("enough")))
+                App(Id(if (isFor) "forK-total" else "loopK-total"), given + listOf(st.e, motive, measureMotive,
+                    AExpr.Tuple(writtenNow + st0.arrays.map { it.hold } + enter), enough))
+            } else {
+                val post = App(Id("${f.name}-post"), f.specParams.map { Id(it.name) } + Id("result"))
+                App(Id(if (isFor) "forK-sound" else "loopK-sound"), given + listOf(st.e, motive, post, AExpr.Tuple(writtenNow + st0.arrays.map { it.hold } + enter)))
+            }
+
+            /** The lambda for an iteration (with [again]) or for the code after a `for` loop. */
+            fun premise(codeParams: List<String>, inner: AExpr, again: String?, moreValue: AExpr): LamProof {
+                var s = st
+                val params = mutableListOf<String>()
+                var vars = s.vars
+                var types = s.types
+                var ctx = s.ctx
+                var index: AExpr? = null
+                if (isFor) {
+                    val (iv, s1) = s.fresh(kotlinName(body.params[0])); s = s1
+                    params += iv
+                    index = Id(iv)
+                    if (codeParams.size == 3) {
+                        vars = vars + (codeParams[0] to Id(iv))
+                        types = types + (codeParams[0] to Id("Int32"))
+                    }
+                    ctx = ctx + Binder(iv, Id("Int32"), true)
+                }
+                val stateParam = codeParams[if (isFor && codeParams.size == 3) 1 else 0]
+                val comps = sig.binders.dropLast(sig.arrays.size).takeLast(n).map { (name, _) -> val (c, s1) = s.fresh(name); s = s1; c }
+                val sVar = when (n) {
+                    0 -> "_"
+                    1 -> comps[0]
+                    else -> { val (sv, s1) = s.fresh("s"); s = s1; sv }
+                }
+                params += sVar
+                when (n) {
+                    0 -> {}
+                    1 -> { vars = vars + (stateParam to Id(comps[0])); types = types + (stateParam to sig.stateTypes[0]) }
+                    else -> vars = vars + (stateParam to AExpr.Tuple(comps.map(::Id)))
+                }
+                ctx = ctx + comps.zip(sig.stateTypes).map { (c, t) -> Binder(c, t, true) }
+                if (again != null) { val (ag, s1) = s.fresh("again"); s = s1; params += ag }
+                val (hv, s2) = s.fresh("h"); s = s2
+                params += hv
+                if (total) { val (o, t) = s.fresh("o"); s = t; params += "{$o}" }
+                val (iName, s3) = s.fresh("I$line"); s = s3
+                params += iName
+                // The written arrays' models, and a proof for each array that the heap holds it.
+                val models = sig.arrays.associateWith { r -> val (x, t) = s.fresh(arrayAt(r, st0).name); s = t; x }
+                ctx = ctx + models.values.map { Binder(it, arrType, true) }
+                val heldNames = st0.arrays.map { val (x, t) = s.fresh("held"); s = t; x }
+                val (invName, s4) = s.fresh("inv$line"); s = s4
+                val idx = if (isFor) listOf(index!!, moreValue) else emptyList()
+                ctx = ctx + Binder(invName, inv(idx, comps.map(::Id), sig.arrays.map { Id(models.getValue(it)) }), false)
+                val arrays = st0.arrays.mapIndexed { k, arr -> arr.copy(model = models[arr.ref]?.let(::Id) ?: arr.model, hold = Id(heldNames[k])) }
+                var loops = s.loops
+                if (again != null) {
+                    val (ih, s5) = s.fresh("ih$line"); s = s5
+                    params += ih
+                    loops = loops + (again to LoopCtx(sig, ih, fixed, index, last, stepValue, comps.map(::Id)))
+                }
+                val (run, s6) = s.fresh("run"); s = s6
+                params += run
+                val inside = s.copy(vars = vars, types = types, ctx = ctx, loops = loops, e = Id(run), heap = Id(hv), arrays = arrays, next = null)
+                val unpack = (models.values.toList() + heldNames + invName) to iName
+                return LamProof(params, if (n >= 2) comps to sVar else null, walk(inner, inside), listOf(unpack))
+            }
+            val lams = mutableListOf(premise(body.params, body.body, body.params.last(), TRUE))
+            if (exit != null) lams += premise(exit.params, exit.body, null, FALSE)
+            val apply = Proof.Apply(head, lams)
+            return entered?.let { (name, value) -> Proof.Let(name, value, apply) } ?: apply
+        }
+
+        /** The arrays (by reference) that [code] writes, through variables bound inside it; `null` if a write's array is not known. */
+        private fun writtenArrays(code: AExpr, st: State): List<Int>? {
+            val lets = mutableMapOf<String, AExpr>()
+            for (x in all(code)) if (x is AExpr.Let && x.strict) lets[x.name] = x.value
+            val refs = sortedSetOf<Int>()
+            for (x in all(code)) {
+                if (x !is App || x.head != Id("arrSet") || x.args.size != 4) continue
+                var r = x.args[1]
+                var guard = 0
+                while (r is Id && r.text in lets && guard++ < 64) r = lets.getValue(r.text)
+                refs += (subst(r, st) as? Id)?.text?.toIntOrNull() ?: return null
+            }
+            return refs.toList()
+        }
+
         /**
          * The field of `f-invariants` for the loop [code], made the first time a walk meets it. Its
          * environment is the code variables the loop reads that are not parameters, by their names in
@@ -1000,7 +1412,7 @@ class Goals(functions: List<CodeFunction>) {
                 }
             }
             val params = f.params.map { it.name }.toSet()
-            val env = freeVars(AExpr.Tuple(reads)).filter { it in st.vars && it != "fuel" && it !in params }
+            val env = freeVars(AExpr.Tuple(reads)).filter { it in st.vars && it != "fuel" && it !in params && st.types[it] != Id("Ref") }
             val envTypes = env.map { st.types[it] ?: throw GoalsUnsupported("a loop reads $it, whose type is unknown") }
             val taken = mutableSetOf<String>()
             fun unique(name: String): String {
@@ -1008,15 +1420,17 @@ class Goals(functions: List<CodeFunction>) {
                 while (!taken.add(x)) x = "$x'"
                 return x
             }
+            val arrays = if (local) writtenArrays(code, st) ?: st.arrays.map { it.ref } else emptyList()
             val binders = f.specParams.map { unique(it.name) to it.type } + env.zip(envTypes).map { (x, t) -> unique(x) to t } +
                 (if (isFor) listOf(unique(kotlinName(body.params[0])) to Id("Int32"), unique("more") to Id("Bool")) else emptyList()) +
-                stateNames.zip(stateTypes).map { (x, t) -> unique(x) to t }
+                stateNames.zip(stateTypes).map { (x, t) -> unique(x) to t } +
+                arrays.map { r -> unique(st.arrays.first { it.ref == r }.name) to App(Id("Arr"), listOf(Id("Int32"))) }
             val line = st.line?.toString() ?: ""
             val existing = loopsOf.getOrPut(f.function) { mutableListOf() }
             var field = "loop$line"
             var k = 1
             while (existing.any { it.field == field }) field = "loop$line'${k++}"
-            val sig = LoopSig(field, field.removePrefix("loop"), isFor, env, envTypes, stateTypes, binders)
+            val sig = LoopSig(field, field.removePrefix("loop"), isFor, env, envTypes, stateTypes, binders, arrays)
             loopSigs[code] = sig
             existing += sig
             return sig
@@ -1203,7 +1617,7 @@ class Goals(functions: List<CodeFunction>) {
                 out += pad + ArendPrinter.inline(p.head)
                 for (l in p.lams) {
                     out += "$pad  (\\lam ${l.params.joinToString(" ")} =>"
-                    l.destructure?.let { (names, s) -> out += "$pad    \\let (${names.joinToString(", ")}) => $s \\in" }
+                    for ((names, s) in l.more + listOfNotNull(l.destructure)) out += "$pad    \\let (${names.joinToString(", ")}) => $s \\in"
                     render(l.body, indent + 2, out)
                     out += "$pad  )"
                 }
@@ -1252,6 +1666,10 @@ class Goals(functions: List<CodeFunction>) {
         private val FALSE = Id("false")
         private val NAME_SEPARATORS = Regex("[\\s(){},.]+")
         private val VERSION = Regex("'\\d+$")
+        private val HEAP_OPS = setOf(
+            "thaw", "newArray", "newArrayOf", "arrGet", "arrSet", "arrSize", "freeze",
+            "arrIsEmpty", "arrIsNotEmpty", "arrLastIndex", "arrMax",
+        )
 
         private fun children(e: AExpr): List<AExpr> = when (e) {
             is App -> listOf(e.head) + e.args

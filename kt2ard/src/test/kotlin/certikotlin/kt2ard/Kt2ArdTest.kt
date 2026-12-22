@@ -684,6 +684,84 @@ class Kt2ArdTest {
     }
 
     @Test
+    fun `tier 1 goals speak of array models, not the heap`() {
+        val arend = arendCli()
+        val source = kotlinFile(
+            "src/Local.kt",
+            """
+            package demo.local
+
+            fun firstOnly(xs: IntArray): IntArray {
+                val a = IntArray(xs.size)
+                a[0] = xs[0]
+                return a
+            }
+
+            fun count(n: Int): IntArray {
+                val a = IntArray(n)
+                for (i in 0 until n) a[i] = i
+                return a
+            }
+            """,
+        )
+        val spec = kotlinFile(
+            "src/LocalSpec.ard",
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Pure
+            \import demo.local.Local
+
+            \func firstOnly-pre (xs : Arr Int32) : \Type => \Sigma (ltN 0 (alen xs) = true) (leN (alen xs) 4294967296 = true)
+            \func firstOnly-post (xs : Arr Int32) (result : Arr Int32) : \Type => nth result 0 = nth xs 0
+            \func firstOnly-measure (xs : Arr Int32) : Nat => 1
+
+            \func count-post (n : Int32) (result : Arr Int32) : \Type => \Sigma
+            \func count-measure (n : Int32) : Nat => suc (suc n)
+            """,
+        )
+        val (result, messages) = compile(source, spec)
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single { it.name == "demo.local.LocalGoals" }.text
+        for (expected in listOf(
+            "\\import Kt.Models",
+            // The thawed argument is its own model, `IntArray(n)` is `aFill 0 n`, a write is `aset`, and the
+            // frozen result has the elements of the last model.
+            "  | ret6 : \\Pi {xs : Arr Int32} (pre : firstOnly-pre xs)\n      (n3 : isNeg (aSize xs) = false)\n" +
+                "      (b3 : ltN 0 (alen xs) = true)\n      (b3'1 : ltN 0 (alen (aFill {Int32} 0 (aSize xs))) = true)\n" +
+                "      {result : Arr Int32} (same : SameArr result (aset (aFill {Int32} 0 (aSize xs)) 0 (nth xs 0)))\n" +
+                "      -> firstOnly-post xs result",
+            // A loop's invariant takes the models of the arrays it writes; its measure does not.
+            "\\record count-invariants\n  | loop11 : \\Pi (n : Int32) (i : Int32) (more : Bool) (a : Arr Int32) -> \\Type\n" +
+                "  | loop11-measure : \\Pi (n : Int32) (i : Int32) (more : Bool) -> Nat",
+            "\\func count-total (invs : count-invariants) (goals : count-goals invs) (tgoals : count-termination-goals invs)",
+        )) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+        out.resolve("demo/local/Proof.ard").writeText(
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Pure
+            \import Kt.Lemmas
+            \import Kt.Models
+            \import demo.local.Local
+            \import demo.local.LocalSpec
+            \import demo.local.LocalGoals
+
+            \func firstOnly-proof-goals : firstOnly-goals \cowith
+              | size3 {xs} pre => pre.2
+              | ret6 {xs} _ _ _ b {result} same =>
+                same.2 0 (transport (\lam z => ltN 0 z = true) (inv (alen-aset (aFill {Int32} 0 (aSize xs)) 0 (nth xs 0))) b)
+                  *> nth-aset-same (aFill {Int32} 0 (aSize xs)) 0 (nth xs 0)
+
+            \func firstOnly-proof : firstOnly-contract => firstOnly-sound firstOnly-proof-goals
+            """.trimIndent(),
+        )
+        // `count`'s goals are left unproved; its generated proofs must check all the same.
+        assertArendAccepts(arend)
+    }
+
+    @Test
     fun `generated proofs check when a returned value uses the same smart cast twice`() {
         val arend = arendCli()
         val source = kotlinFile(

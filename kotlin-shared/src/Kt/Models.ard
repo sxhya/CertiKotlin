@@ -1,0 +1,527 @@
+-- | Models of heap arrays, for the goals of tier 1 functions: a function that fills arrays it
+-- allocates runs on a private heap, and kt2ard's goals speak of each such array as a value, its
+-- model (`Arr`), never of the heap. `Holds c k h r a` says that heap `h` holds at `r` an array of
+-- kind `k` whose elements, decoded with `c`, are those of `a`. The step lemmas below say what each
+-- heap operation does to the models: a read gives `nth a i`, a write makes the model `aset a i v`,
+-- an allocation adds one, and `freeze` returns an array with the same elements (`SameArr`).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Trie
+\import Kt.Pure
+\import Kt.Heap
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Tries
+\import Kt.Arrays
+\import Kt.Ring
+\import Kt.Stdlib
+
+-- Models
+
+-- | `n` elements, each `v`: what `IntArray(n)` and `IntArray(n) { v }` hold.
+\func aFill {A : \Type} (v : A) (n : Nat) : Arr A => arr v n leaf
+
+-- | `xs` with element `i` set to `v`.
+\func aset {A : \Type} (xs : Arr A) (i : Nat) (v : A) : Arr A \elim xs
+  | arr d n es => arr d n (tset es (suc i) v)
+
+\func alen-aset {A : \Type} (xs : Arr A) (i : Nat) (v : A) : alen (aset xs i v) = alen xs \elim xs
+  | arr d n es => idp
+
+\func nth-aset-same {A : \Type} (xs : Arr A) (i : Int32) (v : A) : nth (aset xs i v) i = v \elim xs
+  | arr d n es => pmap (maybe d (\lam x => x)) (tget-tset-same 64 es (suc i) v (trie-fits-64 (ltN-to-leN (fin-lt i))) idp)
+
+\func nth-aset-other {A : \Type} (xs : Arr A) (i j : Nat) (v : A) (ne : eqN i j = false) : nth (aset xs i v) j = nth xs j \elim xs
+  | arr d n es => pmap (maybe d (\lam x => x)) (tget-tset-other 64 es (suc i) (suc j) v idp idp ne)
+
+-- | Element `j` after setting element `i`, in one: `v` if `j` is `i`, else what it was.
+\func nth-aset {A : \Type} (xs : Arr A) (i : Int32) (v : A) (j : Nat) : nth (aset xs i v) j = if (eqN i j) v (nth xs j)
+  => \case eqN i j \as b, idp : eqN i j = b \return nth (aset xs i v) j = if b v (nth xs j) \with {
+    | true, p => transport (\lam z => nth (aset xs i v) z = v) (eqN-eq p) (nth-aset-same xs i v)
+    | false, p => nth-aset-other xs i j v p
+  }
+
+-- | `b` has the elements of `a`: what `freeze` returns, whose representation may differ.
+\func SameArr {A : \Type} (b a : Arr A) : \Type =>
+  \Sigma (alen b = alen a) (\Pi (j : Nat) -> ltN j (alen a) = true -> nth b j = nth a j)
+
+-- | A codec for the elements of arrays of a kind, whose default is what the kind stores by default
+-- (`0` for `IntArray`). Its names are prefixed: a record's parameters and fields are global names,
+-- which kt2ard keeps out of generated code.
+\record ArrCodec (ac-A : \Type) (ac-c : Codec ac-A) (ac-k : ArrKind) (ac-d : ac-A)
+  | ac-roundtrip (x : ac-A) : ac-c.dec (ac-c.enc x) = just x
+  | ac-same-default (x : ac-A) : thaw.sameVal (ac-c.enc x) (defaultVal ac-k) = true -> ac-c.enc x = defaultVal ac-k
+  | ac-default-dec : ac-c.dec (defaultVal ac-k) = just ac-d
+
+\func intArr : ArrCodec Int32 cInt kInt 0 \cowith
+  | ac-roundtrip x => idp
+  | ac-same-default x q => sameVal-int x q
+  | ac-default-dec => idp
+
+-- The heap
+
+\func heapNext (h : Heap) : Nat \elim h
+  | heap n _ => n
+
+-- | A value that `c` decodes.
+\func decodes {A : \Type} (c : Codec A) (v : Val) : Bool => not (isNothing (c.dec v))
+
+-- | `h` holds at `r` an array of kind `k` with the elements of `a`, and every value it stores decodes
+-- (so that `freeze` succeeds).
+\func Holds {A : \Type} (c : Codec A) (k : ArrKind) (h : Heap) (r : Ref) (a : Arr A) : \Type =>
+  \Sigma (es : Trie Val) (getObj h r = just (oArr k (alen a) es))
+         (\Pi (j : Nat) -> ltN j (alen a) = true -> c.dec (arr-cell k es j) = just (nth a j))
+         (trie-all (decodes c) es = true)
+
+-- | An array held at `r` is still held where the object at `r` is the same.
+\func holds-frame {A : \Type} {c : Codec A} {k : ArrKind} {h h' : Heap} {r : Ref} {a : Arr A}
+  (H : Holds c k h r a) (same : getObj h' r = getObj h r) : Holds c k h' r a
+  => (H.1, same *> H.2, H.3, H.4)
+
+\func getObj-mkHeap (n : Nat) (t : Trie Obj) (q : Ref) : getObj (mkHeap n t) q = tget t (suc q) \elim t
+  | leaf => idp
+  | branch _ _ _ => idp
+
+\func heapNext-mkHeap (n : Nat) (t : Trie Obj) : heapNext (mkHeap n t) = n \elim t
+  | leaf => idp
+  | branch _ _ _ => idp
+
+\func okH-ok {A : \Type} (a : A) (h : Heap) : okH a h = ok a h \elim h
+  | heap n t => idp
+
+-- | Putting an object at `r` changes no other object.
+\func getObj-putObj-other (h : Heap) (r q : Ref) (o : Obj) (ne : eqN r q = false) : getObj (putObj h r o) q = getObj h q \elim h
+  | heap n t => getObj-mkHeap n _ q *> tget-tset-other 64 t (suc r) (suc q) (forceObj o) idp idp ne
+
+\func getObj-putObj-same (h : Heap) (r : Ref) (o : Obj) (rb : ltN r 4294967296 = true) : getObj (putObj h r o) r = just (forceObj o) \elim h
+  | heap n t => getObj-mkHeap n _ r *> tget-tset-same 64 t (suc r) (forceObj o) (trie-fits-64 (ltN-to-leN rb)) idp
+
+\func heapNext-putObj (h : Heap) (r : Ref) (o : Obj) : heapNext (putObj h r o) = heapNext h \elim h
+  | heap n t => heapNext-mkHeap n _
+
+-- | `runLocal m` returned `r`: `m` returned it from the empty heap. Stated for the outcome `o` of
+-- that run (`runLocal m` unfolds to `toResult (m emptyHeap)`), which Arend reads off the goal.
+\func runLocal-inv {A : \Type} {o : Outcome A} {r : A} (e : toResult o = rOk r) : \Sigma (h : Heap) (o = ok r h) \elim o
+  | ok a h => (h, pmap (ok __ h) (okR-inj e))
+  | thrown _ _ => absurd (notOkR e idp)
+  | unsupported _ => absurd (notOkR e idp)
+  | outOfFuel => absurd (notOkR e idp)
+
+-- Reads and writes
+
+-- | A read of a held array that returned: the index was in bounds, and the run goes on with the element.
+\func arrGet-holds {A B : \Type} {c : Codec A} {k : ArrKind} {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a)
+  {i : Int32} {k' : A -> KM B} {res : B} {hf : Heap} (e : (arrGet c r i >>= k') h = ok res hf)
+  : \Sigma (ltN i (alen a) = true) (k' (nth a i) h = ok res hf)
+  => \case ltN i (alen a) \as b, idp : ltN i (alen a) = b \with {
+    | true, q => (q, pmap (bind __ k') (inv (arrGet-at {A} {c} {r} {i} {h} {k} {alen a} {H.1} {nth a i} H.2 q (H.3 i q))) *> e)
+    | false, q => absurd (notOk (pmap (bind __ k') (inv (pmap (\lam o' => arrGet.at c i o' h) H.2
+                                   *> pmap (\lam b' => arrGet.inBounds c i k H.1 b' h) q)) *> e) idp)
+  }
+
+-- | `arrSize r` of a held array is the size of its model.
+\func arrSize-holds {A B : \Type} {c : Codec A} {k : ArrKind} {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a)
+  {k' : Int32 -> KM B} {out : Outcome B} (e : (arrSize r >>= k') h = out)
+  : k' (aSize a) h = out
+  => pmap (bind __ k') (inv (arrSize-at H.2)) *> e
+
+-- | A write to a held array that went on: the index was in bounds, and the array's model becomes
+-- `aset a i v` in a heap with the same objects elsewhere.
+\func arrSet-holds {A B : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d)
+  {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a) (rb : ltN r 4294967296 = true)
+  {i : Int32} {v : A} {k' : \Sigma -> KM B} {res : B} {hf : Heap} (e : (arrSet c r i v >>= k') h = ok res hf)
+  : \Sigma (ltN i (alen a) = true) (h2 : Heap) (Holds c k h2 r (aset a i v))
+           (\Pi (q : Ref) -> eqN r q = false -> getObj h2 q = getObj h q) (heapNext h2 = heapNext h) (k' () h2 = ok res hf)
+  => \case ltN i (alen a) \as b, idp : ltN i (alen a) = b \with {
+    | true, q => \case arrSet-total ac H rb q e \with {
+      | (h2, held, frame, next, run) => (q, h2, held, frame, next, run)
+    }
+    | false, q => absurd (notOk (pmap (bind __ k') (inv (pmap (\lam o' => arrSet.at c r i v o' h) H.2
+                                   *> pmap (\lam b' => arrSet.inBounds c r i v k (alen a) H.1 b' h) q)) *> e) idp)
+  }
+  \where {
+    \func fin-lt-suc (i : Int32) : leN (suc i) 4294967296 = true => ltN-to-leN (fin-lt i)
+
+    -- | The heap after the write holds the new model.
+    \func held {A : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d)
+      {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a) (rb : ltN r 4294967296 = true) {i : Int32} {v : A} (q : ltN i (alen a) = true)
+      : Holds c k (putObj h r (oArr k (alen a) (tset H.1 (suc i) (c.enc v)))) r (aset a i v)
+      => \let es2 => tset H.1 (suc i) (c.enc v)
+         \in (es2, getObj-putObj-same h r _ rb *> pmap just (forceObj-arr k (alen a) es2) *> inv (pmap (\lam z => just (oArr k z es2)) (alen-aset a i v)),
+             \lam j jl => \let jl' : ltN j (alen a) = true => transport (\lam z => ltN j z = true) (alen-aset a i v) jl
+                          \in \case eqN i j \as t, idp : eqN i j = t \with {
+                            | true, p => \let ij : i = {Nat} j => eqN-eq p
+                                         \in transport (\lam z => c.dec (arr-cell k es2 z) = just (nth (aset a i v) z)) ij
+                                               (pmap c.dec (arr-cell-tset-same k H.1 i (c.enc v) (fin-lt-suc i)) *> ac.ac-roundtrip v *> pmap just (inv (nth-aset-same a i v)))
+                            | false, p => pmap c.dec (arr-cell-tset-other k H.1 i j (c.enc v) p) *> H.3 j jl' *> pmap just (inv (nth-aset-other a i j v p))
+                          },
+             trie-all-tset 64 H.1 (suc i) (c.enc v) (decodes-enc ac v) H.4)
+  }
+
+-- Allocations
+
+-- | An allocation in a heap whose next reference is `n`: the object is at `n`, the objects before
+-- it are as they were, and the next reference is `suc n`.
+\func alloc-step {B : \Type} {o : Obj} {k' : Ref -> KM B} {h : Heap} {n : Nat} {out : Outcome B}
+  (hn : heapNext h = n) (nb : ltN n 4294967296 = true) (e : (alloc o >>= k') h = out)
+  : \Sigma (h2 : Heap) (getObj h2 n = just (forceObj o)) (\Pi (q : Ref) -> ltN q n = true -> getObj h2 q = getObj h q)
+           (heapNext h2 = suc n) (k' n h2 = out) \elim h
+  | heap m t => \case \elim n, hn, \elim nb \with {
+    | _, idp, nb =>
+      \let H2 => mkHeap (suc m) (tset t (suc m) (forceObj o))
+      \in (H2, getObj-mkHeap (suc m) _ m *> tget-tset-same 64 t (suc m) (forceObj o) (trie-fits-64 (ltN-to-leN nb)) idp,
+           \lam q ql => getObj-mkHeap (suc m) _ q *> tget-tset-other 64 t (suc m) (suc q) (forceObj o) idp idp (eqN-sym {m} {q} *> eqN-ltN ql),
+           heapNext-mkHeap (suc m) _, inv (pmap (bind __ k') (okH-ok m H2)) *> e)
+  }
+
+-- | `thaw c k xs` holds `xs`, if `xs` has at most 2^32 elements.
+\func thaw-holds {A B : \Type} {c : Codec A} {k : ArrKind} {d0 : A} (ac : ArrCodec A c k d0) {xs : Arr A}
+  {k' : Ref -> KM B} {h : Heap} {n : Nat} {out : Outcome B}
+  (e : (thaw c k xs >>= k') h = out)
+  (hn : heapNext h = n) (nb : ltN n 4294967296 = true) (size : leN (alen xs) 4294967296 = true)
+  : \Sigma (h2 : Heap) (Holds c k h2 n xs) (\Pi (q : Ref) -> ltN q n = true -> getObj h2 q = getObj h q)
+           (heapNext h2 = suc n) (k' n h2 = out) \elim xs
+  | arr d m es =>
+    \let ee : (alloc (oArr k m (thaw.elems c k d m es)) >>= k') h = out => e
+    \in \case alloc-step {B} {oArr k m (thaw.elems c k d m es)} {k'} {h} {n} {out} hn nb ee \with {
+      | (h2, at, frame, next, run) =>
+        (h2, (thaw.elems c k d m es, at *> pmap just (forceObj-arr k m (thaw.elems c k d m es)),
+              \lam j jl => pmap c.dec (thaw-cell c k d m es j jl size (ac.ac-same-default d)) *> ac.ac-roundtrip (nth (arr d m es) j),
+              all-elems ac d m es),
+         frame, next, run)
+    }
+
+-- | `IntArray(m)` and friends, when `m >= 0`: the new array holds `m` defaults.
+\func newArray-total {A B : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) {m : Int32}
+  {k' : Ref -> KM B} {h : Heap} {n : Nat} {out : Outcome B}
+  (e : (newArray k m >>= k') h = out) (p : isNeg m = false) (hn : heapNext h = n) (nb : ltN n 4294967296 = true)
+  : \Sigma (h2 : Heap) (Holds c k h2 n (aFill d m)) (\Pi (q : Ref) -> ltN q n = true -> getObj h2 q = getObj h q)
+           (heapNext h2 = suc n) (k' n h2 = out)
+  => \let ee : (alloc (oArr k m leaf) >>= k') h = out => pmap (bind __ k') (inv (newArray-at {k} {m} {h} p)) *> e
+     \in \case alloc-step {B} {oArr k m leaf} {k'} {h} {n} {out} hn nb ee \with {
+       | (h2, at, frame, next, run) => (h2, (leaf, at, \lam j _ => ac.ac-default-dec, idp), frame, next, run)
+     }
+
+-- | `IntArray(m)`: a run that went on had `m >= 0`.
+\func newArray-holds {A B : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) {m : Int32}
+  {k' : Ref -> KM B} {h : Heap} {n : Nat} {res : B} {hf : Heap}
+  (e : (newArray k m >>= k') h = ok res hf) (hn : heapNext h = n) (nb : ltN n 4294967296 = true)
+  : \Sigma (isNeg m = false) (h2 : Heap) (Holds c k h2 n (aFill d m)) (\Pi (q : Ref) -> ltN q n = true -> getObj h2 q = getObj h q)
+           (heapNext h2 = suc n) (k' n h2 = ok res hf)
+  => \case isNeg m \as b, idp : isNeg m = b \with {
+    | false, p => \case newArray-total ac {m} {k'} {h} {n} {ok res hf} e p hn nb \with {
+      | (h2, held, frame, next, run) => (p, h2, held, frame, next, run)
+    }
+    | true, p => absurd (notOk (pmap (bind __ k') (inv (pmap (\lam b => newArray.sized k m b h) p)) *> e) idp)
+  }
+
+-- | `IntArray(m) { v }`, when `m >= 0`: the new array holds `m` copies of `x`.
+\func newArrayOf-total {A B : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) {m : Int32} (x : A)
+  {k' : Ref -> KM B} {h : Heap} {n : Nat} {out : Outcome B}
+  (e : (newArrayOf k m (c.enc x) >>= k') h = out) (p : isNeg m = false) (hn : heapNext h = n) (nb : ltN n 4294967296 = true)
+  : \Sigma (h2 : Heap) (Holds c k h2 n (aFill x m)) (\Pi (q : Ref) -> ltN q n = true -> getObj h2 q = getObj h q)
+           (heapNext h2 = suc n) (k' n h2 = out)
+  => \let ee : (alloc (oArr k m (newArrayOf.fill (c.enc x) 1 m leaf)) >>= k') h = out
+             => pmap (bind __ k') (inv (newArrayOf-at {k} {m} {c.enc x} {h} p)) *> e
+     \in \case alloc-step {B} {oArr k m (newArrayOf.fill (c.enc x) 1 m leaf)} {k'} {h} {n} {out} hn nb ee \with {
+       | (h2, at, frame, next, run) =>
+         (h2, (newArrayOf.fill (c.enc x) 1 m leaf, at *> pmap just (forceObj-arr k m (newArrayOf.fill (c.enc x) 1 m leaf)),
+               \lam j jl => pmap c.dec (newArrayOf-cell {k} (c.enc x) m j jl (leN-of-ltN (fin-lt m))) *> ac.ac-roundtrip x,
+               all-fill ac x 1 m leaf idp),
+          frame, next, run)
+     }
+
+-- | `IntArray(m) { v }`: a run that went on had `m >= 0`.
+\func newArrayOf-holds {A B : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) {m : Int32} (x : A)
+  {k' : Ref -> KM B} {h : Heap} {n : Nat} {res : B} {hf : Heap}
+  (e : (newArrayOf k m (c.enc x) >>= k') h = ok res hf) (hn : heapNext h = n) (nb : ltN n 4294967296 = true)
+  : \Sigma (isNeg m = false) (h2 : Heap) (Holds c k h2 n (aFill x m)) (\Pi (q : Ref) -> ltN q n = true -> getObj h2 q = getObj h q)
+           (heapNext h2 = suc n) (k' n h2 = ok res hf)
+  => \case isNeg m \as b, idp : isNeg m = b \with {
+    | false, p => \case newArrayOf-total ac {m} x {k'} {h} {n} {ok res hf} e p hn nb \with {
+      | (h2, held, frame, next, run) => (p, h2, held, frame, next, run)
+    }
+    | true, p => absurd (notOk (pmap (bind __ k') (inv (pmap (\lam b => newArrayOf.sized k m (c.enc x) b h) p)) *> e) idp)
+  }
+
+-- What every stored value decodes to
+
+\func decodes-enc {A : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) (x : A) : decodes c (c.enc x) = true
+  => pmap (\lam m => not (isNothing m)) (ac.ac-roundtrip x)
+
+\func all-tmap-enc {A : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) (es : Trie A)
+  : trie-all (decodes c) (tmap c.enc es) = true \elim es
+  | leaf => idp
+  | branch v l r => trie-all-tnode (Maybe.map c.enc v) (tmap c.enc l) (tmap c.enc r) (all-tmap-enc.value ac v) (all-tmap-enc ac l) (all-tmap-enc ac r)
+  \where
+    \func value {A : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) (v : Maybe A)
+      : maybe true (decodes c) (Maybe.map c.enc v) = true \elim v
+      | nothing => idp
+      | just x => decodes-enc ac x
+
+\func all-stored {A : \Type} {c : Codec A} {k : ArrKind} {d0 : A} (ac : ArrCodec A c k d0) (d : A) (n : Nat) (es : Trie A)
+  : trie-all (decodes c) (thaw.stored c d n es) = true \elim n
+  | 0 => idp
+  | suc n => trie-all-tforce _ (trie-all-tset 64 (thaw.stored c d n es) (suc n) _ (decodes-enc ac _) (all-stored ac d n es))
+
+\func all-elems {A : \Type} {c : Codec A} {k : ArrKind} {d0 : A} (ac : ArrCodec A c k d0) (d : A) (n : Nat) (es : Trie A)
+  : trie-all (decodes c) (thaw.elems c k d n es) = true
+  => if-cases {_} {\lam T => trie-all (decodes c) T = true} (thaw.sameVal (c.enc d) (defaultVal k))
+       (\lam _ => all-tmap-enc ac es) (\lam _ => all-stored ac d n es)
+
+\func all-fill {A : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) (x : A) (i n : Nat) (t : Trie Val)
+  (a : trie-all (decodes c) t = true) : trie-all (decodes c) (newArrayOf.fill (c.enc x) i n t) = true \elim n
+  | 0 => a
+  | suc n => transport (\lam z => trie-all (decodes c) z = true) (inv (newArrayOf-cell.fill-step (c.enc x) i n t))
+               (all-fill ac x (suc i) n (tset t i (c.enc x)) (trie-all-tset 64 t i (c.enc x) (decodes-enc ac x) a))
+
+-- Freezing
+
+-- | What `tmapMaybe f` makes of one key: where `t` has nothing so has the result, and where `t` has
+-- `v` the result has `w` with `f v = just w`.
+\data MapRel {A B : \Type} (f : A -> Maybe B) (m : Maybe A) (m' : Maybe B) \elim m, m'
+  | nothing, nothing => rel-nothing
+  | just v, just w => rel-just (f v = just w)
+
+\func just-inj {A : \Type} {a b : A} (p : just a = just b) : a = b => pmap (maybe a (\lam x => x)) p
+
+\func tget-tmapMaybe {A B : \Type} (f : A -> Maybe B) (t : Trie A) (t' : Trie B) (q : tmapMaybe f t = just t') (n : Nat)
+  : MapRel f (tget t n) (tget t' n) \elim t
+  | leaf => transport (\lam z => MapRel f nothing (tget z n)) (just-inj q) rel-nothing
+  | branch v l r => \case tmapMaybe.mapValue f v \as mv, idp : tmapMaybe.mapValue f v = mv,
+                          tmapMaybe f l \as ml, idp : tmapMaybe f l = ml,
+                          tmapMaybe f r \as mr, idp : tmapMaybe f r = mr,
+                          q : tmapMaybe.node mv ml mr = just t' \with {
+    | just v', pv, just l', pl, just r', pr, q =>
+      transport (\lam z => MapRel f (tget (branch v l r) n) (tget z n)) (just-inj q) (tget-tmapMaybe.at f v l r v' l' r' pv pl pr n)
+    | nothing, _, _, _, _, _, q => absurd (nothing/=just q)
+    | just _, _, nothing, _, _, _, q => absurd (nothing/=just q)
+    | just _, _, just _, _, nothing, _, q => absurd (nothing/=just q)
+  }
+  \where {
+    \func value {A B : \Type} (f : A -> Maybe B) (v : Maybe A) (v' : Maybe B) (pv : tmapMaybe.mapValue f v = just v') : MapRel f v v' \elim v
+      | nothing => transport (\lam z => MapRel f nothing z) (just-inj pv) rel-nothing
+      | just a => \case f a \as fa, idp : f a = fa, pv : Maybe.map just fa = just v' \with {
+        | just w, p, pv => transport (\lam z => MapRel f (just a) z) (just-inj pv) (rel-just p)
+        | nothing, _, pv => absurd (nothing/=just pv)
+      }
+
+    \func at {A B : \Type} (f : A -> Maybe B) (v : Maybe A) (l r : Trie A) (v' : Maybe B) (l' r' : Trie B)
+      (pv : tmapMaybe.mapValue f v = just v') (pl : tmapMaybe f l = just l') (pr : tmapMaybe f r = just r') (n : Nat)
+      : MapRel f (tget (branch v l r) n) (tget (tnode v' l' r') n) \elim n
+      | 0 => transport (\lam z => MapRel f nothing z) (inv (tget-tnode v' l' r' 0)) rel-nothing
+      | 1 => transport (\lam z => MapRel f v z) (inv (tget-tnode v' l' r' 1)) (value f v v' pv)
+      | suc (suc n) =>
+        transport (\lam z => MapRel f (tget (branch v l r) (suc (suc n))) z)
+          (inv (tget-tnode v' l' r' (suc (suc n)) *> tget-2 (branch v' l' r') n))
+          (transport (\lam z => MapRel f z (tget (bit-pick (suc (suc n) Nat.mod 2) l' r') (suc (suc n) Nat.div 2)))
+             (inv (tget-2 (branch v l r) n))
+             (pick (suc (suc n) Nat.mod 2) (tget-tmapMaybe f l l' pl (suc (suc n) Nat.div 2)) (tget-tmapMaybe f r r' pr (suc (suc n) Nat.div 2))))
+
+    \func pick {A B : \Type} {f : A -> Maybe B} {l r : Trie A} {l' r' : Trie B} {k : Nat} (b : Fin 2)
+      (hl : MapRel f (tget l k) (tget l' k)) (hr : MapRel f (tget r k) (tget r' k))
+      : MapRel f (tget (bit-pick b l r) k) (tget (bit-pick b l' r') k) \elim b
+      | 0 => hl
+      | 1 => hr
+  }
+
+-- | `freeze` of a held array returns an array with the same elements as its model.
+\func freeze-holds {A : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) {h : Heap} {r : Ref} {a : Arr A}
+  (H : Holds c k h r a) {b : Arr A} {hf : Heap} (e : freeze c d r h = ok b hf) : SameArr b a
+  => \let e' : freeze.decodedArr d (alen a) (tmapMaybe c.dec H.1) h = ok b hf => inv (pmap (\lam o' => freeze.at c d o' h) H.2) *> e
+     \in \case tmapMaybe c.dec H.1 \as mt, idp : tmapMaybe c.dec H.1 = mt, e' : freeze.decodedArr d (alen a) mt h = ok b hf \with {
+       | nothing, _, e' => absurd (notOk e' idp)
+       | just es', q, e' => transport (\lam z => SameArr z a) (ok-inj e').1
+           (idp, \lam j jl => freeze-holds.cell ac (tget H.1 (suc j)) (tget es' (suc j)) (tget-tmapMaybe c.dec H.1 es' q (suc j)) (H.3 j jl))
+     }
+  \where {
+    -- | `freeze` does not change the heap.
+    \func heap {A : \Type} {c : Codec A} {k : ArrKind} {d : A} {h : Heap} {r : Ref} {a : Arr A}
+      (H : Holds c k h r a) {b : Arr A} {hf : Heap} (e : freeze c d r h = ok b hf) : hf = h
+      => \let e' : freeze.decodedArr d (alen a) (tmapMaybe c.dec H.1) h = ok b hf => inv (pmap (\lam o' => freeze.at c d o' h) H.2) *> e
+         \in \case tmapMaybe c.dec H.1 \as mt, e' : freeze.decodedArr d (alen a) mt h = ok b hf \with {
+           | nothing, e' => absurd (notOk e' idp)
+           | just es', e' => inv (ok-inj e').2
+         }
+
+    \func cell {A : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) {x : A} (m : Maybe Val) (m' : Maybe A)
+      (rel : MapRel c.dec m m') (dx : c.dec (maybe (defaultVal k) (\lam v => v) m) = just x) : maybe d (\lam y => y) m' = x \elim m, m', rel
+      | nothing, nothing, rel-nothing => just-inj (inv ac.ac-default-dec *> dx)
+      | just v, just w, rel-just p => just-inj (inv p *> dx)
+  }
+
+-- | `freeze` followed by more code: the code goes on with an array with the model's elements.
+\func freeze-holds-bind {A B : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) {h : Heap} {r : Ref} {a : Arr A}
+  (H : Holds c k h r a) {k' : Arr A -> KM B} {res : B} {hf : Heap} (e : (freeze c d r >>= k') h = ok res hf)
+  : \Sigma (b : Arr A) (SameArr b a) (k' b h = ok res hf)
+  => \case bind-inv e \with {
+    | (b, h1, run, rest) => \let same => freeze-holds ac H run
+                            \in (b, same, transport (\lam z => k' b z = ok res hf) (freeze-holds.heap H run) rest)
+  }
+
+-- Loops on a heap
+
+-- | Partial correctness of a `for` loop in heap code, as `forR-sound`: the invariant also speaks of the heap.
+\func forK-sound {S R : \Type} {body : Int32 -> S -> (S -> KM R) -> KM R} {exit : S -> KM R}
+  {fuel : Nat} {i : Int32} {more : Bool} {last step : Int32} {s : S} {h : Heap} {r : R} {hf : Heap}
+  (run : forProgression fuel i more last step s body exit h = ok r hf)
+  (I : Int32 -> Bool -> S -> Heap -> \Type) (Q : \Type) (start : I i more s h)
+  (iteration : \Pi (i : Int32) (s : S) (again : S -> KM R) (h : Heap) -> I i true s h
+    -> (\Pi (s' : S) (h' : Heap) -> I (iadd i step) (not (ieq i last)) s' h' -> again s' h' = ok r hf -> Q)
+    -> body i s again h = ok r hf -> Q)
+  (done : \Pi (i : Int32) (s : S) (h : Heap) -> I i false s h -> exit s h = ok r hf -> Q)
+  : Q \elim fuel, more
+  | 0, _ => absurd (notOk run idp)
+  | suc f, false => done i s h start run
+  | suc f, true => iteration i s (\lam s' => forProgression f (iadd i step) (not (ieq i last)) last step s' body exit) h start
+      (\lam s' h' i' run' => forK-sound run' I Q i' iteration done) run
+
+-- | Partial correctness of a `while` loop in heap code.
+\func loopK-sound {S R : \Type} {body : S -> (S -> KM R) -> KM R} {fuel : Nat} {s : S} {h : Heap} {r : R} {hf : Heap}
+  (run : loop fuel s body h = ok r hf) (I : S -> Heap -> \Type) (Q : \Type) (start : I s h)
+  (step : \Pi (s : S) (again : S -> KM R) (h : Heap) -> I s h
+    -> (\Pi (s' : S) (h' : Heap) -> I s' h' -> again s' h' = ok r hf -> Q)
+    -> body s again h = ok r hf -> Q)
+  : Q \elim fuel
+  | 0 => absurd (notOk run idp)
+  | suc f => step s (\lam s' => loop f s' body) h start (\lam s' h' i' run' => loopK-sound run' I Q i' step) run
+
+-- Termination
+--
+-- The same steps for any outcome `o` of the run, given that the step cannot fail: an index in
+-- bounds, a size that is not negative. A held array always freezes, since every value it stores
+-- decodes.
+
+-- | A run that ended in a return returned.
+\func ok-leaf {A : \Type} {v : A} {h : Heap} {o : Outcome A} (e : ok v h = o) : isOk o = true => inv (pmap isOk e)
+
+-- | `runLocal` of a body whose every run from the empty heap returns, returns.
+\func runLocal-total {A : \Type} {o' : Outcome A} {o : Result A} (e : toResult o' = o)
+  (p : \Pi {o'' : Outcome A} -> o' = o'' -> isOk o'' = true) : isOkR o = true
+  => runLocal-total.at o' o e (p {o'} idp)
+  \where
+    \func at {A : \Type} (o' : Outcome A) (o : Result A) (e : toResult o' = o) (q : isOk o' = true) : isOkR o = true \elim o'
+      | ok a h => inv (pmap isOkR e)
+      | thrown _ _ => absurd (false/=true q)
+      | unsupported _ => absurd (false/=true q)
+      | outOfFuel => absurd (false/=true q)
+
+\func arrGet-total {A B : \Type} {c : Codec A} {k : ArrKind} {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a)
+  {i : Int32} {k' : A -> KM B} {out : Outcome B} (q : ltN i (alen a) = true) (e : (arrGet c r i >>= k') h = out)
+  : k' (nth a i) h = out
+  => pmap (bind __ k') (inv (arrGet-at {A} {c} {r} {i} {h} {k} {alen a} {H.1} {nth a i} H.2 q (H.3 i q))) *> e
+
+\func arrSet-total {A B : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d)
+  {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a) (rb : ltN r 4294967296 = true)
+  {i : Int32} {v : A} {k' : \Sigma -> KM B} {out : Outcome B} (q : ltN i (alen a) = true) (e : (arrSet c r i v >>= k') h = out)
+  : \Sigma (h2 : Heap) (Holds c k h2 r (aset a i v))
+           (\Pi (q' : Ref) -> eqN r q' = false -> getObj h2 q' = getObj h q') (heapNext h2 = heapNext h) (k' () h2 = out)
+  => \let | es2 => tset H.1 (suc i) (c.enc v)
+          | h2 => putObj h r (oArr k (alen a) es2)
+          | run : arrSet c r i v h = ok () h2 => arrSet-at {A} {c} {r} {i} {v} {h} {k} {alen a} {H.1} H.2 q *> okH-ok () h2
+     \in (h2, arrSet-holds.held ac H rb q, \lam q' ne => getObj-putObj-other h r q' _ ne, heapNext-putObj h r _, pmap (bind __ k') (inv run) *> e)
+
+-- | A value that decodes decodes to what `maybe d` reads.
+\func dec-just {A : \Type} (c : Codec A) (d : A) (v : Val) (p : decodes c v = true) : c.dec v = just (maybe d (\lam x => x) (c.dec v))
+  => \case c.dec v \as m, p : not (isNothing m) = true \return m = just (maybe d (\lam x => x) m) \with {
+    | just y, _ => idp
+    | nothing, p => absurd (false/=true p)
+  }
+
+-- | The run of `freeze` on a held array.
+\func freeze-run {A : \Type} {c : Codec A} {k : ArrKind} {d : A} {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a)
+  : freeze c d r h = ok (arr d (alen a) (tmap (\lam v => maybe d (\lam x => x) (c.dec v)) H.1)) h
+  => freeze-at {A} {c} {d} {r} {h} {k} {alen a} {H.1} {tmap (\lam v => maybe d (\lam x => x) (c.dec v)) H.1} H.2
+       (tmapMaybe-just {Val} {A} {decodes c} c.dec (\lam v => maybe d (\lam x => x) (c.dec v)) (dec-just c d) H.1 H.4)
+
+\func freeze-total {A : \Type} {c : Codec A} {k : ArrKind} {d : A} {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a)
+  {out : Outcome (Arr A)} (e : freeze c d r h = out) : isOk out = true
+  => inv (pmap isOk (inv (freeze-run {A} {c} {k} {d} H) *> e))
+
+\func freeze-total-bind {A B : \Type} {c : Codec A} {k : ArrKind} {d : A} (ac : ArrCodec A c k d) {h : Heap} {r : Ref} {a : Arr A}
+  (H : Holds c k h r a) {k' : Arr A -> KM B} {out : Outcome B} (e : (freeze c d r >>= k') h = out)
+  : \Sigma (b : Arr A) (SameArr b a) (k' b h = out)
+  => (arr d (alen a) (tmap (\lam v => maybe d (\lam x => x) (c.dec v)) H.1),
+      freeze-holds ac H (freeze-run {A} {c} {k} {d} H), pmap (bind __ k') (inv (freeze-run {A} {c} {k} {d} H)) *> e)
+
+-- | Termination of a `for` loop in heap code, as `forR-total`; the measure does not depend on the heap.
+\func forK-total {S R : \Type} {body : Int32 -> S -> (S -> KM R) -> KM R} {exit : S -> KM R}
+  {fuel : Nat} {i : Int32} {more : Bool} {last step : Int32} {s : S} {h : Heap} {o : Outcome R}
+  (run : forProgression fuel i more last step s body exit h = o)
+  (I : Int32 -> Bool -> S -> Heap -> \Type) (m : Int32 -> Bool -> S -> Nat) (start : I i more s h) (enough : ltN (m i more s) fuel = true)
+  (iteration : \Pi (i : Int32) (s : S) (again : S -> KM R) (h : Heap) {o' : Outcome R} -> I i true s h
+    -> (\Pi (s' : S) (h' : Heap) {o'' : Outcome R} -> I (iadd i step) (not (ieq i last)) s' h'
+         -> ltN (m (iadd i step) (not (ieq i last)) s') (m i true s) = true -> again s' h' = o'' -> isOk o'' = true)
+    -> body i s again h = o' -> isOk o' = true)
+  (done : \Pi (i : Int32) (s : S) (h : Heap) {o' : Outcome R} -> I i false s h -> exit s h = o' -> isOk o' = true)
+  : isOk o = true \elim fuel, more
+  | 0, _ => absurd (false/=true enough)
+  | suc f, false => done i s h start run
+  | suc f, true => iteration i s (\lam s' => forProgression f (iadd i step) (not (ieq i last)) last step s' body exit) h start
+      (\lam s' h' i' d run' => forK-total run' I m i' (ltN-below d enough) iteration done) run
+
+-- | Termination of a `while` loop in heap code.
+\func loopK-total {S R : \Type} {body : S -> (S -> KM R) -> KM R} {fuel : Nat} {s : S} {h : Heap} {o : Outcome R}
+  (run : loop fuel s body h = o) (I : S -> Heap -> \Type) (m : S -> Nat) (start : I s h) (enough : ltN (m s) fuel = true)
+  (step : \Pi (s : S) (again : S -> KM R) (h : Heap) {o' : Outcome R} -> I s h
+    -> (\Pi (s' : S) (h' : Heap) {o'' : Outcome R} -> I s' h' -> ltN (m s') (m s) = true -> again s' h' = o'' -> isOk o'' = true)
+    -> body s again h = o' -> isOk o' = true)
+  : isOk o = true \elim fuel
+  | 0 => absurd (false/=true enough)
+  | suc f => step s (\lam s' => loop f s' body) h start (\lam s' h' i' d run' => loopK-total run' I m i' (ltN-below d enough) step) run
+
+-- Library functions of arrays
+
+-- | `isEmpty()`, `isNotEmpty()` and `lastIndex` of a held array are those of its model.
+\func arrIsEmpty-holds {A B : \Type} {c : Codec A} {k : ArrKind} {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a)
+  {k' : Bool -> KM B} {out : Outcome B} (e : (arrIsEmpty r >>= k') h = out) : k' (aIsEmpty a) h = out
+  => pmap (\lam o => bind (bind o (\lam n => pure (ieq n 0))) k') (inv (arrSize-at H.2)) *> e
+
+\func arrIsNotEmpty-holds {A B : \Type} {c : Codec A} {k : ArrKind} {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a)
+  {k' : Bool -> KM B} {out : Outcome B} (e : (arrIsNotEmpty r >>= k') h = out) : k' (aIsNotEmpty a) h = out
+  => pmap (\lam o => bind (bind o (\lam n => pure (not (ieq n 0)))) k') (inv (arrSize-at H.2)) *> e
+
+\func arrLastIndex-holds {A B : \Type} {c : Codec A} {k : ArrKind} {h : Heap} {r : Ref} {a : Arr A} (H : Holds c k h r a)
+  {k' : Int32 -> KM B} {out : Outcome B} (e : (arrLastIndex r >>= k') h = out) : k' (aLastIndex a) h = out
+  => pmap (\lam o => bind (bind o (\lam n => pure (isub n 1))) k') (inv (arrSize-at H.2)) *> e
+
+-- | The largest element of an `IntArray`, as `max()` computes it: the first element, then each
+-- further one that is larger. For an empty array (where `max()` throws) it is the default.
+\func amax (xs : Arr Int32) : Int32 => aMax.from xs (nth xs 0) 1 (natPred (alen xs))
+
+-- | `arrMax`'s fold over the slots of a held array is `aMax`'s over its model.
+\func arrMax-fold (es : Trie Val) (a : Arr Int32) (cells : \Pi (j : Nat) -> ltN j (alen a) = true -> decInt (arr-cell kInt es j) = just (nth a j))
+  (m : Int32) (i c : Nat) (fit : leN (i Nat.+ c) (alen a) = true)
+  : arrMax.from kInt es (just m) i c = just (aMax.from a m i c) \elim c
+  | 0 => idp
+  | suc c => pmap (\lam z => arrMax.from kInt es (arrMax.larger (just m) z) (suc i) c) (cells i (ltN-leN-trans (ltN-plus-l i c) fit))
+      *> arrMax-fold es a cells (imax m (nth a i)) (suc i) c (transport (\lam z => leN z (alen a) = true) (inv (plus-suc-l i c)) fit)
+
+-- | `max()` of a held array with `suc n` elements returns `amax` of its model.
+\func arrMax-run {h : Heap} {r : Ref} {a : Arr Int32} (H : Holds cInt kInt h r a) {n : Nat} (p : alen a = suc n)
+  : arrMax r h = ok (amax a) h
+  => \let | lt0 : ltN 0 (alen a) = true => transport (\lam z => ltN 0 z = true) (inv p) idp
+          | fit : leN (1 Nat.+ n) (alen a) = true => transport (\lam z => leN (1 Nat.+ n) z = true) (inv p)
+                    (transport (\lam z => leN z (suc n) = true) (inv (plus-1-l n)) (leN-refl {suc n}))
+          | folded : arrMax.from kInt H.1 (arrMax.element kInt H.1 0) 1 n = just (aMax.from a (nth a 0) 1 n)
+              => pmap (\lam z => arrMax.from kInt H.1 z 1 n) (H.3 0 lt0) *> arrMax-fold H.1 a H.3 (nth a 0) 1 n fit
+     \in pmap (\lam o => arrMax.at o h) H.2 *> pmap (\lam z => arrMax.sized kInt H.1 z h) p *> pmap (\lam m => decoded m h) folded
+         *> pmap (\lam z => ok (aMax.from a (nth a 0) 1 (natPred z)) h) (inv p)
+
+-- | `max()` of a held non-empty array: the code goes on with `amax` of its model.
+\func arrMax-total {B : \Type} {h : Heap} {r : Ref} {a : Arr Int32} (H : Holds cInt kInt h r a)
+  {k' : Int32 -> KM B} {out : Outcome B} (q : ltN 0 (alen a) = true) (e : (arrMax r >>= k') h = out) : k' (amax a) h = out
+  => \case alen a \as len, idp : alen a = len, q : ltN 0 len = true \with {
+    | suc n, p, _ => pmap (bind __ k') (inv (arrMax-run H p)) *> e
+    | 0, _, q => absurd (false/=true q)
+  }
+
+-- | `max()` of a held array that went on: the array was not empty.
+\func arrMax-holds {B : \Type} {h : Heap} {r : Ref} {a : Arr Int32} (H : Holds cInt kInt h r a)
+  {k' : Int32 -> KM B} {res : B} {hf : Heap} (e : (arrMax r >>= k') h = ok res hf)
+  : \Sigma (ltN 0 (alen a) = true) (k' (amax a) h = ok res hf)
+  => \case alen a \as len, idp : alen a = len \with {
+    | suc n, p => (transport (\lam z => ltN 0 z = true) (inv p) idp, pmap (bind __ k') (inv (arrMax-run H p)) *> e)
+    | 0, p => absurd (notOk (pmap (bind __ k') (inv (pmap (\lam o => arrMax.at o h) H.2 *> pmap (\lam z => arrMax.sized kInt H.1 z h) p)) *> e) idp)
+  }

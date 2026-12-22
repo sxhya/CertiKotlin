@@ -212,9 +212,9 @@ The rest of what goes in a specification:
   h' = heap` in the code module, so that goals after calling them still talk about the same `heap`,
   and the user never proves frame conditions; functions of tier 0 have no heap to frame. Supported
   so far: conditions, locals, join points, field reads, smart casts, `!!`, array reads, loops (in
-  tier 0, below), and calls to functions of the same kind (with or without a heap), mutual recursion
-  excepted. A function with writes or other library calls, or of tier 1, gets a warning and keeps
-  only its contract.
+  tiers 0 and 1, below), the arrays of tier 1 bodies (below), and calls to functions of the same
+  kind (with or without a heap), mutual recursion excepted. A function with other writes or library
+  calls gets a warning and keeps only its contract.
 - **Loops.** As in Rattle, a loop is proved with an invariant, and the walk through it is generated.
   A function of tier 0 with loops gets a record `f-invariants`, which the proof implements, with a
   field per loop: `loopL` (L = the loop's line), a predicate on the parameters, the locals the loop
@@ -227,7 +227,21 @@ The rest of what goes in a specification:
   with no value left; a return inside the loop or after it is a `retL` goal as before. An array read
   (`aGet`) adds the fact that its index is in bounds, `bL : ltN i (alen xs) = true`. `f-sound`
   applies `loopR-sound` or `forR-sound` (`Kt.Lemmas`) to the generated walk through an iteration.
-  Loops on a heap (tiers 1 and 2) are not supported yet.
+  Loops of tier 2 are not supported yet.
+- **Tier 1: arrays as models.** A tier 1 function runs on a private heap, but its goals never
+  mention it: each array the body allocates is a *model*, an `Arr` value (`Kt.Models`). `thaw xs`
+  of an argument holds `xs`, `IntArray(n)` holds `aFill 0 n` and `IntArray(n) { v }` `aFill v n`; a
+  write `a[i] = v` makes the model `aset a i v`; a read is `nth a i`, `size` `aSize a`, `max()`
+  `amax a`; and the frozen result `b` comes with `same : SameArr b a`, the same length and
+  elements. Reads and writes add the fact that the index was in bounds (`bL`), an allocation that
+  the size was not negative (`nL`), and `max()` that the array was not empty; `thaw` asks that the
+  argument fit (`sizeL`). A loop's invariant also takes the models of the arrays it writes, by their
+  Kotlin names, and its measure does not. The generated proof carries, for each array, a proof
+  `Holds cInt kInt h r a` that the current heap holds the model at its reference, and steps with
+  the lemmas of `Kt.Models` (`thaw-holds`, `arrSet-holds`, `forK-sound`, ...). Only `Int` arrays,
+  allocations outside loops, and a first allocation whose size depends on the arguments are
+  supported: one Arend can compute from literals alone (`IntArray(2)` before any `thaw`) runs on
+  the literal empty heap, and no step lemma matches the computed code.
 - **Termination.** For a function `f` of tier 0 with a contract and `f-measure`, `SolutionGoals`
   also holds `f-terminates`: from arguments satisfying `f-pre`, `f` returns with more fuel than its
   measure, so the measure bounds the depth of its stack. Its goals are the record
@@ -241,9 +255,11 @@ The rest of what goes in a specification:
   (`tenterL`) and, given it, its measure below `f-measure` there (`fitL`), so that the fuel suffices;
   each state an iteration goes on with must satisfy the invariant and have a smaller measure, one
   goal for both (`tnextL`, a `\Sigma`). The proof applies `loopR-total` or `forR-total`. An array
-  read needs its index in bounds (`boundsL`). Calls to functions without contracts are not inlined
-  here yet, and functions of tiers 1 and 2 are not supported yet.
-- **Both.** A function of tier 0 with both kinds of goals also gets `f-total invs goals tgoals ...`
+  read needs its index in bounds (`boundsL`); in tier 1 an allocation needs a size that is not
+  negative (`nonnegL`), `thaw` an argument that fits (`tsizeL`), and `max()` an array that is not
+  empty (`nonemptyL`). Calls to functions without contracts are not inlined here yet, and functions
+  of tier 2 are not supported yet.
+- **Both.** A function of tier 0 or 1 with both kinds of goals also gets `f-total invs goals tgoals ...`
   (`invs` only with loops; then the contracts and the termination of its callees): on arguments
   satisfying `f-pre` it returns a result satisfying `f-post`, `\Sigma (result : R) (f-returns x
   result) (f-post x result)`. That is the shape of every sample's `statement`, so with `f-pre` its
