@@ -121,7 +121,7 @@ tasks.register<Exec>("testKotlinShared") {
         System.getenv("PATH").orEmpty().split(File.pathSeparator).map { File(it, "arend") }.firstOrNull { it.canExecute() }?.path ?: "arend"
     })
     executable = arend.get()
-    args("--no-daemon", kotlinSharedDir.asFile.path, "-t", "Kt.Int32Test", "Kt.PureTest", "Kt.SymbolicTest")
+    args("--no-daemon", kotlinSharedDir.asFile.path, "-t", "Kt.Int32Test", "Kt.PureTest", "Kt.StringsTest", "Kt.SymbolicTest")
     timeout = arendTimeout.map { Duration.ofSeconds(it) }
     isIgnoreExitValue = true
     standardOutput = ByteArrayOutputStream()

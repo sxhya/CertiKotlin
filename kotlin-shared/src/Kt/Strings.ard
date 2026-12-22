@@ -1,0 +1,135 @@
+-- | Kotlin's `String` as a value (AREND_PLAN §3.2, SUBSET.md section 9). An experiment: kt2ard does not
+-- translate strings yet.
+--
+-- A string is the array of its UTF-16 code units, as an Arend `Array`, not the trie that `Arr` (Kt.Pure)
+-- is. Nothing writes to a string, so it needs no cheap update, and on `Array`, unlike on tries, equal
+-- strings are equal (`=`), and functions recurse on the characters. It also evaluates faster: reading
+-- each of 100 characters took 0.15 s, against 3.7 s from an `Arr`.
+--
+-- Left out: everything that depends on Unicode tables (case, letters) and on hash codes.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+
+\func KString : \Set0 => Array Char16
+
+-- Reading
+
+-- | `s.length`
+\func sLength (s : KString) : Int32 => s.len Nat.mod 4294967296
+\func sIsEmpty (s : KString) : Bool => ieq (sLength s) 0
+\func sLastIndex (s : KString) : Int32 => isub (sLength s) 1
+
+-- | Character `n` (0 outside the string).
+\func sAt (s : KString) (n : Nat) : Char16 \elim s, n
+  | nil, _ => 0
+  | c :: _, 0 => c
+  | _ :: s, suc n => sAt s n
+
+-- | `s[i]`. As in `aGet`, a negative index is above every length.
+\func sGet (s : KString) (\strict i : Int32) : Result Char16 => sGetIf s i (ltN i s.len)
+
+\func sGetIf (s : KString) (i : Int32) (inBounds : Bool) : Result Char16 \elim inBounds
+  | true => rOk (sAt s i)
+  | false => rThrown StringIndexOutOfBoundsException
+
+-- | `a == b`
+\func sEq (a b : KString) : Bool \elim a, b
+  | nil, nil => true
+  | x :: a, y :: b => ceq x y and sEq a b
+  | _, _ => false
+
+-- Building
+
+-- | `a + b`, `sb.append(b)`
+\func sAppend (a b : KString) : KString \elim a
+  | nil => b
+  | c :: a => c :: sAppend a b
+
+\func sDrop (n : Nat) (s : KString) : KString \elim n, s
+  | 0, s => s
+  | suc _, nil => nil
+  | suc n, _ :: s => sDrop n s
+
+\func sTake (n : Nat) (s : KString) : KString \elim n, s
+  | 0, _ => nil
+  | suc _, nil => nil
+  | suc n, c :: s => c :: sTake n s
+
+-- | `s.substring(from, to)`
+\func sSubstring (s : KString) (\strict from to : Int32) : Result KString => sSubstringIf s from to (leN from to and leN to s.len)
+
+\func sSubstringIf (s : KString) (from to : Int32) (inBounds : Bool) : Result KString \elim inBounds
+  | true => rOk (sTake (natSub to from) (sDrop from s))
+  | false => rThrown StringIndexOutOfBoundsException
+
+-- | `s.toCharArray()`
+\func sToChars (s : KString) : Arr Char16 => aOf {Char16} 0 s
+
+-- | `String(chars)`
+\func sOfChars (xs : Arr Char16) : KString => from xs 0 (alen xs)
+  \where
+    -- The `n` elements from `i` on.
+    \func from (xs : Arr Char16) (\strict i : Nat) (n : Nat) : KString \elim n
+      | 0 => nil
+      | suc n => nth xs i :: from xs (suc i) n
+
+-- Splitting and joining
+
+-- | `s.split(sep)`, for a separator of one character: at least one part, and empty parts are kept.
+\func sSplit (s : KString) (sep : Char16) : Array KString \elim s
+  | nil => nil :: nil
+  | c :: s => if (ceq c sep) (nil :: sSplit s sep) (glue c (sSplit s sep))
+  \where
+    -- `c` in front of the first part.
+    \func glue (c : Char16) (parts : Array KString) : Array KString \elim parts
+      | nil => (c :: nil) :: nil
+      | p :: parts => (c :: p) :: parts
+
+-- | `xs.joinToString(sep)`, of strings
+\func sJoin (xs : Array KString) (sep : KString) : KString \elim xs
+  | nil => nil
+  | x :: nil => x
+  | x :: y :: xs => sAppend x (sAppend sep (sJoin (y :: xs) sep))
+
+-- Numbers
+
+-- | `n.toString()`, `sb.append(n)`
+\func sOfInt (\strict n : Int32) : KString => if (isNeg n) (45 :: digits 10 (natSub 4294967296 n) nil) (digits 10 n nil)
+
+-- | The decimal digits of `n`, which has at most `size` of them, in front of `rest`.
+\func digits (size : Nat) (\strict n : Nat) (rest : KString) : KString \elim size
+  | 0 => rest
+  | suc size => more size (n Nat.div 10) (digitChar (n Nat.mod 10) :: rest)
+  \where
+    \func more (size q : Nat) (rest : KString) : KString \elim q
+      | 0 => rest
+      | suc q => digits size (suc q) rest
+
+\func digitChar (d : Fin 10) : Char16 => (48 Nat.+ d) Nat.mod 65536
+
+-- | `s.toInt()`: an optional sign and at least one digit, within the range of `Int`. The JVM also takes
+-- the digits of other scripts, which are not modelled: a character outside ASCII ends in `rUnsupported`.
+\func sToInt (s : KString) : Result Int32 \elim s
+  | nil => rThrown NumberFormatException
+  | c :: s => \case ceq c 45, ceq c 43 \with {
+    | true, _ => number s >>=R negative
+    | false, true => number s >>=R positive
+    | false, false => number (c :: s) >>=R positive
+  }
+  \where {
+    \func number (s : KString) : Result Nat \elim s
+      | nil => rThrown NumberFormatException
+      | c :: s => parse (c :: s) 0
+
+    -- The number that starts with the digits of `n` and goes on with those of `s`.
+    \func parse (s : KString) (\strict n : Nat) : Result Nat \elim s
+      | nil => rOk n
+      | c :: s => digitValue c >>=R \lam d => parse s (10 Nat.* n Nat.+ d)
+
+    \func digitValue (c : Char16) : Result Nat
+      => if (leN 128 c) (rUnsupported notAscii) (if (leN 48 c and leN c 57) (rOk (natSub c 48)) (rThrown NumberFormatException))
+
+    \func positive (n : Nat) : Result Int32 => if (ltN n 2147483648) (rOk (n Nat.mod 4294967296)) (rThrown NumberFormatException)
+    \func negative (n : Nat) : Result Int32 => if (leN n 2147483648) (rOk (natSub 4294967296 n Nat.mod 4294967296)) (rThrown NumberFormatException)
+  }

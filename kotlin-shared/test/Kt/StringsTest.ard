@@ -1,0 +1,61 @@
+-- | Spot checks of strings (Kt.Strings) against JVM results.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Strings
+
+-- "hello", and "a,,b,"
+\func hello : KString => 104 :: 101 :: 108 :: 108 :: 111 :: nil
+\func csv : KString => 97 :: 44 :: 44 :: 98 :: 44 :: nil
+
+\func isThrown {A : \Type} (r : Result A) (code : Nat) : Bool \elim r
+  | rThrown StringIndexOutOfBoundsException => eqN code 3
+  | rThrown NumberFormatException => eqN code 8
+  | _ => false
+
+-- Reading
+\func length-ok : sLength hello = 5 => idp
+\func get-ok : sGet hello 4 = rOk 111 => idp
+\func get-computed : sGet hello (isub 5 4) = rOk 101 => idp
+\func get-out : isThrown (sGet hello 5) 3 = true => idp
+\func get-negative : isThrown (sGet hello (neg32 1)) 3 = true => idp
+\func eq-same : sEq hello hello = true => idp
+\func eq-other : sEq hello csv = false => idp
+\func eq-prefix : sEq (sTake 4 hello) hello = false => idp
+
+-- Building: equal strings are equal, however they were built.
+\func sub-ok : sSubstring hello 1 3 = rOk (101 :: 108 :: nil) => idp
+\func sub-end : sSubstring hello 5 5 = rOk nil => idp
+\func sub-crossed : isThrown (sSubstring hello 3 2) 3 = true => idp
+\func sub-negative : isThrown (sSubstring hello (neg32 1) 2) 3 = true => idp
+\func sub-long : isThrown (sSubstring hello 0 6) 3 = true => idp
+\func append-ok : sAppend (sTake 2 hello) (sDrop 2 hello) = hello => idp
+\func chars-ok : sOfChars (sToChars hello) = hello => idp
+-- val chars = "hello".toCharArray(); chars[0] = 'j'; String(chars)
+\func chars-set : (aSet (sToChars hello) 0 106 >>=R \lam a => pureR (sOfChars a)) = rOk {KString} (106 :: 101 :: 108 :: 108 :: 111 :: nil) => idp
+
+-- Splitting and joining
+\func parts : Array KString => (97 :: nil) :: nil :: (98 :: nil) :: nil :: nil
+\func split-ok : sSplit csv 44 = parts => idp
+\func split-empty : sSplit nil 44 = {Array KString} nil :: nil => idp
+\func split-none : sSplit hello 44 = {Array KString} hello :: nil => idp
+\func join-ok : sJoin parts (44 :: nil) = csv => idp
+
+-- Numbers
+\func print-0 : sOfInt 0 = {KString} 48 :: nil => idp
+\func print-120 : sOfInt 120 = {KString} 49 :: 50 :: 48 :: nil => idp
+\func print-min : sOfInt (neg32 2147483648) = {KString} 45 :: 50 :: 49 :: 52 :: 55 :: 52 :: 56 :: 51 :: 54 :: 52 :: 56 :: nil => idp
+\func parse-min : sToInt (sOfInt (neg32 2147483648)) = rOk (neg32 2147483648) => idp
+\func parse-max : sToInt (sOfInt 2147483647) = rOk 2147483647 => idp
+\func parse-plus : sToInt (43 :: 55 :: nil) = rOk 7 => idp
+\func parse-minus-0 : sToInt (45 :: 48 :: nil) = rOk 0 => idp
+\func parse-zeros : sToInt (48 :: 48 :: 48 :: 48 :: 48 :: 48 :: 48 :: 48 :: 48 :: 48 :: 48 :: 48 :: 53 :: nil) = rOk 5 => idp
+\func parse-over : isThrown (sToInt (digits 10 2147483648 nil)) 8 = true => idp
+\func parse-under : isThrown (sToInt (45 :: digits 10 2147483649 nil)) 8 = true => idp
+\func parse-empty : isThrown (sToInt nil) 8 = true => idp
+\func parse-sign : isThrown (sToInt (45 :: nil)) 8 = true => idp
+\func parse-signs : isThrown (sToInt (45 :: 45 :: 49 :: nil)) 8 = true => idp
+\func parse-letter : isThrown (sToInt (49 :: 97 :: nil)) 8 = true => idp
+\func parse-space : isThrown (sToInt (32 :: 49 :: nil)) 8 = true => idp
+-- The JVM returns 1 for the Arabic digit one, which is outside the model.
+\func parse-arabic : sToInt (1633 :: nil) = rUnsupported notAscii => idp

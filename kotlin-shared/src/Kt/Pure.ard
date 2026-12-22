@@ -30,6 +30,7 @@
   | dangling     -- a reference to no object, or to an object of the wrong kind
   | badField     -- an instance without the requested field
   | unreachable  -- control reached a point Kotlin's type checker rules out
+  | notAscii     -- text whose meaning depends on Unicode tables, which are not modelled (Kt.Strings)
 
 -- | How a computation without a heap ends.
 \data Result (A : \Type)
