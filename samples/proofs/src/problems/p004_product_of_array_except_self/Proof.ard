@@ -1,0 +1,331 @@
+-- | Proof of 004's statement: `productExceptSelf` returns, at each index, the product of the other
+-- elements (Spec.ard).
+--
+-- The code copies `nums` to the heap (reference 0) and allocates `res` (reference 1). Its first loop
+-- stores in `res[i]` the product `pre i` of the elements below `i`; its second loop, from the top
+-- down, multiplies `res[i]` by the product `suf (i + 1)` of the elements above `i`. Both are `Int32`
+-- products, `pre` and `suf` below, in the order the code multiplies; `pre-val` and `suf-val` show that
+-- they are the specification's products, since problem.md bounds every prefix and suffix product,
+-- and the answer follows by `toZ-imul` where the product itself fits.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Trie
+\import Kt.Pure
+\import Kt.Heap
+\import Kt.Control
+\import Kt.Spec
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Tries
+\import Kt.Ring
+\import Kt.Arrays
+\import problems.p004_product_of_array_except_self.Solution
+\import problems.p004_product_of_array_except_self.Spec
+
+-- The code's products
+
+\func pre (xs : Arr Int32) (j : Nat) : Int32 \elim j
+  | 0 => 1
+  | suc j => imul (pre xs j) (nth xs j)
+
+-- | The last `l` elements below `n`, multiplied from the top down.
+\func sufD (xs : Arr Int32) (n l : Nat) : Int32 \elim l
+  | 0 => 1
+  | suc l => imul (sufD xs n l) (nth xs (natSub n (suc l)))
+
+-- | The elements from `k` up to `n`.
+\func suf (xs : Arr Int32) (n k : Nat) : Int32 => sufD xs n (natSub n k)
+
+\func suf-step (xs : Arr Int32) {n i : Nat} (lt : ltN i n = true) : imul (suf xs n (suc i)) (nth xs i) = suf xs n i
+  => \let | l => natSub n (suc i)
+          | e1 : natSub n i = suc l => natSub-suc-r lt
+          | e2 : natSub n (suc l) = i => pmap (natSub n) (inv e1) *> natSub-natSub (leN-of-ltN lt)
+     \in pmap (imul (sufD xs n l)) (pmap (nth xs) (inv e2)) *> pmap (sufD xs n) (inv e1)
+
+-- The specification's products
+
+\func fit-range {z : Int} (f : fitsInt32 z = true) : int32-range z = true => f
+
+\func range-0 (xs : Arr Int32) (j : Nat) : productRange xs 0 j = productBelow j (\lam t => toZ (nth xs t))
+  => pmap (\lam z => productBelow z (\lam t => toZ (nth xs (0 Nat.+ t)))) (natSub-0 {j})
+     *> productBelow-ext (\lam t _ => pmap (\lam z => toZ (nth xs z)) (plus-0-l t))
+
+\func range-cons (xs : Arr Int32) {k n : Nat} (lt : ltN k n = true)
+  : productRange xs k n = toZ (nth xs k) *Z productRange xs (suc k) n
+  => pmap (\lam z => productBelow z (\lam t => toZ (nth xs (k Nat.+ t)))) (natSub-suc-r lt)
+     *> productBelow-cons (natSub n (suc k)) (\lam t => toZ (nth xs (k Nat.+ t)))
+     *> pmap (toZ (nth xs k) *Z) (productBelow-ext (\lam t _ => pmap (\lam z => toZ (nth xs z)) (inv (plus-suc-l k t))))
+
+\func range-empty (xs : Arr Int32) (n : Nat) : productRange xs n n = pos 1
+  => pmap (\lam z => productBelow z (\lam t => toZ (nth xs (n Nat.+ t)))) (natSub-self {n})
+
+\func pre-val (xs : Arr Int32) (inp : Input xs) (j : Nat) (jn : leN j (alen xs) = true) : toZ (pre xs j) = productRange xs 0 j \elim j
+  | 0 => idp
+  | suc j =>
+    \let | ih : toZ (pre xs j) = productRange xs 0 j => pre-val xs inp j (leN-trans {j} {suc j} {alen xs} (leN-suc {j}) jn)
+         | stepZ : productRange xs 0 j *Z toZ (nth xs j) = productRange xs 0 (suc j)
+             => pmap (*Z toZ (nth xs j)) (range-0 xs j) *> inv (range-0 xs (suc j))
+         | e : toZ (pre xs j) *Z toZ (nth xs j) = productRange xs 0 (suc j) => pmap (*Z toZ (nth xs j)) ih *> stepZ
+     \in toZ-imul (pre xs j) (nth xs j) (transport (\lam z => int32-range z = true) (inv e) (fit-range (inp.4 (suc j) jn))) *> e
+
+\func suf-valD (xs : Arr Int32) (inp : Input xs) (l : Nat) (ln : leN l (alen xs) = true)
+  : toZ (sufD xs (alen xs) l) = productRange xs (natSub (alen xs) l) (alen xs) \elim l
+  | 0 => inv (pmap (\lam z => productRange xs z (alen xs)) (natSub-0 {alen xs}) *> range-empty xs (alen xs))
+  | suc l =>
+    \let | n => alen xs
+         | k => natSub n (suc l)
+         | lt : ltN l n = true => leN-to-ltN ln
+         | kn : ltN k n = true => natSub-lt-self {n} {suc l} idp ln
+         | ih : toZ (sufD xs n l) = productRange xs (natSub n l) n => suf-valD xs inp l (leN-of-ltN lt)
+         | e : toZ (sufD xs n l) *Z toZ (nth xs k) = productRange xs k n
+             => pmap (*Z toZ (nth xs k)) (ih *> pmap (\lam z => productRange xs z n) (natSub-suc-r lt))
+                *> mulZ-comm _ _ *> inv (range-cons xs kn)
+     \in toZ-imul (sufD xs n l) (nth xs k) (transport (\lam z => int32-range z = true) (inv e) (fit-range (inp.5 k (natSub-le {n} {suc l})))) *> e
+
+\func suf-val (xs : Arr Int32) (inp : Input xs) (k : Nat) (kn : leN k (alen xs) = true) : toZ (suf xs (alen xs) k) = productRange xs k (alen xs)
+  => suf-valD xs inp (natSub (alen xs) k) (natSub-le {alen xs} {k})
+     *> pmap (\lam z => productRange xs z (alen xs)) (natSub-natSub kn)
+
+\func productExcept-split (xs : Arr Int32) {i : Nat} (lt : ltN i (alen xs) = true)
+  : productExcept xs i = productRange xs 0 i *Z productRange xs (suc i) (alen xs)
+  => \let | n => alen xs
+          | g => \lam j => if (eqN j i) (pos 1) (toZ (nth xs j))
+          | other (j : Nat) (q : eqN j i = false) : g j = toZ (nth xs j) => transport (\lam b => if b (pos 1) (toZ (nth xs j)) = toZ (nth xs j)) (inv q) idp
+          | here : g i = pos 1 => transport (\lam b => if b (pos 1) (toZ (nth xs i)) = pos 1) (inv (eqN-refl {i})) idp
+          | below : productBelow (suc i) g = productRange xs 0 i
+              => pmap (productBelow i g *Z) here *> mulZ-one-r _
+                 *> productBelow-ext (\lam t q => other t (eqN-ltN q)) *> inv (range-0 xs i)
+          | far (t : Nat) : eqN (suc i Nat.+ t) i = false
+              => eqN-sym *> eqN-ltN (transport (\lam z => ltN i z = true) (inv (plus-suc-l i t)) (leN-ltN-trans (leN-plus-r {i} {t}) (ltN-suc (i Nat.+ t))))
+          | above : productBelow (natSub n (suc i)) (\lam t => g (suc i Nat.+ t)) = productRange xs (suc i) n
+              => productBelow-ext (\lam t _ => other (suc i Nat.+ t) (far t))
+     \in pmap (\lam z => productBelow z g) (inv (plus-natSub (ltN-to-leN lt))) *> productBelow-append (suc i) (natSub n (suc i)) g
+         *> pmap2 (*Z) below above
+
+-- The heap: `heap2` (Kt.Arrays), `nums` at reference 0 and `res` at 1
+
+\func NS (d : Int32) (n : Nat) (es : Trie Int32) : Trie Val => thaw.elems cInt kInt d n es
+
+\func O0 (d : Int32) (n : Nat) (es : Trie Int32) : Obj => oArr kInt n (NS d n es)
+
+-- | The answer: `res[j]` is `pre j * suf (j + 1)`.
+\func Done (xs : Arr Int32) (r : Arr Int32) : \Type =>
+  \Sigma (alen r = alen xs) (\Pi (j : Nat) -> ltN j (alen xs) = true -> nth r j = imul (pre xs j) (suf xs (alen xs) (suc j)))
+
+-- | What `res[j]` holds while `K` elements are left for the second loop.
+\func want (xs : Arr Int32) (K j : Nat) : Int32 => if (ltN j K) (pre xs j) (imul (pre xs j) (suf xs (alen xs) (suc j)))
+
+-- | The first loop at the value `i`: `prefix` is `pre i`, and `res` holds `pre j` below `i`.
+\func Inv1 (d : Int32) (n : Nat) (es : Trie Int32) (i : Nat) (more : Bool) (s : Int32) (h : Heap) : \Type =>
+  \Sigma (if more (ltN i n) (eqN i n) = true)
+         (s = pre (arr d n es) i)
+         (\Sigma (rs : Trie Val) (h = heap2 (O0 d n es) (oArr kInt (mod32 n) rs)) (trie-all is-vInt rs = true)
+                 (\Pi (j : Nat) -> ltN j i = true -> arr-cell kInt rs j = vInt (pre (arr d n es) j)))
+
+-- | The second loop with `K` elements left: `postfix` is `suf K`, and `res` holds `want K`.
+\func Inv2K (d : Int32) (n : Nat) (es : Trie Int32) (K : Nat) (s : Int32) (h : Heap) : \Type =>
+  \Sigma (s = suf (arr d n es) n K)
+         (\Sigma (rs : Trie Val) (h = heap2 (O0 d n es) (oArr kInt (mod32 n) rs)) (trie-all is-vInt rs = true)
+                 (\Pi (j : Nat) -> ltN j n = true -> arr-cell kInt rs j = vInt (want (arr d n es) K j)))
+
+\func Inv2 (d : Int32) (n : Nat) (es : Trie Int32) (i : Nat) (more : Bool) (s : Int32) (h : Heap) : \Type =>
+  \Sigma (if more (ltN i n) true = true) (Inv2K d n es (downTo-left i more) s h)
+
+-- The code's shape
+
+\func unfold0 (f : Nat) (nums : Arr Int32)
+  : \Sigma (k : Ref -> KM (Arr Int32)) (Solution.productExceptSelf (suc f) mkSolution nums = runLocal (thaw cInt kInt nums >>= k))
+  => (_, idp)
+
+\func unfold1 (f : Nat) (nums : Arr Int32)
+  : \Sigma (body : Ref -> Ref -> Int32 -> Int32 -> (Int32 -> KM (Arr Int32)) -> KM (Arr Int32))
+           (exit : Ref -> Ref -> Int32 -> KM (Arr Int32))
+           (Solution.productExceptSelf (suc f) mkSolution nums
+              = runLocal (thaw cInt kInt nums >>= (\lam a => arrSize a >>= (\lam t => newArray kInt t >>= (\lam r =>
+                  arrSize a >>= (\lam t2 => forProgression {Int32} {Arr Int32} f 0 (ilt 0 t2) (isub t2 1) 1 1 (body a r) (exit a r)))))))
+  => (_, _, idp)
+
+\func unfold2 (f : Nat) (nums : Arr Int32) (a r : Ref) (p : Int32)
+  : \Sigma (body : Int32 -> Int32 -> (Int32 -> KM (Arr Int32)) -> KM (Arr Int32)) (exit : Int32 -> KM (Arr Int32))
+           ((unfold1 f nums).2 a r p = (arrSize a >>= (\lam t => forProgression {Int32} {Arr Int32} f (isub t 1) (ige (isub t 1) 0) 0 (neg32 1) 1 body exit)))
+  => (_, _, idp)
+
+-- Facts about the input
+
+\func Facts (d : Int32) (n : Nat) (es : Trie Int32) : \Type =>
+  \Sigma (ltN 1 n = true) (ltN n 2147483648 = true) (mod32 n = {Nat} n)
+         (\Pi (i : Nat) -> ltN i n = true -> arr-cell kInt (NS d n es) i = vInt (nth (arr d n es) i))
+
+\func facts (d : Int32) (n : Nat) (es : Trie Int32) (inp : Input (arr d n es)) : Facts d n es
+  => \let | nB : ltN n 2147483648 = true => leN-ltN-trans {n} {100000} {2147483648} inp.2 idp
+          | nm : n Nat.mod 4294967296 = {Nat} n => mod-small {n} {4294967296} (ltN-trans {n} {2147483648} {4294967296} nB idp)
+     \in (leN-to-ltN {1} {n} inp.1, nB, nm,
+          \lam i lt => thaw-cell cInt kInt d n es i lt (leN-trans {n} {2147483648} {4294967296} (leN-of-ltN nB) idp) (sameVal-int d))
+
+-- The first loop
+
+\func m1 (n : Nat) (i : Int32) (more : Bool) : Nat => natSub (suc n) i
+
+\func iter1 (d : Int32) (n : Nat) (es : Trie Int32) (F : Facts d n es) (P : Arr Int32 -> Heap -> \Type) (f : Nat)
+  (i : Int32) (s : Int32) (h : Heap) (again : Int32 -> KM (Arr Int32)) (I : Inv1 d n es i true s h)
+  (ih : \Pi (s' : Int32) (h' : Heap) -> Inv1 d n es (iadd i 1) (not (ieq i (isub (mod32 n) 1))) s' h' -> Runs P (again s') h')
+  : Runs P ((unfold1 f (arr d n es)).1 0 1 i s again) h
+  => \let | lt : ltN i n = true => I.1
+          | rs => I.3.1
+          | ltM : ltN i (mod32 n) = true => transport (\lam z => ltN i z = true) (inv F.3) lt
+          | i1 : iadd i 1 = {Nat} suc i => iinc-small {i} {n} (leN-of-ltN lt) F.2
+          | rs' => tset rs (suc i) (vInt s)
+          | nb : leN (suc i) 4294967296 = true => leN-trans {suc i} {n} {4294967296} (ltN-to-leN lt) (leN-trans {n} {2147483648} {4294967296} (leN-of-ltN F.2) idp)
+          | lastV : isub (mod32 n) 1 = {Nat} natPred n
+              => isub-small {mod32 n} {1} (transport (\lam z => leN 1 z = true) (inv F.3) (leN-of-ltN F.1)) *> pmap (\lam z => natSub z 1) F.3 *> natSub-1 {n}
+          | next : Inv1 d n es (suc i) (not (eqN i (natPred n))) (imul s (nth (arr d n es) i)) (heap2 (O0 d n es) (oArr kInt (mod32 n) rs'))
+              => (until-bound-next lt (eqN i (natPred n)) idp,
+                  pmap (\lam z => imul z (nth (arr d n es) i)) I.2,
+                  (rs', idp, trie-all-tset 64 rs (suc i) (vInt s) idp I.3.3,
+                   \lam j q => \case eqN j i \as b, idp : eqN j i = b \with {
+                     | true, e => transport (\lam z => arr-cell kInt rs' z = vInt (pre (arr d n es) z)) (inv (eqN-eq e))
+                                    (arr-cell-tset-same kInt rs i (vInt s) nb *> pmap vInt I.2)
+                     | false, e => arr-cell-tset-other kInt rs i j (vInt s) (eqN-sym *> e) *> I.3.4 j (leN-neq-lt (ltN-to-leN q) e)
+                   }))
+          | next' : Inv1 d n es (iadd i 1) (not (ieq i (isub (mod32 n) 1))) (imul s (nth (arr d n es) i)) (heap2 (O0 d n es) (oArr kInt (mod32 n) rs'))
+              => transport (\lam (z : Nat) => Inv1 d n es (iadd i 1) (not (eqN i z)) (imul s (nth (arr d n es) i)) (heap2 (O0 d n es) (oArr kInt (mod32 n) rs'))) (inv lastV)
+                   (transport (\lam (z : Nat) => Inv1 d n es z (not (eqN i (natPred n))) (imul s (nth (arr d n es) i)) (heap2 (O0 d n es) (oArr kInt (mod32 n) rs'))) (inv i1) next)
+     \in runs-heap I.3.2
+          (runs-bind (arrSet-heap2 (O0 d n es) kInt (mod32 n) rs cInt i s ltM)
+            (runs-bind (arrGet-at {Int32} {cInt} {0} {i} {heap2 (O0 d n es) (oArr kInt (mod32 n) rs')} idp lt (pmap decInt (F.4 i lt)))
+              (ih (imul s (nth (arr d n es) i)) (heap2 (O0 d n es) (oArr kInt (mod32 n) rs')) next')))
+
+\func dec1 (d : Int32) (n : Nat) (es : Trie Int32) (F : Facts d n es) (i : Int32) (s : Int32) (h : Heap) (I : Inv1 d n es i true s h)
+  : ltN (m1 n (iadd i 1) (not (ieq i (isub (mod32 n) 1)))) (m1 n i true) = true
+  => transport (\lam (z : Nat) => ltN (natSub (suc n) z) (natSub (suc n) i) = true) (inv (iinc-small {i} {n} (leN-of-ltN I.1) F.2))
+       (natSub-suc-ltN {suc n} {i} (ltN-step I.1))
+
+-- The second loop
+
+\func want-lt (xs : Arr Int32) {K j : Nat} (q : ltN j K = true) : want xs K j = pre xs j
+  => transport (\lam b => if b (pre xs j) (imul (pre xs j) (suf xs (alen xs) (suc j))) = pre xs j) (inv q) idp
+
+\func want-ge (xs : Arr Int32) {K j : Nat} (q : ltN j K = false) : want xs K j = imul (pre xs j) (suf xs (alen xs) (suc j))
+  => transport (\lam b => if b (pre xs j) (imul (pre xs j) (suf xs (alen xs) (suc j))) = imul (pre xs j) (suf xs (alen xs) (suc j))) (inv q) idp
+
+\func iter2 (d : Int32) (n : Nat) (es : Trie Int32) (F : Facts d n es) (P : Arr Int32 -> Heap -> \Type) (f : Nat) (p : Int32)
+  (i : Int32) (s : Int32) (h : Heap) (again : Int32 -> KM (Arr Int32)) (I : Inv2 d n es i true s h)
+  (ih : \Pi (s' : Int32) (h' : Heap) -> Inv2 d n es (iadd i (neg32 1)) (not (ieq i 0)) s' h' -> Runs P (again s') h')
+  : Runs P ((unfold2 f (arr d n es) 0 1 p).1 i s again) h
+  => \let | xs => arr d n es
+          | lt : ltN i n = true => I.1
+          | J => I.2
+          | rs => J.2.1
+          | ltM : ltN i (mod32 n) = true => transport (\lam z => ltN i z = true) (inv F.3) lt
+          | v => imul (pre xs i) s
+          | rs' => tset rs (suc i) (vInt v)
+          | nb : leN (suc i) 4294967296 = true => leN-trans {suc i} {n} {4294967296} (ltN-to-leN lt) (leN-trans {n} {2147483648} {4294967296} (leN-of-ltN F.2) idp)
+          | old : arr-cell kInt rs i = vInt (pre xs i) => J.2.4 i lt *> pmap vInt (want-lt xs {suc i} {i} (ltN-suc i))
+          | nextK : Inv2K d n es i (imul s (nth xs i)) (heap2 (O0 d n es) (oArr kInt (mod32 n) rs'))
+              => (pmap (\lam z => imul z (nth xs i)) J.1 *> suf-step xs lt,
+                  (rs', idp, trie-all-tset 64 rs (suc i) (vInt v) idp J.2.3,
+                   \lam j q => \case eqN j i \as b, idp : eqN j i = b \with {
+                     | true, e => transport (\lam z => arr-cell kInt rs' z = vInt (want xs i z)) (inv (eqN-eq e))
+                                    (arr-cell-tset-same kInt rs i (vInt v) nb
+                                       *> pmap vInt (pmap (imul (pre xs i)) J.1 *> inv (want-ge xs {i} {i} (ltN-irrefl {i}))))
+                     | false, e => arr-cell-tset-other kInt rs i j (vInt v) (eqN-sym *> e) *> J.2.4 j q
+                                      *> pmap vInt (pmap (\lam c => if c (pre xs j) (imul (pre xs j) (suf xs n (suc j)))) (ltN-suc-ne e))
+                   }))
+          | next : Inv2 d n es (iadd i (neg32 1)) (not (ieq i 0)) (imul s (nth xs i)) (heap2 (O0 d n es) (oArr kInt (mod32 n) rs'))
+              => (downTo-bound-next i lt,
+                  transport (\lam (z : Nat) => Inv2K d n es z (imul s (nth xs i)) (heap2 (O0 d n es) (oArr kInt (mod32 n) rs'))) (inv downTo-left-next) nextK)
+     \in runs-heap J.2.2
+          (runs-bind (arrGet-at {Int32} {cInt} {1} {i} {heap2 (O0 d n es) (oArr kInt (mod32 n) rs)} idp ltM (pmap decInt old))
+            (runs-bind (arrSet-heap2 (O0 d n es) kInt (mod32 n) rs cInt i v ltM)
+              (runs-bind (arrGet-at {Int32} {cInt} {0} {i} {heap2 (O0 d n es) (oArr kInt (mod32 n) rs')} idp lt (pmap decInt (F.4 i lt)))
+                (ih (imul s (nth xs i)) (heap2 (O0 d n es) (oArr kInt (mod32 n) rs')) next))))
+
+\func m2 (i : Int32) (more : Bool) : Nat => downTo-left i more
+
+\func dec2 (d : Int32) (n : Nat) (es : Trie Int32) (i : Int32) (s : Int32) (h : Heap) (I : Inv2 d n es i true s h)
+  : ltN (m2 (iadd i (neg32 1)) (not (ieq i 0))) (m2 i true) = true
+  => transport (\lam (z : Nat) => ltN z (suc i) = true) (inv downTo-left-next) (ltN-suc i)
+
+-- The run
+
+\func exit2-runs (d : Int32) (n : Nat) (es : Trie Int32) (F : Facts d n es) (f : Nat) (p : Int32)
+  (i : Int32) (s : Int32) (h : Heap) (I : Inv2 d n es i false s h)
+  : Runs (\lam r _ => Done (arr d n es) r) ((unfold2 f (arr d n es) 0 1 p).2 s) h
+  => \let | J => I.2
+          | rs => J.2.1
+     \in runs-heap J.2.2
+          (arr {Int32} 0 (mod32 n) (tmap val-int rs), heap2 (O0 d n es) (oArr kInt (mod32 n) rs),
+           freeze-int {1} {heap2 (O0 d n es) (oArr kInt (mod32 n) rs)} {mod32 n} {rs} idp J.2.3,
+           (F.3, \lam j q => nth-freeze-int {rs} {mod32 n} {j} (J.2.4 j q *> pmap vInt (want-ge (arr d n es) {0} {j} (ltN-0-right {j})))))
+
+\func exit1-runs (d : Int32) (n : Nat) (es : Trie Int32) (F : Facts d n es) (f : Nat) (enough : ltN n f = true)
+  (i : Int32) (s : Int32) (h : Heap) (I : Inv1 d n es i false s h)
+  : Runs (\lam r _ => Done (arr d n es) r) ((unfold1 f (arr d n es)).2 0 1 s) h
+  => \let | rs => I.3.1
+          | xs => arr d n es
+          | H => heap2 (O0 d n es) (oArr kInt (mod32 n) rs)
+          | iN : i = {Nat} n => eqN-eq I.1
+          | first => isub (mod32 n) 1
+          | firstV : first = {Nat} natPred n
+              => isub-small {mod32 n} {1} (transport (\lam z => leN 1 z = true) (inv F.3) (leN-of-ltN F.1)) *> pmap (\lam z => natSub z 1) F.3 *> natSub-1 {n}
+          | small : isNeg first = false => small-of (transport (\lam z => ltN z 2147483648 = true) (inv firstV) (leN-ltN-trans (natPred-le {n}) F.2))
+          | more : ige first 0 = true => transport (\lam c => not (iltSign c false (ltN first 0)) = true) (inv small) (pmap not (ltN-0-right {first}))
+          | sucFirst : suc first = {Nat} n => pmap suc firstV *> suc-natPred-pos (ltN-trans {0} {1} {n} idp F.1)
+          | startK : Inv2K d n es n 1 H
+              => (inv (pmap (sufD xs n) (natSub-self {n})),
+                  (rs, idp, I.3.3, \lam j q => I.3.4 j (transport (\lam z => ltN j z = true) (inv iN) q) *> pmap vInt (inv (want-lt xs {n} {j} q))))
+          | start : Inv2 d n es first (ige first 0) 1 H
+              => transport (\lam c => Inv2 d n es first c 1 H) (inv more)
+                   (transport (\lam (z : Nat) => ltN z n = true) (inv firstV) (natPred-lt (ltN-trans {0} {1} {n} idp F.1)),
+                    transport (\lam (z : Nat) => Inv2K d n es z 1 H) (inv sucFirst) startK)
+     \in runs-heap I.3.2
+          (transport (\lam R => Runs (\lam r _ => Done xs r) R H) (inv (unfold2 f xs 0 1 s).3)
+              (forK-runs {Int32} {Arr Int32} (\lam i more s h => Inv2 d n es i more s h) (\lam r _ => Done xs r) m2
+                 {0} {neg32 1} {(unfold2 f xs 0 1 s).1} {(unfold2 f xs 0 1 s).2}
+                 (\lam i' s' h' again I' ih => iter2 d n es F (\lam r _ => Done xs r) f s i' s' h' again I' ih)
+                 (\lam i' s' h' I' => dec2 d n es i' s' h' I')
+                 (\lam i' s' h' I' => exit2-runs d n es F f s i' s' h' I')
+                 f first (ige first 0) 1 H start
+                 (transport (\lam c => ltN (m2 first c) f = true) (inv more) (transport (\lam z => ltN z f = true) (inv sucFirst) enough))))
+
+-- The whole run
+
+\func main-runs (d : Int32) (n : Nat) (es : Trie Int32) (inp : Input (arr d n es))
+  : Runs (\lam r _ => Done (arr d n es) r) (thaw cInt kInt (arr d n es) >>= (unfold0 (suc (suc n)) (arr d n es)).1) emptyHeap
+  => \let | F => facts d n es inp
+          | f => suc (suc n)
+          | xs => arr d n es
+          | O => O0 d n es
+          | H1 => heap 1 (branch (just O) leaf leaf)
+          | H2 => heap2 O (oArr kInt (mod32 n) leaf)
+          | negNM : isNeg (mod32 n) = false => small-of (transport (\lam z => ltN z 2147483648 = true) (inv F.3) F.2)
+          | more : ilt 0 (mod32 n) = true
+              => transport (\lam c => iltSign false c (ltN 0 (mod32 n)) = true) (inv negNM)
+                   (transport (\lam z => ltN 0 z = true) (inv F.3) (ltN-trans {0} {1} {n} idp F.1))
+          | start : Inv1 d n es 0 (ilt 0 (mod32 n)) 1 H2
+              => transport (\lam c => Inv1 d n es 0 c 1 H2) (inv more)
+                   (ltN-trans {0} {1} {n} idp F.1, idp, (leaf, idp, idp, \lam j q => absurd (false/=true (inv (ltN-0-right {j}) *> q))))
+          | thawed : thaw cInt kInt xs emptyHeap = ok 0 (heap 1 (branch (just (forceObj O)) leaf leaf)) => idp
+     \in runs-seq {_} {_} {_} {thaw cInt kInt xs} {(unfold0 f xs).1} {emptyHeap} thawed (pmap (\lam o => heap 1 (branch (just o) leaf leaf)) (forceObj-arr kInt n (NS d n es)))
+              (runs-bind (newArray-at {kInt} {mod32 n} {H1} negNM)
+                  (forK-runs {Int32} {Arr Int32} (\lam i more s h => Inv1 d n es i more s h) (\lam r _ => Done xs r) (m1 n)
+                     {isub (mod32 n) 1} {1} {(unfold1 f xs).1 0 1} {(unfold1 f xs).2 0 1}
+                     (\lam i s h again I ih => iter1 d n es F (\lam r _ => Done xs r) f i s h again I ih)
+                     (\lam i s h I => dec1 d n es F i s h I)
+                     (\lam i s h I => exit1-runs d n es F f (ltN-step (ltN-suc n)) i s h I)
+                     f 0 (ilt 0 (mod32 n)) 1 H2 start (ltN-suc (suc n))))
+
+\func pes-ok (nums : Arr Int32) (inp : Input nums)
+  : \Sigma (r : Arr Int32) (Solution.productExceptSelf (suc (suc (suc (alen nums)))) mkSolution nums = rOk r) (Done nums r) \elim nums
+  | arr d n es => \let R => main-runs d n es inp
+                  \in (R.1, (unfold0 (suc (suc n)) (arr d n es)).2
+                        *> runLocal-runs {Arr Int32} {\lam r _ => Done (arr d n es) r} {thaw cInt kInt (arr d n es) >>= (unfold0 (suc (suc n)) (arr d n es)).1} R, R.4)
+
+\func answer (xs : Arr Int32) (inp : Input xs) (r : Arr Int32) (D : Done xs r) : Answer xs r
+  => (D.1, \lam i lt fits =>
+       \let e : toZ (pre xs i) *Z toZ (suf xs (alen xs) (suc i)) = productExcept xs i
+              => pmap2 (*Z) (pre-val xs inp i (leN-of-ltN lt)) (suf-val xs inp (suc i) (ltN-to-leN lt)) *> inv (productExcept-split xs lt)
+       \in pmap toZ (D.2 i lt) *> toZ-imul _ _ (transport (\lam z => int32-range z = true) (inv e) (fit-range fits)) *> e)
+
+\func statement-proof : statement
+  => \lam nums inp => \let R => pes-ok nums inp \in (R.1, (suc (suc (suc (alen nums))), R.2), answer nums inp R.1 R.3)

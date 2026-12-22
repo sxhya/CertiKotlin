@@ -38,7 +38,10 @@ object Models {
         Triple("kotlin.BooleanArray", "kotlin.Boolean", ArrayElement.BOOLEAN),
     )
 
-    /** Models that are the same in both modes: plain functions of values. */
+    /**
+     * Models that are the same in both modes: plain functions of values. None of them can throw or
+     * touch a heap, so they are what an array initializer evaluated once may use ([isTotalAndPure]).
+     */
     private val common: Map<String, Model> = buildMap {
         // Int arithmetic: two's complement (AREND_PLAN §2.2 #9).
         put("$INT.plus($INT,$INT)", pure("iadd"))
@@ -84,6 +87,7 @@ object Models {
             put("kotlin.collections.<get-lastIndex>($array)", effect("arrLastIndex"))
             put("$array.<init>($INT)", Model(true) { c -> AExpr.app("newArray", AExpr.id(kind.arendKind), c.args[0]) })
         }
+        put("kotlin.collections.max(kotlin.IntArray)", effect("arrMax"))
     }
 
     /** [Mode.PURE]: arrays are `Arr` values that no code changes (Kt.Pure). */
@@ -99,7 +103,11 @@ object Models {
             put("kotlin.collections.<get-lastIndex>($array)", pure("aLastIndex"))
             put("$array.<init>($INT)", Model(true) { c -> AExpr.App(AExpr.id("aNew"), listOf(AExpr.Implicit(rep.type), rep.default, c.args[0])) })
         }
+        put("kotlin.collections.max(kotlin.IntArray)", effect("aMax"))
     }
+
+    /** Whether a call of [f] is a plain function of values in both modes: total, and without effects. */
+    fun isTotalAndPure(f: IrFunction): Boolean = signature(f) in common
 
     /** `intArrayOf(...)`, `charArrayOf(...)`, `booleanArrayOf(...)`: element kind and `Val` constructor. */
     val arrayLiterals: Map<String, Pair<ArrayElement, String>> = mapOf(
@@ -107,6 +115,16 @@ object Models {
         "kotlin.charArrayOf" to (ArrayElement.CHAR to "vChar"),
         "kotlin.booleanArrayOf" to (ArrayElement.BOOLEAN to "vBool"),
     )
+
+    /**
+     * `IntArray(n) { init }`, `CharArray(n) { init }`, `BooleanArray(n) { init }`: the element kind and
+     * its `Val` constructor. Translated only when the initializer is total, pure and ignores the index.
+     */
+    val arrayInits: Map<String, Pair<ArrayElement, String>> =
+        primitiveArrays.zip(listOf("vInt", "vChar", "vBool")).associate { (a, con) -> "${a.first}.<init>($INT,kotlin.Function1)" to (a.third to con) }
+
+    /** `for (x in arr)` over a primitive array: the iterator a `for` loop asks the array for, by element kind. */
+    val arrayIterators: Map<String, ArrayElement> = primitiveArrays.associate { "${it.first}.iterator(${it.first})" to it.third }
 
     /** Progressions that `for` loops iterate without allocating them. */
     val rangeTo = "$INT.rangeTo($INT,$INT)"

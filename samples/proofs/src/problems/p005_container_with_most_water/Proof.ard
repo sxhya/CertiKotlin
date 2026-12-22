@@ -65,10 +65,6 @@
   | 0 => absurd (false/=true (inv (ltN-0-right {a}) *> p))
   | suc b => ltN-to-leN p
 
-\func pred-le {b : Nat} : leN (natPred b) b = true \elim b
-  | 0 => leN-refl {0}
-  | suc b => leN-suc {b}
-
 \func pred-lt-eq {b j : Nat} (p : ltN (natPred b) j = true) (q : leN j b = true) (b0 : ltN 0 b = true) : j = b \elim b
   | 0 => absurd (false/=true b0)
   | suc b => leN-antisym q (ltN-to-leN p)
@@ -157,7 +153,7 @@
               | hiV : idec hi = {Nat} natPred hi => idec-small hi0
          \in ih (m', lo, idec hi)
            (transport (\lam z => leN lo z = true) (inv hiV) (ltN-pred lo<hi),
-            transport (\lam z => ltN z n = true) (inv hiV) (leN-ltN-trans pred-le hn),
+            transport (\lam z => ltN z n = true) (inv hiV) (leN-ltN-trans natPred-le hn),
             \lam i j ij jn o => or-elim o
               (\lam il => old i j ij jn (inl il))
               (\lam hj => ltN-cases hi j (\lam r => old i j ij jn (inr r))
@@ -224,10 +220,6 @@
        | false, c => returns-if-false c (returns-pure (exit-answer heights C N B n2 s I (leN-intro (inv (ilt-small' loN hN B.4) *> c))))
      }
 
-\func pred-lt {n : Nat} (p : ltN 0 n = true) : ltN (natPred n) n = true \elim n
-  | 0 => absurd (false/=true p)
-  | suc n => ltN-suc n
-
 \func pred-lt-le {n j : Nat} (p : ltN (natPred n) j = true) (q : ltN 0 n = true) : leN n j = true \elim n
   | 0 => absurd (false/=true q)
   | suc n => ltN-to-leN p
@@ -244,7 +236,7 @@
           | hiV : hi0 = {Nat} natPred n
               => isub-small {aSize heights} {1} (transport (\lam z => leN 1 z = true) (inv size) (ltN-to-leN n0))
                  *> pmap (\lam z => natSub z 1) size *> natSub-1 {n}
-          | hin : ltN hi0 n = true => transport (\lam z => ltN z n = true) (inv hiV) (pred-lt n0)
+          | hin : ltN hi0 n = true => transport (\lam z => ltN z n = true) (inv hiV) (natPred-lt n0)
           | start : Inv h n 10000 100000 (0, 0, hi0)
               => (leN-0 {hi0}, hin,
                   \lam i j ij jn o => or-elim {_} {_} {leN (areaN h i j) 0 = true} o

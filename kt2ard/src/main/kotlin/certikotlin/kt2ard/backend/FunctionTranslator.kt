@@ -15,8 +15,10 @@ import org.jetbrains.kotlin.ir.IrStatement
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.declarations.IrValueDeclaration
+import org.jetbrains.kotlin.ir.declarations.IrValueParameter
 import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.IrBlock
+import org.jetbrains.kotlin.ir.expressions.IrBlockBody
 import org.jetbrains.kotlin.ir.expressions.IrBreak
 import org.jetbrains.kotlin.ir.expressions.IrCall
 import org.jetbrains.kotlin.ir.expressions.IrComposite
@@ -27,6 +29,7 @@ import org.jetbrains.kotlin.ir.expressions.IrContainerExpression
 import org.jetbrains.kotlin.ir.expressions.IrContinue
 import org.jetbrains.kotlin.ir.expressions.IrElseBranch
 import org.jetbrains.kotlin.ir.expressions.IrExpression
+import org.jetbrains.kotlin.ir.expressions.IrFunctionExpression
 import org.jetbrains.kotlin.ir.expressions.IrGetObjectValue
 import org.jetbrains.kotlin.ir.expressions.IrGetValue
 import org.jetbrains.kotlin.ir.expressions.IrLoop
@@ -354,7 +357,8 @@ class FunctionTranslator(
      *
      *     BLOCK FOR_LOOP { VAR <iterator> = r.iterator(); WHILE (it.hasNext()) { VAR x = it.next(); body } }
      *
-     * Only `Int` progressions are supported so far; they are iterated without allocating them.
+     * Supported: `Int` progressions, iterated without allocating them, and primitive arrays, iterated
+     * by index ([arrayIteration]).
      */
     private fun forLoop(e: IrBlock, env: Env, k: StmtK): AExpr {
         val iterator = e.statements.getOrNull(0) as? IrVariable
@@ -366,22 +370,66 @@ class FunctionTranslator(
             throw Unsupported(e, "unrecognised for-loop shape")
         }
         val iterable = iteratorCall.arguments[0] ?: throw Unsupported(e, "for-loop without an iterable")
-        return progression(iterable, env) { first, more, last, step, env1 ->
-            val state = assignedOuterVars(e, env1)
-            withJoin(env1, state, null, { _, envAfter -> k(envAfter) }) { exit ->
-                val i = names.fresh(loopVar.name.asString())
-                val again = names.fresh("again")
-                val (param, innerEnv, unpackCode) = unpack(state, env1)
-                val continueCode = { en: Env -> App(Id(again), listOf(pack(state, en))) }
-                val loopEnv = innerEnv.withVar(loopVar.symbol, Id(i))
-                    .let { it.copy(loops = it.loops + (inner to LoopTarget({ en -> exit(AExpr.unit, en) }, continueCode))) }
-                val bodyCode = stmts(body.statements.drop(1), loopEnv) { en -> continueCode(en) }
-                val (exitParam, exitEnv, exitUnpack) = unpack(state, env1)
-                App(Id(mode.forProgression), listOf(
-                    Implicit(stateType(state)), Implicit(resultRep.type), Id(fuel), first, more, last, step, pack(state, env1),
-                    Lam(listOf(i, param, again), unpackCode(bodyCode)),
-                    Lam(listOf(exitParam), exitUnpack(exit(AExpr.unit, exitEnv))),
-                ))
+        val loop = ForLoop(e, inner, body, loopVar)
+        Models.arrayIterators[Models.signature(iteratorCall.symbol.owner)]?.let { element ->
+            return arrayIteration(iterable, element, env) { size, read, env1 ->
+                val one = Id("1")
+                iterate(loop, Id("0"), AExpr.app("ilt", Id("0"), size), AExpr.app("isub", size, one), one, read, env1, k)
+            }
+        }
+        return progression(iterable, env) { first, more, last, step, env1 -> iterate(loop, first, more, last, step, null, env1, k) }
+    }
+
+    /** The parts of a lowered `for` loop ([forLoop]). */
+    private class ForLoop(val block: IrBlock, val inner: IrWhileLoop, val body: IrContainerExpression, val loopVar: IrVariable)
+
+    /**
+     * `forProgression` over `first more last step`. The loop variable is the progression's value, or,
+     * with [read], the element that `read index` reads at the start of each iteration.
+     */
+    private fun iterate(
+        loop: ForLoop, first: AExpr, more: AExpr, last: AExpr, step: AExpr, read: ((AExpr) -> AExpr)?, env1: Env, k: StmtK,
+    ): AExpr {
+        val state = assignedOuterVars(loop.block, env1)
+        return withJoin(env1, state, null, { _, envAfter -> k(envAfter) }) { exit ->
+            val i = names.fresh(if (read == null) loop.loopVar.name.asString() else "index")
+            val again = names.fresh("again")
+            val (param, innerEnv, unpackCode) = unpack(state, env1)
+            val continueCode = { en: Env -> App(Id(again), listOf(pack(state, en))) }
+            val loopEnv = innerEnv.copy(loops = innerEnv.loops + (loop.inner to LoopTarget({ en -> exit(AExpr.unit, en) }, continueCode)))
+            val rest = { en: Env -> stmts(loop.body.statements.drop(1), en) { en2 -> continueCode(en2) } }
+            val bodyCode = if (read == null) {
+                rest(loopEnv.withVar(loop.loopVar.symbol, Id(i)))
+            } else {
+                val x = names.fresh(loop.loopVar.name.asString())
+                Bind(read(Id(i)), x, rest(loopEnv.withVar(loop.loopVar.symbol, Id(x))), mode.bind)
+            }
+            val (exitParam, exitEnv, exitUnpack) = unpack(state, env1)
+            App(Id(mode.forProgression), listOf(
+                Implicit(stateType(state)), Implicit(resultRep.type), Id(fuel), first, more, last, step, pack(state, env1),
+                Lam(listOf(i, param, again), unpackCode(bodyCode)),
+                Lam(listOf(exitParam), exitUnpack(exit(AExpr.unit, exitEnv))),
+            ))
+        }
+    }
+
+    /**
+     * `for (x in arr)` over a primitive array. Kotlin's array iterator visits the indices
+     * `0 until arr.size` and reads `arr[i]` when it gets to `i`, so a change to a later element in the
+     * body is seen. The array is evaluated once, before the loop; arrays do not change their size.
+     * Passes the size and the code that reads element `i` on.
+     */
+    private fun arrayIteration(
+        iterable: IrExpression,
+        element: ArrayElement,
+        env: Env,
+        k: (AExpr, (AExpr) -> AExpr, Env) -> AExpr,
+    ): AExpr = expr(iterable, env) { v, env1 ->
+        bindValue("array", v, rep(iterable.type), env1) { a, env2 ->
+            if (mode == Mode.PURE) {
+                bindValue("size", AExpr.app("aSize", a), Rep.IntRep, env2) { n, env3 -> k(n, { i -> AExpr.app("aGet", a, i) }, env3) }
+            } else {
+                bindEffect(AExpr.app("arrSize", a), env2) { n, env3 -> k(n, { i -> AExpr.app("arrGet", element.elementRep!!.codec, a, i) }, env3) }
             }
         }
     }
@@ -528,12 +576,83 @@ class FunctionTranslator(
             if (mode == Mode.PURE) throw Unsupported(e, "internal: a heap object built in code without a heap")
             return args(e, env) { vs, env1 -> bindEffect(AExpr.Call(ref, Id(fuel), vs, constructor = true), env1, k) }
         }
+        Models.arrayInits[Models.signature(ctor)]?.let { (element, con) -> return arrayInit(e, element, con, env, k) }
         val model = Models.find(ctor, mode)
             ?: throw Unsupported(e, "constructor ${Models.signature(ctor)}: no model in kotlin-shared")
         return args(e, env) { vs, env1 ->
             val code = model.build(Models.Call(vs, rep(e.type)))
             if (model.effectful) bindEffect(code, env1, k) else k(code, env1)
         }
+    }
+
+    /**
+     * `IntArray(n) { init }` and friends. Kotlin evaluates `n`, allocates the array (throwing
+     * `NegativeArraySizeException` if `n` is negative) and then evaluates the initializer once per
+     * element, in order. An initializer that does not use the index and is total and pure
+     * ([initializerValue]) has the same value every time and nothing can tell how often it was
+     * evaluated, so it is evaluated once, after `n`, and the array filled with its value:
+     * `newArrayOf kInt n (vInt v)` in heap code, `aNewOf {Int32} v n` in code without a heap.
+     */
+    private fun arrayInit(e: IrConstructorCall, element: ArrayElement, con: String, env: Env, k: ValueK): AExpr {
+        val size = e.arguments[0] ?: throw Unsupported(e, "an array constructor without its size")
+        val init = initializerValue(e)
+        val rep = element.elementRep!!
+        return expr(size, env) { n, env1 ->
+            coerceK(n, size.type, e.symbol.owner.parameters[0].type, env1) { cn, env2 ->
+                expr(init, env2) { v, env3 ->
+                    val code = if (mode == Mode.PURE) App(Id("aNewOf"), listOf(Implicit(rep.type), v, cn))
+                        else AExpr.app("newArrayOf", Id(element.arendKind), cn, AExpr.app(con, v))
+                    bindEffect(code, env3, k)
+                }
+            }
+        }
+    }
+
+    /**
+     * The value of the initializer `{ i -> v }` of an array constructor, which [arrayInit] evaluates
+     * once instead of once per element. That is exact only if `v` does not use `i` and is total and
+     * pure: built from constants, variables of type `Int`, `Char` or `Boolean` from outside the
+     * initializer, comparisons and the operations [Models.isTotalAndPure] lists (`+`, `-`, `*`,
+     * `maxOf`, `!`, char arithmetic, ...), which cannot throw or touch a heap. Anything else (`/`,
+     * an array read, a call of a user function, a `when`) is rejected: it might throw or have an
+     * effect once per element, or none at all when the size is 0.
+     */
+    private fun initializerValue(e: IrConstructorCall): IrExpression {
+        val array = e.type.classFqName?.shortName()?.asString() ?: "array"
+        fun reject(at: IrElement, reason: String): Nothing = throw Unsupported(
+            at,
+            "$array(size) { ... } is supported only with an initializer that does not use the index and cannot throw or " +
+                "have effects (constants, variables, comparisons, + - * and the like), so that evaluating it once is the " +
+                "same as evaluating it for each element: $reason",
+        )
+        val lambda = (e.arguments.getOrNull(1) as? IrFunctionExpression)?.function ?: reject(e, "the initializer is not a lambda")
+        val ret = (lambda.body as? IrBlockBody)?.statements?.singleOrNull() as? IrReturn
+        if (ret == null || ret.returnTargetSymbol != lambda.symbol) reject(lambda, "the initializer is not a single expression")
+        fun check(v: IrExpression) {
+            val type = v.type.classFqName?.asString()
+            if (v.type.isMarkedNullable() || type !in setOf("kotlin.Int", "kotlin.Char", "kotlin.Boolean")) {
+                reject(v, "it computes a value of type ${v.type.classFqName?.shortName() ?: "?"}${if (v.type.isMarkedNullable()) "?" else ""}")
+            }
+            when (v) {
+                is IrConst -> {}
+                is IrGetValue -> {
+                    val owner = v.symbol.owner
+                    if (owner is IrValueParameter && owner.parent == lambda) reject(v, "it uses the index ${owner.name}")
+                }
+                is IrCall -> {
+                    val callee = v.symbol.owner
+                    val fq = callee.fqNameWhenAvailable?.asString()
+                    if (fq !in TOTAL_COMPARISONS && !Models.isTotalAndPure(callee)) {
+                        reject(v, "it calls ${Models.signature(callee)}, which may throw or have effects")
+                    }
+                    v.arguments.forEach { a -> if (a != null) check(a) }
+                }
+                is IrWhen -> reject(v, "it contains a condition (if, when, && or ||)")
+                else -> reject(v, "it contains ${v::class.simpleName?.removePrefix("Ir")?.removeSuffix("Impl")}")
+            }
+        }
+        check(ret.value)
+        return ret.value
     }
 
     private fun arrayLiteral(e: IrCall, element: ArrayElement, con: String, env: Env, k: ValueK): AExpr {
@@ -681,6 +800,12 @@ class FunctionTranslator(
         return result.toList()
     }
 }
+
+/** `==` and the comparisons of `Int`, `Char` and `Boolean`, which an array initializer may use ([FunctionTranslator]). */
+private val TOTAL_COMPARISONS = setOf(
+    "kotlin.internal.ir.EQEQ", "kotlin.internal.ir.less", "kotlin.internal.ir.lessOrEqual",
+    "kotlin.internal.ir.greater", "kotlin.internal.ir.greaterOrEqual",
+)
 
 /** Arrays passing between heap code and functions of tier 0 or 1 (kotlin-shared's Kt.Heap). */
 object Crossing {

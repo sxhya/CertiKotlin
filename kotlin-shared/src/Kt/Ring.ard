@@ -1,0 +1,325 @@
+-- | Ring laws of `Nat` and of the specifications' `*Z`, products over ranges, and Kotlin's `Int`
+-- multiplication: `imul` wraps around, but where the product of the signed values fits in an `Int`,
+-- `imul` computes it (`toZ-imul`).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Spec
+\import Kt.Lemmas
+\import Kt.Arith
+
+-- Nat
+
+\func plus-0-l (a : Nat) : 0 Nat.+ a = a \elim a
+  | 0 => idp
+  | suc a => pmap suc (plus-0-l a)
+
+\func plus-suc-l (a b : Nat) : suc a Nat.+ b = suc (a Nat.+ b) \elim b
+  | 0 => idp
+  | suc b => pmap suc (plus-suc-l a b)
+
+\func plus-cancel-l (a : Nat) {b c : Nat} (p : a Nat.+ b = a Nat.+ c) : b = c
+  => plus-cancel-r a (plus-comm b a *> p *> plus-comm a c)
+
+\func mul-0-l (a : Nat) : 0 Nat.* a = 0 \elim a
+  | 0 => idp
+  | suc a => mul-0-l a
+
+-- | A positive product has a positive left factor.
+\func mul-pos-l {u c : Nat} (p : ltN 0 (u Nat.* c) = true) : \Sigma (u' : Nat) (u = suc u') \elim u
+  | 0 => absurd (false/=true (transport (\lam z => ltN 0 z = true) (mul-0-l c) p))
+  | suc u' => (u', idp)
+
+\func mul-1-l (a : Nat) : 1 Nat.* a = a \elim a
+  | 0 => idp
+  | suc a => pmap suc (mul-1-l a)
+
+\func mul-1-r (a : Nat) : a Nat.* 1 = a => plus-0-l a
+
+\func mul-suc-l (a b : Nat) : suc a Nat.* b = a Nat.* b Nat.+ b \elim b
+  | 0 => idp
+  | suc b => pmap suc (pmap (Nat.+ a) (mul-suc-l a b)
+      *> plus-assoc (a Nat.* b) b a *> pmap (a Nat.* b Nat.+) (plus-comm b a) *> inv (plus-assoc (a Nat.* b) a b))
+
+\func mul-comm (a b : Nat) : a Nat.* b = b Nat.* a \elim b
+  | 0 => inv (mul-0-l a)
+  | suc b => pmap (Nat.+ a) (mul-comm a b) *> inv (mul-suc-l b a)
+
+\func mul-distrib-l (a b c : Nat) : a Nat.* (b Nat.+ c) = a Nat.* b Nat.+ a Nat.* c \elim c
+  | 0 => idp
+  | suc c => pmap (Nat.+ a) (mul-distrib-l a b c) *> plus-assoc _ _ _
+
+\func mul-distrib-r (a b c : Nat) : (a Nat.+ b) Nat.* c = a Nat.* c Nat.+ b Nat.* c
+  => mul-comm _ _ *> mul-distrib-l c a b *> pmap2 (Nat.+) (mul-comm c a) (mul-comm c b)
+
+\func mul-assoc (a b c : Nat) : a Nat.* b Nat.* c = a Nat.* (b Nat.* c) \elim c
+  | 0 => idp
+  | suc c => pmap (Nat.+ a Nat.* b) (mul-assoc a b c) *> inv (mul-distrib-l a (b Nat.* c) b)
+
+\func natSub-natSub {a b : Nat} (p : leN b a = true) : natSub a (natSub a b) = b
+  => plus-cancel-r (natSub a b) (natSub-plus (natSub-le {a} {b}) *> inv (plus-natSub p))
+
+-- | Division with remainder is unique.
+\func mod-unique {m q r x : Nat} (rm : ltN r m = true) (e : m Nat.* q Nat.+ r = x) : x Nat.mod m = r \elim m
+  | 0 => absurd (false/=true (inv (ltN-0-right {r}) *> rm))
+  | suc m =>
+    \let | q' => x Nat.div suc m
+         | r' => x Nat.mod suc m
+         | dm : suc m Nat.* q' Nat.+ r' = x => Nat.divModProp x (suc m)
+         | r'm : ltN r' (suc m) = true => fin-lt r'
+         | below (a b c d : Nat) (cd : ltN c (suc m) = true) (ab : ltN a b = true) : ltN (suc m Nat.* a Nat.+ c) (suc m Nat.* b Nat.+ d) = true
+             => ltN-leN-trans (ltN-plus-left {suc m Nat.* a} cd) (leN-trans (leN-mul-r {suc m} (ltN-to-leN ab)) (leN-plus-r {suc m Nat.* b} {d}))
+         | xx (p : ltN x x = true) : Empty => false/=true (inv (ltN-irrefl {x}) *> p)
+    \in ltN-cases q q'
+         (\lam lt => absurd (xx (transport2-lt e dm (below q q' r r' rm lt))))
+         (\lam ge => ltN-cases q' q
+            (\lam lt => absurd (xx (transport2-lt dm e (below q' q r' r r'm lt))))
+            (\lam ge' => \let qq : q' = q => leN-antisym ge ge'
+                         \in plus-cancel-l (suc m Nat.* q) (pmap (\lam z => suc m Nat.* z Nat.+ r') (inv qq) *> dm *> inv e)))
+  \where
+    \func transport2-lt {a a' b b' : Nat} (p : a = a') (q : b = b') (h : ltN a b = true) : ltN a' b' = true
+      => transport (\lam z => ltN a' z = true) q (transport (\lam z => ltN z b = true) p h)
+
+-- Bool
+
+\func xor-false (a : Bool) : a xor false = a \elim a
+  | false => idp
+  | true => idp
+
+\func xor-comm (a b : Bool) : a xor b = b xor a \elim a, b
+  | false, false => idp
+  | false, true => idp
+  | true, false => idp
+  | true, true => idp
+
+\func xor-assoc (a b c : Bool) : a xor b xor c = a xor (b xor c) \elim a, b
+  | false, _ => idp
+  | true, false => idp
+  | true, true => \case \elim c \with {
+    | false => idp
+    | true => idp
+  }
+
+-- Int: `*Z` by sign and magnitude
+
+\func int-of (s : Bool) (n : Nat) : Int => if s (neg n) (pos n)
+
+\func int-of-0 (s : Bool) : int-of s 0 = pos 0 \elim s
+  | false => idp
+  | true => idp
+
+\func int-of-eta (z : Int) : int-of (isNegZ z) (absZ z) = z \elim z
+  | pos n => idp
+  | neg (suc n) => idp
+
+\func mulZ-mkZ-l (s : Bool) (n : Nat) (c : Int) : int-of s n *Z c = int-of (s xor isNegZ c) (n Nat.* absZ c) \elim s, n
+  | false, 0 => idp
+  | true, 0 => pmap (int-of (false xor isNegZ c)) (mul-0-l (absZ c)) *> int-of-0 _ *> inv (int-of-0 _) *> inv (pmap (int-of (true xor isNegZ c)) (mul-0-l (absZ c)))
+  | false, suc n => idp
+  | true, suc n => idp
+
+\func mulZ-mkZ-r (a : Int) (s : Bool) (n : Nat) : a *Z int-of s n = int-of (isNegZ a xor s) (absZ a Nat.* n) \elim s, n
+  | false, 0 => idp
+  | true, 0 => int-of-0 _ *> inv (int-of-0 _)
+  | false, suc n => idp
+  | true, suc n => idp
+
+\func mulZ-assoc (a b c : Int) : a *Z b *Z c = a *Z (b *Z c)
+  => mulZ-mkZ-l (isNegZ a xor isNegZ b) (absZ a Nat.* absZ b) c
+     *> pmap2 int-of (xor-assoc (isNegZ a) (isNegZ b) (isNegZ c)) (mul-assoc (absZ a) (absZ b) (absZ c))
+     *> inv (mulZ-mkZ-r a (isNegZ b xor isNegZ c) (absZ b Nat.* absZ c))
+
+\func mulZ-comm (a b : Int) : a *Z b = b *Z a
+  => pmap2 int-of (xor-comm (isNegZ a) (isNegZ b)) (mul-comm (absZ a) (absZ b))
+
+\func mulZ-one-l (a : Int) : pos 1 *Z a = a
+  => pmap (int-of (isNegZ a)) (mul-1-l (absZ a)) *> int-of-eta a
+
+\func mulZ-one-r (a : Int) : a *Z pos 1 = a
+  => pmap2 int-of (xor-false (isNegZ a)) (mul-1-r (absZ a)) *> int-of-eta a
+
+-- Products over ranges
+
+\func productBelow-ext {n : Nat} {f g : Nat -> Int} (h : \Pi (i : Nat) -> ltN i n = true -> f i = g i) : productBelow n f = productBelow n g \elim n
+  | 0 => idp
+  | suc n => pmap2 (*Z) (productBelow-ext (\lam i q => h i (ltN-step q))) (h n (ltN-suc n))
+
+\func productBelow-append (a b : Nat) (f : Nat -> Int) : productBelow (a Nat.+ b) f = productBelow a f *Z productBelow b (\lam t => f (a Nat.+ t)) \elim b
+  | 0 => inv (mulZ-one-r _)
+  | suc b => pmap (*Z f (a Nat.+ b)) (productBelow-append a b f) *> mulZ-assoc _ _ _
+
+\func productBelow-cons (l : Nat) (f : Nat -> Int) : productBelow (suc l) f = f 0 *Z productBelow l (\lam t => f (suc t))
+  => pmap (\lam z => productBelow z f) (inv (plus-1-l l)) *> productBelow-append 1 l f
+     *> pmap2 (*Z) (mulZ-one-l (f 0)) (productBelow-ext (\lam t _ => pmap f (plus-1-l t)))
+
+-- Int multiplication
+
+-- | `toZ` on a `Nat`, for rewriting an `Int32` by an equation between numbers.
+\func toZ-nat (x : Nat) : Int => if (leN 2147483648 x) (neg (natSub 4294967296 x)) (pos x)
+
+\func toZ-nat-small {x : Nat} (p : ltN x 2147483648 = true) : toZ-nat x = pos x
+  => transport (\lam c => if c (neg (natSub 4294967296 x)) (pos x) = pos x) (inv (pmap not p)) idp
+
+\func toZ-nat-high {x : Nat} (p : leN 2147483648 x = true) : toZ-nat x = neg (natSub 4294967296 x)
+  => transport (\lam c => if c (neg (natSub 4294967296 x)) (pos x) = neg (natSub 4294967296 x)) (inv p) idp
+
+-- | `z` is the value of some `Int`: between -2^31 and 2^31 - 1.
+\func int32-range (z : Int) : Bool => (neg 2147483648 <=Z z) and (z <=Z pos 2147483647)
+
+\func range-pos {n : Nat} (f : int32-range (pos n) = true) : ltN n 2147483648 = true
+  => leN-ltN-trans {n} {2147483647} {2147483648} f idp
+
+\func range-neg {k : Nat} (f : int32-range (neg (suc k)) = true) : leN (suc k) 2147483648 = true
+  => (and-true {leN (suc k) 2147483648} {true} f).1
+
+\func core-pp {a b : Nat} (lt : ltN (a Nat.* b) 2147483648 = true) : toZ-nat ((a Nat.* b) Nat.mod 4294967296) = pos (a Nat.* b)
+  => \let e : (a Nat.* b) Nat.mod 4294967296 = {Nat} a Nat.* b
+              => mod-small {a Nat.* b} {4294967296} (ltN-trans {a Nat.* b} {2147483648} {4294967296} lt idp)
+     \in pmap toZ-nat e *> toZ-nat-small lt
+
+-- | `(a + 1) * (m - (k + 1)) mod m`, for a modulus `m` kept a variable so that no number near 2^32 is
+-- ever unfolded.
+\func mod-pn {m a b k : Nat} (bk : b Nat.+ suc k = m) (cm : leN (suc a Nat.* suc k) m = true)
+  : (suc a Nat.* b) Nat.mod m = natSub m (suc a Nat.* suc k)
+  => \let | c => suc a Nat.* suc k
+          | sum : suc a Nat.* b Nat.+ c = m Nat.* a Nat.+ m
+              => inv (mul-distrib-l (suc a) b (suc k)) *> pmap (suc a Nat.*) bk *> mul-comm (suc a) m
+          | eq : m Nat.* a Nat.+ natSub m c = suc a Nat.* b
+              => plus-cancel-r c (plus-assoc (m Nat.* a) (natSub m c) c *> pmap (m Nat.* a Nat.+) (natSub-plus cm) *> inv sum)
+     \in mod-unique (natSub-lt-self {m} {c} idp cm) eq
+
+-- | `(m - (k + 1)) * (m - (l + 1)) mod m`.
+\func mod-nn {m a b k l : Nat} (ak : a Nat.+ suc k = m) (bl : b Nat.+ suc l = m) (ab0 : leN (suc l) a = true)
+  (lt : ltN (suc k Nat.* suc l) m = true) : (a Nat.* b) Nat.mod m = suc k Nat.* suc l
+  => \let | a0 => suc k
+          | b0 => suc l
+          | C => natSub a b0
+          | hA : C Nat.+ b0 = a => natSub-plus ab0
+          | hC : C Nat.+ a0 = b => plus-cancel-r b0 (plus-assoc C a0 b0 *> pmap (C Nat.+) (plus-comm a0 b0) *> inv (plus-assoc C b0 a0)
+                                                     *> pmap (Nat.+ a0) hA *> ak *> inv bl)
+          | eq : m Nat.* C Nat.+ a0 Nat.* b0 = a Nat.* b
+              => pmap (Nat.+ a0 Nat.* b0) (mul-comm m C *> pmap (C Nat.*) (inv bl) *> mul-distrib-l C b b0)
+                 *> plus-assoc (C Nat.* b) (C Nat.* b0) (a0 Nat.* b0)
+                 *> pmap (C Nat.* b Nat.+) (inv (mul-distrib-r C a0 b0) *> pmap (Nat.* b0) hC *> mul-comm b b0)
+                 *> pmap2 (Nat.+) (mul-comm C b) (mul-comm b0 b) *> inv (mul-distrib-l b C b0) *> mul-comm b (C Nat.+ b0) *> pmap (Nat.* b) hA
+     \in mod-unique lt eq
+
+-- | `x + (k + 1) = m` with `h <= x` gives `k + 1 <= m - h`.
+\func le-of-sum {m h x k : Nat} (e : x Nat.+ suc k = m) (p : leN h x = true) : leN (suc k) (natSub m h) = true
+  => transport (\lam z => leN z (natSub m h) = true)
+       (pmap (\lam z => natSub z x) (inv e) *> pmap (\lam z => natSub z x) (plus-comm x (suc k)) *> natSub-plus-r (suc k) x)
+       (natSub-mono-r {m} {h} {x} p)
+
+\func core-pn {a b k : Nat} (bk : b Nat.+ suc k = 4294967296) (fit : leN (a Nat.* suc k) 2147483648 = true)
+  : toZ-nat ((a Nat.* b) Nat.mod 4294967296) = neg (a Nat.* suc k) \elim a
+  | 0 => \let | e1 : toZ-nat ((0 Nat.* b) Nat.mod 4294967296) = pos 0 => pmap (\lam z => toZ-nat (z Nat.mod 4294967296)) (mul-0-l b)
+              | e2 : neg (0 Nat.* suc k) = pos 0 => pmap neg (mul-0-l (suc k))
+         \in e1 *> inv e2
+  | suc a =>
+    \let | c => suc a Nat.* suc k
+         | cM : leN c 4294967296 = true => leN-trans {c} {2147483648} {4294967296} fit idp
+         | high : leN 2147483648 (natSub 4294967296 c) = true => natSub-mono-r {4294967296} {c} {2147483648} fit
+         | e1 : (suc a Nat.* b) Nat.mod 4294967296 = {Nat} natSub 4294967296 c => mod-pn {4294967296} {a} {b} {k} bk cM
+         | e2 : natSub 4294967296 (natSub 4294967296 c) = c => natSub-natSub {4294967296} {c} cM
+    \in pmap toZ-nat e1 *> toZ-nat-high high *> pmap neg e2
+
+\func core-nn {a b k l : Nat} (ak : a Nat.+ suc k = 4294967296) (bl : b Nat.+ suc l = 4294967296)
+  (lt : ltN (suc k Nat.* suc l) 2147483648 = true) (aH : leN 2147483648 a = true) (bH : leN 2147483648 b = true)
+  : toZ-nat ((a Nat.* b) Nat.mod 4294967296) = pos (suc k Nat.* suc l)
+  => \let | lH : leN (suc l) 2147483648 = true => le-of-sum {4294967296} {2147483648} {b} {l} bl bH
+          | e : (a Nat.* b) Nat.mod 4294967296 = {Nat} suc k Nat.* suc l
+              => mod-nn {4294967296} {a} {b} {k} {l} ak bl (leN-trans {suc l} {2147483648} {a} lH aH)
+                   (ltN-trans {suc k Nat.* suc l} {2147483648} {4294967296} lt idp)
+     \in pmap toZ-nat e *> toZ-nat-small {suc k Nat.* suc l} lt
+
+\func toZ-high {x : Int32} (p : isNeg x = true) : \Sigma (k : Nat) (x Nat.+ suc k = 4294967296) (toZ x = neg (suc k))
+  => \case natSub 4294967296 x \as d, idp : natSub 4294967296 x = d \with {
+    | 0, q => absurd (false/=true (inv (natSub-zero-lt q) *> fin-lt x))
+    | suc k, q => (k, inv (pmap (x Nat.+) q) *> plus-natSub {4294967296} {x} (leN-of-ltN (fin-lt x)), toZ-nat-high p *> pmap neg q)
+  }
+  \where
+    \func natSub-zero-lt {a b : Nat} (p : natSub a b = 0) : ltN b a = false \elim a, b
+      | 0, b => ltN-0-right {b}
+      | suc a, 0 => absurd (false/=true (pmap (\lam n => eqN n 0) p))
+      | suc a, suc b => natSub-zero-lt {a} {b} p
+
+\func toZ-minus-one : toZ (neg32 1) = -1 => idp
+
+-- | `between 1 h x`: `x` is non-negative, positive and at most `h` (`between-nat` for a lower bound 0).
+\func between-pos {h : Nat} {x : Int32} (p : between (pos 1) (pos h) x = true)
+  : \Sigma (isNeg x = false) (ltN 0 x = true) (leN x h = true)
+  => \case isNeg x \as s, idp : isNeg x = s \with {
+    | false, q => (q, leN-to-ltN {0} {x} (pos-le-elim (transport (\lam z => (pos 1 <=Z z) = true) (toZ-small q) (and-true p).1)),
+                   pos-le-elim (transport (\lam z => (z <=Z pos h) = true) (toZ-small q) (and-true p).2))
+    | true, q => absurd (false/=true (transport (\lam z => (pos 1 <=Z z) = true) (toZ-high q).3 (and-true p).1))
+  }
+
+-- | Kotlin's `a * b` is the product of the signed values when that fits in an `Int`.
+\func toZ-imul (a b : Int32) (f : int32-range (toZ a *Z toZ b) = true) : toZ (imul a b) = toZ a *Z toZ b
+  => \case isNeg a \as sa, idp : isNeg a = sa, isNeg b \as sb, idp : isNeg b = sb \with {
+    | false, qa, false, qb =>
+      \let | ta : toZ a = pos a => toZ-small qa
+           | tb : toZ b = pos b => toZ-small qb
+           | e : toZ a *Z toZ b = pos (a Nat.* b) => pmap2 (*Z) ta tb
+           | lt : ltN (a Nat.* b) 2147483648 = true => range-pos {a Nat.* b} (transport (\lam z => int32-range z = true) e f)
+      \in core-pp lt *> inv e
+    | false, qa, true, qb =>
+      \let | ta : toZ a = pos a => toZ-small qa
+           | B => toZ-high qb
+           | e : toZ a *Z toZ b = neg (a Nat.* suc B.1) => pmap2 (*Z) ta B.3
+      \in core-pn B.2 (range-neg-0 a B.1 (transport (\lam z => int32-range z = true) e f)) *> inv e
+    | true, qa, false, qb =>
+      \let | A => toZ-high qa
+           | tb : toZ b = pos b => toZ-small qb
+           | e : toZ b *Z toZ a = neg (b Nat.* suc A.1) => pmap2 (*Z) tb A.3
+           | f' => transport (\lam z => int32-range z = true) (mulZ-comm (toZ a) (toZ b) *> e) f
+           | swap : toZ-nat ((a Nat.* b) Nat.mod 4294967296) = toZ-nat ((b Nat.* a) Nat.mod 4294967296)
+               => pmap (\lam z => toZ-nat (z Nat.mod 4294967296)) (mul-comm a b)
+      \in swap *> core-pn A.2 (range-neg-0 b A.1 f') *> inv e *> mulZ-comm (toZ b) (toZ a)
+    | true, qa, true, qb =>
+      \let | A => toZ-high qa
+           | B => toZ-high qb
+           | e : toZ a *Z toZ b = pos (suc A.1 Nat.* suc B.1) => pmap2 (*Z) A.3 B.3
+           | lt : ltN (suc A.1 Nat.* suc B.1) 2147483648 = true
+               => range-pos {suc A.1 Nat.* suc B.1} (transport (\lam z => int32-range z = true) e f)
+      \in core-nn A.2 B.2 lt qa qb *> inv e
+  }
+  \where {
+    -- | The bound of a non-negative `a` times a negative value: `a * (k + 1)` is at most 2^31.
+    \func range-neg-0 (a k : Nat) (f : int32-range (neg (a Nat.* suc k)) = true) : leN (a Nat.* suc k) 2147483648 = true \elim a
+      | 0 => transport (\lam z => leN z 2147483648 = true) (inv (mul-0-l (suc k))) idp
+      | suc a => range-neg f
+  }
+
+-- Comparisons
+
+\func not-not (x : Bool) : not (not x) = x \elim x
+  | true => idp
+  | false => idp
+
+-- | `a + (x + 1) = m = b + (y + 1)`: `a < b` exactly when `y < x`.
+\func ltN-flip {m a b x y : Nat} (ea : a Nat.+ suc x = m) (eb : b Nat.+ suc y = m) : ltN a b = ltN y x
+  => \let | e : a Nat.+ x = b Nat.+ y => pmap natPred (ea *> inv eb)
+          | never {u v : Nat} (lt : ltN u v = true) (eq : u = v) : Empty => false/=true (inv (ltN-irrefl {v}) *> transport (\lam z => ltN z v = true) eq lt)
+     \in bool-ext
+       (\lam ab => ltN-cases y x (\lam q => q) (\lam xy => absurd (never (ltN-plus {a} {b} {x} {y} ab xy) e)))
+       (\lam yx => ltN-cases a b (\lam q => q) (\lam ba => absurd (never (ltN-plus {y} {x} {b} {a} yx ba) (plus-comm y b *> inv e *> plus-comm a x))))
+
+-- | Kotlin's `a < b` on `Int`s is `<` on their signed values.
+\func ilt-toZ (a b : Int32) : ilt a b = (toZ a <Z toZ b)
+  => \case isNeg a \as sa, idp : isNeg a = sa, isNeg b \as sb, idp : isNeg b = sb \with {
+    | false, qa, false, qb => ilt-small qa qb *> inv (pmap2 (\lam x y => x <Z y) (toZ-small qa) (toZ-small qb) *> not-not (ltN a b))
+    | true, qa, false, qb =>
+      transport (\lam s => iltSign s (isNeg b) (ltN a b) = toZ a <Z toZ b) (inv qa)
+        (transport (\lam s => iltSign true s (ltN a b) = toZ a <Z toZ b) (inv qb)
+          (inv (pmap2 (\lam x y => x <Z y) (toZ-high qa).3 (toZ-small qb))))
+    | false, qa, true, qb =>
+      transport (\lam s => iltSign s (isNeg b) (ltN a b) = toZ a <Z toZ b) (inv qa)
+        (transport (\lam s => iltSign false s (ltN a b) = toZ a <Z toZ b) (inv qb)
+          (inv (pmap2 (\lam x y => x <Z y) (toZ-small qa) (toZ-high qb).3)))
+    | true, qa, true, qb =>
+      \let | A => toZ-high qa
+           | B => toZ-high qb
+      \in transport (\lam s => iltSign s (isNeg b) (ltN a b) = toZ a <Z toZ b) (inv qa)
+            (transport (\lam s => iltSign true s (ltN a b) = toZ a <Z toZ b) (inv qb)
+              (ltN-flip {4294967296} {a} {b} {A.1} {B.1} A.2 B.2 *> inv (pmap2 (\lam x y => x <Z y) A.3 B.3 *> not-not (ltN B.1 A.1))))
+  }

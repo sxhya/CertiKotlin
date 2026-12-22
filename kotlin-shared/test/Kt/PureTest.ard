@@ -3,12 +3,14 @@
 \import Kt.Int32
 \import Kt.Pure
 \import Kt.Heap
+\import Kt.Stdlib
 
 \func xs : Arr Int32 => aOf {Int32} 0 (5 :: 6 :: 7 :: nil)
 
 \func isThrown {A : \Type} (r : Result A) (code : Nat) : Bool \elim r
   | rThrown ArrayIndexOutOfBoundsException => eqN code 1
   | rThrown NegativeArraySizeException => eqN code 9
+  | rThrown NoSuchElementException => eqN code 10
   | _ => false
 
 -- Reading
@@ -31,3 +33,39 @@
 \func lifted : Result Int32 =>
   runLocal (newArray kInt 2 >>= \lam r => arrSet cInt r 1 4 >>= \lam _ => freeze cInt 0 r >>= \lam a => liftR (sumFirstTwo a))
 \func lifted-ok : lifted = rOk 4 => idp
+
+-- `IntArray(n) { v }` (`aNewOf`, `newArrayOf`): `n` elements, each `v`.
+\func filled : Result (Arr Int32) => aNewOf {Int32} 7 3
+\func filled-get : (filled >>=R (\lam a => aGet a 2)) = rOk 7 => idp
+\func filled-size : (filled >>=R (\lam a => pureR (aSize a))) = rOk 3 => idp
+\func filled-out : isThrown (filled >>=R (\lam a => aGet a 3)) 1 = true => idp
+\func filled-negative : isThrown (aNewOf {Int32} 7 (neg32 1)) 9 = true => idp
+\func heapFilled : Result (Arr Int32) =>
+  runLocal (newArrayOf kInt 3 (vInt 7) >>= \lam r => arrSet cInt r 1 9 >>= \lam _ => freeze cInt 0 r)
+\func heap-filled-0 : (heapFilled >>=R (\lam a => aGet a 0)) = rOk 7 => idp
+\func heap-filled-1 : (heapFilled >>=R (\lam a => aGet a 1)) = rOk 9 => idp
+\func heap-filled-2 : (heapFilled >>=R (\lam a => aGet a 2)) = rOk 7 => idp
+\func heap-filled-out : isThrown (heapFilled >>=R (\lam a => aGet a 3)) 1 = true => idp
+\func heap-filled-negative : isThrown (runLocal (newArrayOf kInt (neg32 1) (vInt 7))) 9 = true => idp
+-- A filled value copied into the heap (a call of a function of tier 1) holds the same elements.
+\func thawed-filled : (filled >>=R (\lam a => runLocal (thaw cInt kInt a >>= \lam r => arrGet cInt r 2))) = rOk 7 => idp
+
+-- `xs.max()` (`aMax`, `arrMax`)
+\func max-ok : aMax xs = rOk 7 => idp
+\func max-first : aMax (aOf {Int32} 0 (9 :: neg32 3 :: 4 :: nil)) = rOk 9 => idp
+\func max-negative : aMax (aOf {Int32} 0 (neg32 5 :: neg32 3 :: neg32 4 :: nil)) = rOk (neg32 3) => idp
+\func max-filled : (aNewOf {Int32} (neg32 2) 4 >>=R aMax) = rOk (neg32 2) => idp
+\func max-empty : isThrown (aMax (aOf {Int32} 0 nil)) 10 = true => idp
+\func heap-max : runLocal (newArrayOf kInt 3 (vInt 7) >>= \lam r => arrSet cInt r 1 9 >>= \lam _ => arrMax r) = rOk 9 => idp
+\func heap-max-default : runLocal (newArray kInt 2 >>= \lam r => arrSet cInt r 0 (neg32 4) >>= \lam _ => arrMax r) = rOk 0 => idp
+\func heap-max-empty : isThrown (runLocal (newArrayOf kInt 0 (vInt 7) >>= arrMax)) 10 = true => idp
+
+-- Indices and stored values are evaluated (Kt.Heap, `arrGet`). An index that is not a literal used
+-- to leave `tget` stuck; a stored value was evaluated again at every read, and `doubling 40` read
+-- the first element 2^40 times.
+\func get-computed : aGet xs (isub 2 1) = rOk 6 => idp
+\func heap-get-computed : runLocal (thaw cInt kInt xs >>= \lam r => arrGet cInt r (isub 2 1)) = rOk 6 => idp
+\func doubling (n : Nat) (r : Ref) : KM (\Sigma) \elim n
+  | 0 => pure ()
+  | suc n => doubling n r >>= \lam _ => arrGet cInt r 0 >>= \lam a => arrGet cInt r 0 >>= \lam b => arrSet cInt r 0 (imax a b)
+\func stored-evaluated : runLocal (newArray kInt 1 >>= \lam r => arrSet cInt r 0 3 >>= \lam _ => doubling 40 r >>= \lam _ => arrGet cInt r 0) = rOk 3 => idp

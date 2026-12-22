@@ -5,11 +5,14 @@ an Arend backend that translates the IR into Arend code over [kotlin-shared](../
 
 Status: the core of the subset, roughly what [SnaKt](https://github.com/JetBrains/SnaKt) supports,
 translates. That covers `Int`, `Boolean` and `Char`; locals and assignment; `if` and `when`; `while`
-and `for` over `Int` ranges; `break`, `continue` and early `return`; `?.`, `?:`, `!!` and smart casts;
-final classes with properties, and value classes as Arend data types; recursion; and primitive
-arrays. Each function is translated by its [effect tier](#effect-tiers). **7 of the 30 samples translate**
-(004, 005, 009, 016, 017, 019, 030), and all 43 of their test cases are proved in Arend. The other 23
-stop with a diagnostic naming the first missing type or model.
+and `for` over `Int` ranges and over primitive arrays; `break`, `continue` and early `return`; `?.`,
+`?:`, `!!` and smart casts; final classes with properties, and value classes as Arend data types;
+recursion; and primitive arrays, including `IntArray(n) { v }` with an initializer that does not use
+the index and cannot throw, and `max()`. Each function is translated by its
+[effect tier](#effect-tiers). **9 of the 30 samples translate** (004, 005, 006, 007, 009, 016, 017,
+019, 030), and 55 of their 56 test cases are proved in Arend; the other one, 007's
+`large-coin-values`, is checked on the JVM only (see [Usage](#usage)). The other 21 samples stop with a
+diagnostic naming the first missing type or model.
 
 ## Pipeline
 
@@ -72,6 +75,15 @@ becomes (abridged)
   checker needs. Calls and loops receive the decremented value.
 - **Nothing unmodelled.** A call to a library function without an entry in `Models.kt`, or a type
   outside `Types.kt`, is a compile error at its source position, and then nothing is written.
+- **Arrays.** `IntArray(n)` is `newArray kInt n` in heap code and `aNew {Int32} 0 n` in code without
+  a heap; `intArrayOf(...)` is `arrayOf`/`aOf`. `IntArray(n) { v }` (and `CharArray`, `BooleanArray`)
+  is translated only when `v` does not use the index and is total and pure (SUBSET.md 13.9): built
+  from constants, variables, comparisons and the operations of the model table that cannot throw
+  (`Models.isTotalAndPure`). Then `v` is evaluated once, after `n`, and the array filled with it:
+  `newArrayOf kInt n (vInt v)`, or `aNewOf {Int32} v n`. Any other initializer is a diagnostic
+  saying why. `for (x in arr)` over a primitive array goes over the indices `0 until arr.size` with
+  `forProgression` and reads `arr[i]` at the start of each iteration (the array is evaluated once),
+  and `arr.max()` is `arrMax`, or `aMax` (kotlin-shared's `Kt.Stdlib`).
 - **No shadowing.** Locals get a `'` suffix when they would shadow a name of the Prelude, of
   kotlin-shared (read from its sources, which the build bundles) or of the program's own top-level
   functions and data types.
@@ -106,9 +118,9 @@ SUBSET.md 13.7):
   `liftR`, freezing each array argument into a value first and thawing an array result into a new
   heap array. This is exact: such a callee neither changes its arguments nor keeps them, and its array
   result is fresh. Code without a heap never calls tier 2, since then it would be of tier 1.
-- **In the samples.** 005, 009, 016, 017 and 030 are of tier 0; 004 (it fills a new array) and
-  019's `maxPathSum` (its helper changes the array it allocates) are of tier 1; 019's `maxGain`, which
-  changes its `best` argument, is of tier 2.
+- **In the samples.** 005, 009, 016, 017 and 030 are of tier 0; 004, 006 and 007 (they fill a new
+  array) and 019's `maxPathSum` (its helper changes the array it allocates) are of tier 1; 019's
+  `maxGain`, which changes its `best` argument, is of tier 2.
 
 ## Specifications
 
@@ -325,7 +337,13 @@ arend -L . -L samples samples/proofs              # the proofs
 2. runs it on the JVM and compares the results with `tests.json`;
 3. translates `Solution.kt` and `Harness.kt`, with the problem's `Spec.ard`;
 4. writes `Tests.ard`, one theorem per case stating that the translation computes the JVM's result,
-   and `Obligations.ard`, the statements and contracts without a proof in `samples/proofs`;
+   and `Obligations.ard`, the statements and contracts without a proof in `samples/proofs`. A case
+   marked `"arend": false` in `tests.json` is JVM-only: steps 1-3 include it, but it gets no theorem,
+   and the problem's line in the table says so (`ok: 6 cases translated, 1 JVM-only`). It is for
+   inputs too large to evaluate in Arend: 007's `large-coin-values` (25,000 loop iterations over a
+   6250-element array) needs more than the 1000 iterations of fuel per loop that the tests give, and
+   overflows the Arend CLI's default Java stack; with `JDK_JAVA_OPTIONS=-Xss1g` and enough fuel it
+   takes about 40 s;
 5. checks that the repository's copy of the generated library, `samples/kt2ard-samples`, is what
    kt2ard generates now (into `kt2ard/build/samples/kt2ard-samples`), and fails with the list of
    files that differ if not;
@@ -341,12 +359,15 @@ classes go to `kt2ard/build/samples`.
 
 **The `arend` CLI.** The tests, `checkSamples` and `testKotlinShared` use `arend` from the `PATH`,
 or the one `-Parend=<path>` names, and fail if there is none: generated code and proofs mean nothing
-until Arend has checked them. `-PskipArend` runs without it, skipping those checks explicitly. kt2ard
+until Arend has checked them. `-PskipArend` runs without it, skipping those checks explicitly. Each
+run of the CLI is stopped after `-ParendTimeout` seconds (300 by default) and then fails: Arend does
+not finish when a proof makes it expand a large literal (kotlin-shared README, "Evaluation"). kt2ard
 needs Arend 1.13 (`langVersion` in the `arend.yaml` files), which is not released yet; CI builds the
 CLI from [arend-lang/Arend](https://github.com/arend-lang/Arend) at the commit pinned in
 `.github/workflows/ci.yml`.
 
-The JVM run covers all 30 problems, and every `tests.json` expectation holds.
+The JVM run covers all 30 problems and every case, JVM-only ones included, and every `tests.json`
+expectation holds.
 
 ## Arend pitfalls the backend works around
 

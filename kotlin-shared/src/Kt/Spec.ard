@@ -43,8 +43,18 @@
 \func \infixl 7 *Z (a b : Int) : Int =>
   if (isNegZ a xor isNegZ b) (neg (absZ a Nat.* absZ b)) (pos (absZ a Nat.* absZ b))
 
-\func \infix 4 <=Z (a b : Int) : Bool => not (isNegZ (b -Z a))
-\func \infix 4 <Z (a b : Int) : Bool => isNegZ (a -Z b)
+-- | `a <= b`, by the signs and then the magnitudes. Not as `b - a >= 0`: that adds the magnitudes
+-- when the signs differ, and a specification's bound such as -2^31 would then put a large literal
+-- into a sum with an unknown number, which Arend expands into that many `suc`s (README, "Evaluation").
+\func \infix 4 <=Z (a b : Int) : Bool => le-by-sign (isNegZ a) (isNegZ b) (absZ a) (absZ b)
+\func \infix 4 <Z (a b : Int) : Bool => not (b <=Z a)
+
+-- | `<=` on integers with the given signs (`true` for negative) and magnitudes.
+\func le-by-sign (negA negB : Bool) (a b : Nat) : Bool \elim negA, negB
+  | false, false => leN a b
+  | true, true => leN b a
+  | true, false => true
+  | false, true => false
 
 \func maxZ (a b : Int) : Int => if (a <=Z b) b a
 \func minZ (a b : Int) : Int => if (a <=Z b) a b

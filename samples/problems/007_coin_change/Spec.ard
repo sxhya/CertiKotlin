@@ -1,0 +1,43 @@
+-- The specification of problem 007 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p007_coin_change.Solution
+
+-- A combination of the given coins is given by `uses i`, the number of coins of denomination
+-- coins[i] in it, any number for each i (problem.md, Statement: an unlimited supply of each coin
+-- denomination). Its value:
+\func paid (coins : Arr Int32) (uses : Nat -> Nat) : Int =>
+  sumBelow (alen coins) (\lam i => pos (uses i) *Z toZ (nth coins i))
+
+-- Its number of coins.
+\func coinCount (coins : Arr Int32) (uses : Nat -> Nat) : Int =>
+  sumBelow (alen coins) (\lam i => pos (uses i))
+
+-- The combination makes up exactly `amount` (problem.md, Statement).
+\func MakesUp (coins : Arr Int32) (amount : Int32) (uses : Nat -> Nat) : \Type =>
+  paid coins uses = toZ amount
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (coins : Arr Int32) (amount : Int32) : \Type =>
+  \Sigma (leN 1 (alen coins))
+         (leN (alen coins) 12)
+         (\Pi (i : Nat) -> ltN i (alen coins) -> between 1 2147483647 (nth coins i))
+         (between 0 10000 amount)
+
+-- What problem.md asks of the answer `result`. If some combination makes up `amount`, the fewest
+-- coins needed: none of those combinations has fewer coins, and one has exactly that many. If none
+-- does, -1.
+\func Answer (coins : Arr Int32) (amount : Int32) (result : Int32) : \Type =>
+  Or (\Sigma (\Pi (uses : Nat -> Nat) -> MakesUp coins amount uses -> toZ result <=Z coinCount coins uses)
+             (\Sigma (uses : Nat -> Nat) (MakesUp coins amount uses) (coinCount coins uses = toZ result)))
+     (\Sigma (\Pi (uses : Nat -> Nat) -> MakesUp coins amount uses -> Empty)
+             (toZ result = -1))
+
+-- The statement: on every input that problem.md allows, `coinChange` returns an answer.
+\func statement : \Type =>
+  \Pi (coins : Arr Int32) (amount : Int32) -> Input coins amount
+    -> \Sigma (result : Int32) (Solution.coinChange-returns coins amount result) (Answer coins amount result)

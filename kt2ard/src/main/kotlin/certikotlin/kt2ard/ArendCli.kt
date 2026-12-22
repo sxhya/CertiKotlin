@@ -1,6 +1,7 @@
 package certikotlin.kt2ard
 
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * Where the `arend` command-line typechecker is, for the sample harness and the tests.
@@ -36,4 +37,42 @@ object ArendCli {
     /** How to fix a missing CLI, for error messages. */
     const val HOW_TO_FIX = "Install the arend CLI and put it on the PATH, or pass -Parend=<path to arend>; " +
         "to run without checking the Arend output, pass -PskipArend."
+
+    /** The system property bounding one run of the CLI, in seconds, which Gradle sets from `-ParendTimeout`. */
+    const val TIMEOUT_PROPERTY = "certikotlin.arendTimeout"
+
+    /** How long one run may take before it counts as hung: [TIMEOUT_PROPERTY], else 300 seconds. */
+    val timeoutSeconds: Long
+        get() = System.getProperty(TIMEOUT_PROPERTY)?.toLongOrNull() ?: 300
+
+    /** Why a run that did not finish was stopped, for error messages. */
+    val timeoutMessage: String
+        get() = "Arend did not finish within $timeoutSeconds s and was stopped. A definition or proof probably makes it " +
+            "expand a sum of an unknown number and a large literal (kotlin-shared README, \"Evaluation\"); " +
+            "-ParendTimeout=<seconds> sets the limit."
+
+    /** The output of a run, and whether it finished within [timeoutSeconds]. */
+    class Run(val output: List<String>, val finished: Boolean)
+
+    /**
+     * Runs the CLI with [args]. Its output goes to a file, so that a run that prints a lot cannot block
+     * on a full pipe. A run that takes longer than [timeoutSeconds] is killed, with the JVM the `arend`
+     * script starts: Arend does not finish when a proof makes it expand a large literal, and a hung
+     * check should fail rather than hang the build.
+     */
+    fun run(cli: File, vararg args: String): Run {
+        val log = File.createTempFile("arend", ".log")
+        try {
+            val process = ProcessBuilder(listOf(cli.path) + args).redirectErrorStream(true).redirectOutput(log).start()
+            process.outputStream.close()
+            val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+            if (!finished) {
+                process.descendants().forEach { it.destroyForcibly() }
+                process.destroyForcibly().waitFor()
+            }
+            return Run(log.readLines(), finished)
+        } finally {
+            log.delete()
+        }
+    }
 }

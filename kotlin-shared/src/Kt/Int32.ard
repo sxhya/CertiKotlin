@@ -10,7 +10,11 @@
 -- | The `Int32` with signed value `-n`, for literals.
 \func neg32 (n : Nat) : Int32 => natSub 4294967296 (n Nat.mod 4294967296) Nat.mod 4294967296
 
-\func iadd (a b : Int32) : Int32 => (a Nat.+ b) Nat.mod 4294967296
+-- | `a + b` modulo 2^32, computed as `a - (-b)`. Not as `(a + b) mod 2^32`: in proofs `a` is unknown,
+-- and where `b` is a literal near 2^32 (the step `neg32 1` of a `downTo` loop, a negative constant)
+-- Arend's `Nat.+` expands the literal into that many `suc`s (README, "Evaluation"). `isub` and
+-- `ineg` only subtract, which Arend does without expanding.
+\func iadd (a b : Int32) : Int32 => isub a (ineg b)
 -- | `a - b` modulo 2^32, by cases on `b <= a` rather than as `(a + (2^32 - b)) mod 2^32`: with a
 -- known `b` and an unknown `a` (in proofs) the latter is a sum of a variable and a literal near
 -- 2^32, which Arend unfolds one `suc` at a time when it evaluates it.
@@ -70,8 +74,12 @@
 \func csub (a b : Char16) : Int32
   => if (leN b a) (natSub a b Nat.mod 4294967296) (natSub 4294967296 (natSub b a) Nat.mod 4294967296)
 
--- | `Char + Int` and `Char - Int` wrap modulo 2^16.
-\func cplus (c : Char16) (i : Int32) : Char16 => (c Nat.+ i) Nat.mod 65536
-\func cminus (c : Char16) (i : Int32) : Char16 => (c Nat.+ natSub 65536 (i Nat.mod 65536)) Nat.mod 65536
+-- | `Char + Int` and `Char - Int` wrap modulo 2^16. Both subtract, as `iadd` does: `c + i` is
+-- `c - (2^16 - i mod 2^16)`.
+\func cplus (c : Char16) (i : Int32) : Char16 => cminus.by c (natSub 65536 (i Nat.mod 65536))
+\func cminus (c : Char16) (i : Int32) : Char16 => by c (i Nat.mod 65536)
+  \where
+    -- | `c - k` modulo 2^16, for `k <= 2^16`, by cases on `k <= c` like `isub`.
+    \func by (c : Char16) (k : Nat) : Char16 => if (leN k c) (natSub c k Nat.mod 65536) (natSub 65536 (natSub k c) Nat.mod 65536)
 
 \func ccode (c : Char16) : Int32 => c Nat.mod 4294967296

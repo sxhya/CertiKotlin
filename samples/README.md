@@ -90,6 +90,13 @@ A JSON array of test cases:
   documented per-problem in `problem.md` if not obvious.
 - Include the worked examples from `problem.md` plus a handful of edge cases (empty/singleton
   input, duplicates, max-size-ish input, negative numbers, etc). Aim for 4-8 cases per problem.
+- `"arend": false` (optional, default `true`) makes a case JVM-only: the sample harness
+  (`./gradlew :kt2ard:checkSamples`) still runs it on the JVM and compares the result with
+  `expected`, and kt2ard still translates it, but `Tests.ard` gets no Arend test for it, and the
+  harness reports it (`ok: 6 cases translated, 1 JVM-only`). It is for inputs too large to evaluate
+  in Arend, where tests are proved by evaluation (see `kotlin-shared/README.md`, "Evaluation"):
+  007's `large-coin-values` runs about 25,000 loop iterations over a 6250-element array, more than
+  the harness's fuel of 1000 iterations per loop and deeper than the Arend CLI's default stack.
 
 ## Proofs
 

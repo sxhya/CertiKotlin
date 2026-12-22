@@ -1,0 +1,307 @@
+-- | Lemmas about `Kt.Trie`: what `tget` reads after `tset`, `tmap` and `tmapMaybe`.
+--
+-- A trie is described by its value at key 1 (`trie-root`) and its two subtries (`trie-child`): key
+-- `2k + b` of the trie is key `k` of the subtrie for bit `b`. `tget-1` and `tget-2` read through this
+-- description, and `tset-1-*` and `tset-2` say how `tset` changes it, so the lemmas below never unfold
+-- the definitions' own case analysis on `n mod 2`.
+\import Kt.Base
+\import Kt.Trie
+\import Kt.Lemmas
+\import Kt.Arith
+
+-- | `x` for bit 0, `y` for bit 1.
+\func bit-pick {A : \Type} (b : Fin 2) (x y : A) : A \elim b
+  | 0 => x
+  | 1 => y
+
+\func bit-pick-same {A : \Type} (b : Fin 2) (x : A) : bit-pick b x x = x \elim b
+  | 0 => idp
+  | 1 => idp
+
+\func trie-root {A : \Type} (t : Trie A) : Maybe A \elim t
+  | leaf => nothing
+  | branch v _ _ => v
+
+\func trie-child {A : \Type} (t : Trie A) (b : Fin 2) : Trie A \elim t
+  | leaf => leaf
+  | branch _ l r => bit-pick b l r
+
+\func tnode-root {A : \Type} (v : Maybe A) (l r : Trie A) : trie-root (tnode v l r) = v \elim l, r
+  | leaf, leaf => idp
+  | leaf, branch _ _ _ => idp
+  | branch _ _ _, leaf => idp
+  | branch _ _ _, branch _ _ _ => idp
+
+\func tnode-child {A : \Type} (v : Maybe A) (l r : Trie A) (b : Fin 2) : trie-child (tnode v l r) b = bit-pick b l r \elim l, r
+  | leaf, leaf => idp
+  | leaf, branch _ _ _ => idp
+  | branch _ _ _, leaf => idp
+  | branch _ _ _, branch _ _ _ => idp
+
+\func tget-tnode {A : \Type} (v : Maybe A) (l r : Trie A) (n : Nat) : tget (tnode v l r) n = tget (branch v l r) n \elim l, r
+  | leaf, leaf => idp
+  | leaf, branch _ _ _ => idp
+  | branch _ _ _, leaf => idp
+  | branch _ _ _, branch _ _ _ => idp
+
+\func tget-tforce {A : \Type} (t : Trie A) (n : Nat) : tget (tforce t) n = tget t n \elim t
+  | leaf => idp
+  | branch _ _ _ => idp
+
+-- Reading
+
+\func tget-1 {A : \Type} (t : Trie A) : tget t 1 = trie-root t \elim t
+  | leaf => idp
+  | branch _ _ _ => idp
+
+\func tget-2 {A : \Type} (t : Trie A) (n : Nat)
+  : tget t (suc (suc n)) = tget (trie-child t (suc (suc n) Nat.mod 2)) (suc (suc n) Nat.div 2) \elim t
+  | leaf => idp
+  | branch v l r => tget-2.at l r n (suc (suc n) Nat.mod 2)
+  \where
+    \func at {A : \Type} (l r : Trie A) (n : Nat) (b : Fin 2)
+      : (\case b \with { | 0 => tget l (suc (suc n) Nat.div 2) | _ => tget r (suc (suc n) Nat.div 2) })
+        = tget (bit-pick b l r) (suc (suc n) Nat.div 2) \elim b
+      | 0 => idp
+      | 1 => idp
+
+-- Writing
+
+-- | `tnode v l r` with the subtrie for bit `b` changed by `f`.
+\func trie-upd {A : \Type} (b : Fin 2) (v : Maybe A) (l r : Trie A) (f : Trie A -> Trie A) : Trie A \elim b
+  | 0 => tnode v (f l) r
+  | 1 => tnode v l (f r)
+
+\func trie-upd-root {A : \Type} (b : Fin 2) (v : Maybe A) (l r : Trie A) (f : Trie A -> Trie A) : trie-root (trie-upd b v l r f) = v \elim b
+  | 0 => tnode-root v (f l) r
+  | 1 => tnode-root v l (f r)
+
+-- | Reading key `k` of the subtrie for bit `c` after changing the one for bit `b`.
+\func trie-upd-get {A : \Type} (b c : Fin 2) (v : Maybe A) (l r : Trie A) (f : Trie A -> Trie A) (k : Nat)
+  (same : b = {Nat} c -> tget (f (bit-pick b l r)) k = tget (bit-pick b l r) k)
+  : tget (trie-child (trie-upd b v l r f) c) k = tget (bit-pick c l r) k \elim b, c
+  | 0, 0 => pmap (\lam s => tget s k) (tnode-child v (f l) r 0) *> same idp
+  | 0, 1 => pmap (\lam s => tget s k) (tnode-child v (f l) r 1)
+  | 1, 0 => pmap (\lam s => tget s k) (tnode-child v l (f r) 0)
+  | 1, 1 => pmap (\lam s => tget s k) (tnode-child v l (f r) 1) *> same idp
+
+\func trie-upd-get-same {A : \Type} (b : Fin 2) (v : Maybe A) (l r : Trie A) (f : Trie A -> Trie A) (k : Nat)
+  : tget (trie-child (trie-upd b v l r f) b) k = tget (f (bit-pick b l r)) k \elim b
+  | 0 => pmap (\lam s => tget s k) (tnode-child v (f l) r 0)
+  | 1 => pmap (\lam s => tget s k) (tnode-child v l (f r) 1)
+
+\func trie-child-pick {A : \Type} (t : Trie A) (b : Fin 2) : trie-child t b = bit-pick b (trie-child t 0) (trie-child t 1) \elim t, b
+  | leaf, 0 => idp
+  | leaf, 1 => idp
+  | branch _ _ _, 0 => idp
+  | branch _ _ _, 1 => idp
+
+\func tset-1-root {A : \Type} (d : Nat) (t : Trie A) (x : A) : trie-root (tset' (suc d) t 1 x) = just x \elim t
+  | leaf => idp
+  | branch _ l r => tnode-root (just x) l r
+
+\func tset-1-child {A : \Type} (d : Nat) (t : Trie A) (x : A) (b : Fin 2) : trie-child (tset' (suc d) t 1 x) b = trie-child t b \elim t
+  | leaf => bit-pick-same b leaf
+  | branch _ l r => tnode-child (just x) l r b
+
+\func tset-2 {A : \Type} (d : Nat) (t : Trie A) (n : Nat) (x : A)
+  : tset' (suc d) t (suc (suc n)) x
+    = trie-upd (suc (suc n) Nat.mod 2) (trie-root t) (trie-child t 0) (trie-child t 1) (\lam s => tset' d s (suc (suc n) Nat.div 2) x) \elim t
+  | leaf => tset-2.on-leaf d n x (suc (suc n) Nat.mod 2)
+  | branch v l r => tset-2.on-branch d v l r n x (suc (suc n) Nat.mod 2)
+  \where {
+    \func on-leaf {A : \Type} (d n : Nat) (x : A) (b : Fin 2)
+      : (\case b \with {
+          | 0 => tnode nothing (tset' d leaf (suc (suc n) Nat.div 2) x) leaf
+          | _ => tnode nothing leaf (tset' d leaf (suc (suc n) Nat.div 2) x)
+        }) = trie-upd b nothing leaf leaf (\lam s => tset' d s (suc (suc n) Nat.div 2) x) \elim b
+      | 0 => idp
+      | 1 => idp
+
+    \func on-branch {A : \Type} (d : Nat) (v : Maybe A) (l r : Trie A) (n : Nat) (x : A) (b : Fin 2)
+      : (\case b \with {
+          | 0 => tnode v (tset' d l (suc (suc n) Nat.div 2) x) r
+          | _ => tnode v l (tset' d r (suc (suc n) Nat.div 2) x)
+        }) = trie-upd b v l r (\lam s => tset' d s (suc (suc n) Nat.div 2) x) \elim b
+      | 0 => idp
+      | 1 => idp
+  }
+
+-- Keys
+
+\func mod2-lt (n : Nat) : ltN (n Nat.mod 2) 2 = true => fin-lt (n Nat.mod 2)
+
+-- | A key of at least 2 has a positive key in its subtrie.
+\func div2-pos (n : Nat) : ltN 0 (suc (suc n) Nat.div 2) = true
+  => ltN-cases 0 (suc (suc n) Nat.div 2) (\lam lt => lt) (\lam ge =>
+       \let | m => suc (suc n)
+            | dm : 2 Nat.* (m Nat.div 2) Nat.+ (m Nat.mod 2) = m => Nat.divModProp m 2
+            | d0 : m Nat.div 2 = 0 => leN-0-eq ge
+            | eq : m Nat.mod 2 = {Nat} m => transport (\lam z => 2 Nat.* z Nat.+ (m Nat.mod 2) = m) d0 dm
+       \in absurd (false/=true (transport (\lam z => ltN z 2 = true) eq (mod2-lt m))))
+
+-- | Keys with the same bit and the same key in the subtrie are equal.
+\func div2-ne {n m : Nat} (ne : eqN n m = false) (pm : n Nat.mod 2 = {Nat} m Nat.mod 2) : eqN (n Nat.div 2) (m Nat.div 2) = false
+  => \case eqN (n Nat.div 2) (m Nat.div 2) \as e, idp : eqN (n Nat.div 2) (m Nat.div 2) = e \with {
+    | true, q =>
+      \let nm : n = m => inv (Nat.divModProp n 2) *> pmap2 (\lam a b => 2 Nat.* a Nat.+ b) (eqN-eq q) pm *> Nat.divModProp m 2
+      \in absurd (false/=true (inv ne *> transport (\lam z => eqN n z = true) nm (eqN-refl {n})))
+    | false, q => q
+  }
+
+\func div2-mono {a b : Nat} (h : leN a b = true) : leN (a Nat.div 2) (b Nat.div 2) = true
+  => ltN-cases (b Nat.div 2) (a Nat.div 2)
+       (\lam lt =>
+         \let | dma : 2 Nat.* (a Nat.div 2) Nat.+ (a Nat.mod 2) = a => Nat.divModProp a 2
+              | dmb : 2 Nat.* (b Nat.div 2) Nat.+ (b Nat.mod 2) = b => Nat.divModProp b 2
+              | scaled : leN (2 Nat.* (b Nat.div 2) Nat.+ 2) (2 Nat.* (a Nat.div 2)) = true => leN-mul-r (ltN-to-leN lt)
+              | b< : ltN b (2 Nat.* (b Nat.div 2) Nat.+ 2) = true
+                  => transport (\lam z => ltN z (2 Nat.* (b Nat.div 2) Nat.+ 2) = true) dmb
+                       (ltN-plus-left {2 Nat.* (b Nat.div 2)} {b Nat.mod 2} {2} (mod2-lt b))
+              | a>= : leN (2 Nat.* (b Nat.div 2) Nat.+ 2) a = true
+                  => leN-trans scaled (transport (\lam z => leN (2 Nat.* (a Nat.div 2)) z = true) dma (leN-plus-r {2 Nat.* (a Nat.div 2)} {a Nat.mod 2}))
+         \in absurd (false/=true (inv (leN-elim {a} {b} h) *> ltN-leN-trans b< a>=)))
+       (\lam ge => ge)
+
+-- | `tset' d` reaches key `n`: at most `d` halvings take it to 1 (`tset` uses `d = 64`).
+\func trie-fits (d n : Nat) : \Prop \elim d, n
+  | 0, 0 => \Sigma
+  | 0, suc _ => Empty
+  | suc _, 0 => \Sigma
+  | suc _, 1 => \Sigma
+  | suc d, suc (suc n) => trie-fits d (suc (suc n) Nat.div 2)
+  \where {
+    \func halve (d n : Nat) : Nat \elim d
+      | 0 => n
+      | suc d => halve d (n Nat.div 2)
+
+    \func halve-mono (d : Nat) {a b : Nat} (h : leN a b = true) : leN (halve d a) (halve d b) = true \elim d
+      | 0 => h
+      | suc d => halve-mono d (div2-mono h)
+
+    \func of-halve (d n : Nat) (h : leN (halve d n) 1 = true) : trie-fits (suc d) n \elim d
+      | 0 => \case \elim n, h \with {
+        | 0, _ => ()
+        | 1, _ => ()
+        | suc (suc n), h => absurd (false/=true (inv (leN-elim {suc (suc n)} {1} h) *> idp))
+      }
+      | suc d => \case \elim n, h \with {
+        | 0, _ => ()
+        | 1, _ => ()
+        | suc (suc n), h => of-halve d (suc (suc n) Nat.div 2) h
+      }
+  }
+
+-- | Every key up to 2^32 (an array index plus one, or a reference plus one) fits.
+\func trie-fits-64 {n : Nat} (h : leN n 4294967296 = true) : trie-fits 64 n
+  => trie-fits.of-halve 63 n (leN-trans {trie-fits.halve 63 n} {trie-fits.halve 63 4294967296} {1} (trie-fits.halve-mono 63 h) idp)
+
+-- | `tset` then `tget` at the same key.
+\func tget-tset-same {A : \Type} (d : Nat) (t : Trie A) (n : Nat) (x : A) (f : trie-fits d n) (p : ltN 0 n = true)
+  : tget (tset' d t n x) n = just x \elim d, n
+  | 0, 0 => absurd (false/=true p)
+  | 0, suc _ => absurd f
+  | suc d, 0 => absurd (false/=true p)
+  | suc d, 1 => tget-1 _ *> tset-1-root d t x
+  | suc d, suc (suc n) =>
+    tget-2 _ n
+      *> pmap (\lam s => tget (trie-child s (suc (suc n) Nat.mod 2)) (suc (suc n) Nat.div 2)) (tset-2 d t n x)
+      *> trie-upd-get-same _ _ _ _ _ _
+      *> tget-tset-same d _ (suc (suc n) Nat.div 2) x f (div2-pos n)
+
+-- | `tset` then `tget` at another key.
+\func tget-tset-other {A : \Type} (d : Nat) (t : Trie A) (n m : Nat) (x : A) (pn : ltN 0 n = true) (pm : ltN 0 m = true) (ne : eqN n m = false)
+  : tget (tset' d t n x) m = tget t m \elim d, n, m
+  | 0, _, _ => idp
+  | suc d, 0, _ => absurd (false/=true pn)
+  | suc d, suc _, 0 => absurd (false/=true pm)
+  | suc d, 1, 1 => absurd (false/=true (inv ne))
+  | suc d, 1, suc (suc m) =>
+    tget-2 _ m *> pmap (\lam s => tget s (suc (suc m) Nat.div 2)) (tset-1-child d t x (suc (suc m) Nat.mod 2)) *> inv (tget-2 t m)
+  | suc d, suc (suc n), 1 =>
+    tget-1 _ *> pmap trie-root (tset-2 d t n x) *> trie-upd-root _ _ _ _ _ *> inv (tget-1 t)
+  | suc d, suc (suc n), suc (suc m) =>
+    tget-2 _ m
+      *> pmap (\lam s => tget (trie-child s (suc (suc m) Nat.mod 2)) (suc (suc m) Nat.div 2)) (tset-2 d t n x)
+      *> trie-upd-get (suc (suc n) Nat.mod 2) (suc (suc m) Nat.mod 2) _ _ _ _ _
+           (\lam e => tget-tset-other d _ (suc (suc n) Nat.div 2) (suc (suc m) Nat.div 2) x (div2-pos n) (div2-pos m) (div2-ne {suc (suc n)} {suc (suc m)} ne e))
+      *> pmap (\lam s => tget s (suc (suc m) Nat.div 2)) (inv (trie-child-pick t (suc (suc m) Nat.mod 2)))
+      *> inv (tget-2 t m)
+
+-- Maps
+
+\func tget-tmap {A B : \Type} (f : A -> B) (t : Trie A) (n : Nat) : tget (tmap f t) n = Maybe.map f (tget t n) \elim t, n
+  | leaf, _ => idp
+  | branch v l r, 0 => tget-tnode _ _ _ 0
+  | branch v l r, 1 => tget-tnode _ _ _ 1
+  | branch v l r, suc (suc n) =>
+    tget-tnode _ _ _ _ *> tget-2 (branch (Maybe.map f v) (tmap f l) (tmap f r)) n
+      *> tget-tmap.on-pick (suc (suc n) Nat.mod 2) (tget-tmap f l (suc (suc n) Nat.div 2)) (tget-tmap f r (suc (suc n) Nat.div 2))
+      *> pmap (Maybe.map f) (inv (tget-2 (branch v l r) n))
+  \where
+    \func on-pick {A B : \Type} {f : A -> B} {l r : Trie A} {k : Nat} (b : Fin 2)
+      (hl : tget (tmap f l) k = Maybe.map f (tget l k)) (hr : tget (tmap f r) k = Maybe.map f (tget r k))
+      : tget (bit-pick b (tmap f l) (tmap f r)) k = Maybe.map f (tget (bit-pick b l r) k) \elim b
+      | 0 => hl
+      | 1 => hr
+
+-- | Every value stored in the trie satisfies `p`.
+\func trie-all {A : \Type} (p : A -> Bool) (t : Trie A) : Bool \elim t
+  | leaf => true
+  | branch v l r => maybe true p v and trie-all p l and trie-all p r
+
+\func trie-all-tnode {A : \Type} {p : A -> Bool} (v : Maybe A) (l r : Trie A)
+  (a : maybe true p v = true) (al : trie-all p l = true) (ar : trie-all p r = true) : trie-all p (tnode v l r) = true \elim l, r
+  | leaf, leaf => true-and (true-and a al) ar
+  | leaf, branch _ _ _ => true-and (true-and a al) ar
+  | branch _ _ _, leaf => true-and (true-and a al) ar
+  | branch _ _ _, branch _ _ _ => true-and (true-and a al) ar
+
+\func trie-all-root {A : \Type} {p : A -> Bool} (t : Trie A) (a : trie-all p t = true) : maybe true p (trie-root t) = true \elim t
+  | leaf => idp
+  | branch _ _ _ => (and-true (and-true a).1).1
+
+\func trie-all-child {A : \Type} {p : A -> Bool} (t : Trie A) (a : trie-all p t = true) (b : Fin 2) : trie-all p (trie-child t b) = true \elim t, b
+  | leaf, _ => idp
+  | branch _ _ _, 0 => (and-true (and-true a).1).2
+  | branch _ _ _, 1 => (and-true a).2
+
+\func trie-all-tset {A : \Type} {p : A -> Bool} (d : Nat) (t : Trie A) (n : Nat) (x : A) (px : p x = true) (a : trie-all p t = true)
+  : trie-all p (tset' d t n x) = true \elim d, n
+  | 0, _ => a
+  | suc d, 0 => \case \elim t, a \with {
+    | leaf, a => a
+    | branch _ _ _, a => a
+  }
+  | suc d, 1 => \case \elim t, a \with {
+    | leaf, _ => true-and (true-and px idp) idp
+    | branch _ l r, a => trie-all-tnode (just x) l r px (and-true (and-true a).1).2 (and-true a).2
+  }
+  | suc d, suc (suc n) => transport (\lam s => trie-all p s = true) (inv (tset-2 d t n x))
+      (trie-all-tset.upd (suc (suc n) Nat.mod 2) (trie-all-root t a) (trie-all-child t a 0) (trie-all-child t a 1)
+        (\lam s as => trie-all-tset d s (suc (suc n) Nat.div 2) x px as))
+  \where
+    \func upd {A : \Type} {p : A -> Bool} {v : Maybe A} {l r : Trie A} {f : Trie A -> Trie A} (b : Fin 2)
+      (av : maybe true p v = true) (al : trie-all p l = true) (ar : trie-all p r = true)
+      (hf : \Pi (s : Trie A) -> trie-all p s = true -> trie-all p (f s) = true)
+      : trie-all p (trie-upd b v l r f) = true \elim b
+      | 0 => trie-all-tnode v (f l) r av (hf l al) ar
+      | 1 => trie-all-tnode v l (f r) av al (hf r ar)
+
+\func trie-all-tforce {A : \Type} {p : A -> Bool} (t : Trie A) (a : trie-all p t = true) : trie-all p (tforce t) = true \elim t
+  | leaf => a
+  | branch _ _ _ => a
+
+-- | `tmapMaybe f` succeeds on a trie whose values `f` all maps to `just (g x)`, with `tmap g`.
+\func tmapMaybe-just {A B : \Type} {p : A -> Bool} (f : A -> Maybe B) (g : A -> B) (h : \Pi (x : A) -> p x = true -> f x = just (g x))
+  (t : Trie A) (a : trie-all p t = true) : tmapMaybe f t = just (tmap g t) \elim t
+  | leaf => idp
+  | branch v l r =>
+    pmap (\lam z => tmapMaybe.node z (tmapMaybe f l) (tmapMaybe f r)) (tmapMaybe-just.value h v (and-true (and-true a).1).1)
+      *> pmap (\lam z => tmapMaybe.node (just (Maybe.map g v)) z (tmapMaybe f r)) (tmapMaybe-just f g h l (and-true (and-true a).1).2)
+      *> pmap (\lam z => tmapMaybe.node (just (Maybe.map g v)) (just (tmap g l)) z) (tmapMaybe-just f g h r (and-true a).2)
+  \where
+    \func value {A B : \Type} {p : A -> Bool} {f : A -> Maybe B} {g : A -> B} (h : \Pi (x : A) -> p x = true -> f x = just (g x))
+      (v : Maybe A) (a : maybe true p v = true) : tmapMaybe.mapValue f v = just (Maybe.map g v) \elim v
+      | nothing => idp
+      | just x => pmap (Maybe.map just) (h x a)

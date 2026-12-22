@@ -62,11 +62,13 @@
 -- | `f` applied to every value, if it succeeds on all of them.
 \func tmapMaybe {A B : \Type} (f : A -> Maybe B) (t : Trie A) : Maybe (Trie B) \elim t
   | leaf => just leaf
-  | branch v l r => \case mapValue f v, tmapMaybe f l, tmapMaybe f r \with {
-    | just v', just l', just r' => just (tnode v' l' r')
-    | _, _, _ => nothing
-  }
-  \where
+  | branch v l r => node (mapValue f v) (tmapMaybe f l) (tmapMaybe f r)
+  \where {
     \func mapValue {A B : \Type} (f : A -> Maybe B) (v : Maybe A) : Maybe (Maybe B) \elim v
       | nothing => just nothing
       | just a => Maybe.map just (f a)
+
+    \func node {B : \Type} (v : Maybe (Maybe B)) (l r : Maybe (Trie B)) : Maybe (Trie B) \elim v, l, r
+      | just v', just l', just r' => just (tnode v' l' r')
+      | _, _, _ => nothing
+  }

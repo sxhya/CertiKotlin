@@ -10,14 +10,17 @@ arend-lib, `Bool`, `Maybe` and `Empty`, are copied into `Kt.Base`.
 | `Kt.Base` | `Bool`, `Maybe`, `Empty` (from arend-lib), `eqMaybe`, comparisons on `Nat` that compute natively |
 | `Kt.Int32` | `Int32 = Fin 2^32` (two's complement), `Char16 = Fin 2^16`, with Kotlin's arithmetic: wraparound, truncating `/`, remainder with the dividend's sign |
 | `Kt.Trie` | persistent maps from `Nat` keys, the storage behind the heap, every object and array values |
-| `Kt.Pure` | computations without a heap: `Exn`, `Reason`, the monad `Result` (`pureR`, `>>=R`, `throwR`, `failR`), and arrays as values, `Arr A` (`alen`, `nth`, `aGet`, `aSize`, `aNew`, `aOf`) |
-| `Kt.Heap` | `Val`, `Codec`, objects (instances and arrays), `Heap`, `Outcome`, the monad `KM A = Heap -> Outcome A`, field and array operations, and the passage to and from `Result`: `runLocal`, `liftR`, `freeze`, `thaw` |
+| `Kt.Pure` | computations without a heap: `Exn`, `Reason`, the monad `Result` (`pureR`, `>>=R`, `throwR`, `failR`), and arrays as values, `Arr A` (`alen`, `nth`, `aGet`, `aSize`, `aNew`, `aNewOf`, `aOf`) |
+| `Kt.Heap` | `Val`, `Codec`, objects (instances and arrays), `Heap`, `Outcome`, the monad `KM A = Heap -> Outcome A`, field and array operations (`newArray`, `newArrayOf`, `arrayOf`, `arrGet`, `arrSet`, `arrSize`), and the passage to and from `Result`: `runLocal`, `liftR`, `freeze`, `thaw` |
 | `Kt.Control` | `loop` (`while`), `forProgression` (`for` over `Int` ranges), `notNull` (`!!`), `smartCast`, `idiv`/`imod`, each also for `Result` with an `R` |
-| `Kt.Stdlib` | models of stdlib functions that are more than one primitive operation |
+| `Kt.Stdlib` | models of stdlib functions that are more than one primitive operation: `isEmpty`, `isNotEmpty`, `lastIndex` and `max()` (`arrMax`, and `aMax` on values) of arrays |
 | `Kt.Run` | `run` from the empty heap, `sameResult` for tests |
-| `Kt.Lemmas` | for proofs of contracts: paths (`pmap`, `transport`, `inv`, `*>`, from arend-lib), the steps through runs that kt2ard's generated proofs use (`ok-inj`, `bind-inv`, `if-true`/`if-false`, `getInt-step`, `getRef-step`, `smartCast-step`/`-known`, `notNull-step`/`-known`, `ok-end`, `ok-heap`, `heap-subst`, `bind-inline` for inlined calls, and for `Result` `bindR-inv`, `ifR-true`/`ifR-false`, `smartCastR-step`/`-known`, `notNullR-step`/`-known`, `okR-end`, `notOkR`, `bindR-inline`), the steps of termination proofs (`okR-leaf`, `okR-of`, `bindR-ok`, `ltN-below`), facts for measures (`ltN-suc`, `ltN-step`, `ltN-plus-l`, `ltN-plus-r`), booleans, transitivity of signed `<`, `allValues` |
-| `Kt.Arith` | arithmetic for proofs, all with natively computed comparisons: the order of `Nat` (`ltN`/`leN` lemmas), `natSub`, `natMax`/`natMin`, `Nat.mod`, what `iadd`, `isub`, `imul`, `imax`, `imin`, `ilt` and `toZ` compute on `Int32` values below 2^31 (`iadd-small`, `isub-neg`, ...), the specifications' integers on non-negative values (`pos-le`, `maxZ0-sub`, `minZ-pos`, `sumBelow-nat`), sums (`natSum`), and `between-nat` |
+| `Kt.Lemmas` | for proofs of contracts: paths (`pmap`, `transport`, `inv`, `*>`, from arend-lib), contradictions (`false/=true`, `suc/=0`), the steps through runs that kt2ard's generated proofs use (`ok-inj`, `bind-inv`, `if-true`/`if-false`, `getInt-step`, `getRef-step`, `smartCast-step`/`-known`, `notNull-step`/`-known`, `ok-end`, `ok-heap`, `heap-subst`, `bind-inline` for inlined calls, and for `Result` `bindR-inv`, `ifR-true`/`ifR-false`, `smartCastR-step`/`-known`, `notNullR-step`/`-known`, `okR-end`, `notOkR`, `bindR-inline`), the steps of termination proofs (`okR-leaf`, `okR-of`, `bindR-ok`, `ltN-below`), facts for measures (`ltN-suc`, `ltN-step`, `ltN-plus-l`, `ltN-plus-r`), booleans, transitivity of signed `<`, `allValues` |
+| `Kt.Arith` | arithmetic for proofs, all with natively computed comparisons: the order of `Nat` (`ltN`/`leN` lemmas, `ltN-suc-cases`), `natPred`, `natSub`, `natMax`/`natMin`, `if-then`/`if-else`, `Nat.mod`, `mod32` (a number as the `Int32` that stores it, as `arrSize` returns a length), what `iadd`, `isub`, `imul`, `imax`, `imin`, `ilt`, `igt` and `toZ` compute on `Int32` values below 2^31 (`iadd-small`, `isub-neg`, `imax-inc`, `toZ-small-val`, ...), the specifications' integers on non-negative values (`pos-le`, `maxZ0-sub`, `minZ-pos`, `sumBelow-nat`), sums (`natSum`, `natSum-bump`, `natSum-pos`), the largest value over a range (`maxBelow`), sequences of indices (`seqCons`), and `between-nat` |
 | `Kt.Loops` | total correctness of code without a heap: `Returns P m` (`m` returns a value satisfying `P`), steps through `if`, `>>=R` and in-bounds `aGet`, and induction for `while` loops (`loopR-returns`) and `for` loops (`forR-returns`) with an invariant and a measure |
+| `Kt.Tries` | what `tget` reads after `tset`, `tmap` and `tmapMaybe` (`tget-tset-same`, `tget-tset-other`, `tget-tmap`, `tmapMaybe-just`), described by a trie's root and children; `trie-fits-64` for keys up to 2^32; `trie-all` |
+| `Kt.Ring` | ring laws of `Nat` (`mul-comm`, `mul-assoc`, `mul-distrib-l`/`-r`, `mul-pos-l`) and of `*Z` (`mulZ-assoc`, `mulZ-comm`, `mulZ-one-l`/`-r`), uniqueness of division (`mod-unique`), products over ranges (`productBelow-append`, `productBelow-cons`), negative `Int32` values (`toZ-high`, `toZ-minus-one`, `between-pos` for `between 1 h`), and `toZ-imul`: Kotlin's `a * b` is the product of the signed values where that fits in an `Int` (`int32-range`) |
+| `Kt.Arrays` | total correctness of heap code: `Runs P m h` (`m` run from `h` returns a value and heap satisfying `P`), `runs-bind`, `runs-heap`, `runs-if-true`/`-false`, `runLocal-runs`, the array operations on a known object (`arrGet-at`, `arrSet-at`, `arrSize-at`, `newArray-at`, `newArrayOf-at`, `freeze-int`, and `arrMax-at` for `max()`, with its fold `maxFrom`), slots after `arrSet`, `thaw` and `IntArray(n) { v }` (`arr-cell-tset-same`/`-other`, `thaw-cell`, `newArrayOf-cell`), the heap of a tier 1 function with one array argument and one local array (`heap2`, `arrSet-heap2`, `newArrayOf-heap2`), and `forK-runs` for `for` loops, with `iadd-down`, the measure `downTo-left` and `downTo-bound-next` for `downTo 0`, and `until-bound-next` for `until` |
 | `Kt.Spec` | the vocabulary of specifications: reading arrays and fields from a heap, unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, `productBelow`), binary trees in the heap (`TreeAt`, `Reach`, `Child`), `Or` (from arend-lib) |
 
 `Kt.Base` also makes a `Bool` usable as a type, meaning "is `true`" (a `\use \coerce`), so that
@@ -55,6 +58,12 @@ memoises. Measured rules, which the library follows (`Kt.Trie` has the details):
 
 - Scalars (`Int32`, `Nat`, loop state) pass through `\strict` parameters. Without that, loop
   counters become thunk chains and loops are quadratic.
+- Array indices and the values stored in arrays are `\strict` too (`arrGet`, `arrSet`, `aGet`).
+  Element `i` is at trie key `suc i`, and `tget` gets stuck on `suc (isub i c) mod 2` when the
+  index is not a literal (`dp[i - coin]`): Arend computes `mod` only on literals. A value stored
+  unevaluated is evaluated again at every read, so a dynamic-programming table becomes a tree of
+  pending operations, exponential in its size (longest increasing subsequence on 8 elements took
+  25 s). `Kt.PureTest` checks both.
 - Recursive data (tries, the heap) never has `\strict` fields. Arend re-normalises strict fields
   recursively, so every heap update would cost the size of the heap. Instead, every constructor is
   built from already evaluated parts (`tnode`, `mkHeap`, `okH`), so an update costs its path length.
@@ -62,25 +71,44 @@ memoises. Measured rules, which the library follows (`Kt.Trie` has the details):
   numbers near 2^32 does not terminate in practice.
 - In proofs the arguments are unknown, and arithmetic on unknown numbers unfolds one `suc` at a time:
   signed `<` used to shift both sides by 2^31, and a proof that only had to unify a comparison ran
-  out of 8 GB. `ilt` now decides by the signs first and does no arithmetic on its arguments. The
-  same will matter for `iadd` and friends once proofs reason about arithmetic.
+  out of 8 GB. `ilt` now decides by the signs first and does no arithmetic on its arguments.
 
-- No sum of an unknown number and a large literal is ever formed: Arend compares and evaluates such
-  a sum by unfolding the literal one `suc` at a time, so `x + 4294967294` does not terminate.
-  `isub` and `csub` therefore compute `a - b` by cases on `b <= a` rather than as
-  `(a + (2^32 - b)) mod 2^32`, and proofs keep bounds such as `c * N` as variables until the end.
+- No definition forms a sum of an unknown number and a large literal. Arend's normaliser computes
+  `x + n`, for a literal `n` and an `x` that is not one, as `n` nested `suc`s around `x`, even when it
+  only needs the head (`NormalizeVisitor.normalizePlus`): `i + 4294967295` is four billion objects, and
+  the proof runs out of memory. Subtraction, `*`, `div` and `mod` do not expand their literals. So:
+  - `iadd` computes `a + b` as `isub a (ineg b)`. A `downTo` loop steps by `neg32 1`, and
+    `iadd i (neg32 1)` is then exactly `isub i 1`; a large constant such as `1000000007` is harmless.
+  - `isub`, `csub`, `cplus` and `cminus` compute by cases on `b <= a`, by subtraction only.
+  - The specifications' `<=Z` and `<Z` compare signs and then magnitudes (`le-by-sign`), so that a bound
+    such as `-2^31` in `between` is never added to an unknown value. `+Z` still adds magnitudes of the
+    same sign: a specification should not add a large constant to an unknown value.
+
+  When a proof itself has to mention such a sum (a modulus near 2^32), state the lemma for a variable
+  in its place and instantiate it with explicit implicit arguments, as `natSub-sub-sub` and
+  `iadd-small` do. Arend only compares terms without evaluating them when neither side has an
+  unsolved implicit argument, so give implicits explicitly, give intermediate equalities a type
+  (`\let e : T => ...`), and prefer a lemma about `iadd` to unfolding it. `Kt.SymbolicTest` checks the
+  definitions above on unknown arguments: each of its checks runs out of memory with the old ones.
 
 With these rules the sample tests take well under 100 ms each. Heap-heavy programs still grow
 superlinearly, at about 1 ms per heap operation at a thousand operations, so large inputs belong
-on the JVM.
+on the JVM. Evaluation also nests the CLI's Java stack with every loop iteration: with the default
+stack, a loop of a few hundred iterations (`KM` or `Result`) ends in a `StackOverflowError`.
+`JDK_JAVA_OPTIONS=-Xss1g arend ...` runs ten thousand iterations in under a second.
 
 ## Tests
 
 ```sh
 arend --no-daemon kotlin-shared -t Kt.Int32Test     # integer and char semantics against JVM results
 arend --no-daemon kotlin-shared -t Kt.PureTest      # arrays as values, private heaps, freeze/thaw
-./gradlew :kt2ard:testKotlinShared                  # both, as part of ./gradlew check
+arend --no-daemon kotlin-shared -t Kt.SymbolicTest  # proof-shaped checks on unknown arguments (no large sums)
+./gradlew :kt2ard:testKotlinShared                  # all three, as part of ./gradlew check
 ```
+
+Every run of the CLI from Gradle, kt2ard's tests and the sample harness is stopped after
+`-ParendTimeout` seconds (300 by default), so a check that makes Arend expand a large literal fails
+instead of hanging the build.
 
 The end-to-end tests are in kt2ard: `./gradlew :kt2ard:checkSamples`.
 

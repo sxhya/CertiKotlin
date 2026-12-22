@@ -37,6 +37,8 @@ import kotlin.system.exitProcess
  * 3. translates both files with kt2ard, with the problem's specification `Spec.ard` if it has one;
  * 4. writes `Tests.ard`, stating that each translated case evaluates to the JVM's result, and
  *    `Obligations.ard`, the statements and contracts that no proof in `samples/proofs` claims.
+ *    A case marked `"arend": false` in `tests.json` is JVM-only: it runs on the JVM and is
+ *    translated, but gets no test in `Tests.ard` (for inputs too large to evaluate in Arend).
  *
  * The Arend output is an Arend library that depends on `kotlin-shared`, generated into
  * `<out>/kt2ard-samples`. A copy is kept in the repository, `samples/kt2ard-samples`: proofs are
@@ -101,7 +103,8 @@ fun main(args: Array<String>) {
     // Arend checks the repository's copy, which proofs resolve; if it is stale there is nothing to check yet.
     val arendOk = !stale && runArend(
         library, proofs, report.mapNotNull { it.proofModule },
-        repoRoot = repoRoot, cases = report.sumOf { it.cases }, checks = writeChecks(File(out, "check"), report.flatMap { it.claims }),
+        repoRoot = repoRoot, cases = report.sumOf { it.cases }, jvmOnly = report.sumOf { it.jvmOnly },
+        checks = writeChecks(File(out, "check"), report.flatMap { it.claims }),
     )
     if (report.any { it.failed } || !arendOk || axioms.isNotEmpty()) exitProcess(1)
 }
@@ -182,9 +185,11 @@ private fun snapshot(library: File): Map<String, String> =
  * Typechecks the generated library, and then the given modules of the proof library, with the
  * `arend` CLI, if installed. Returns false if Arend reported errors, or a goal in a proof.
  */
-private fun runArend(library: File, proofs: File, proofModules: List<String>, repoRoot: File, cases: Int, checks: File?): Boolean {
+private fun runArend(
+    library: File, proofs: File, proofModules: List<String>, repoRoot: File, cases: Int, jvmOnly: Int, checks: File?,
+): Boolean {
     val proofsCommand = "arend -L ${repoRoot.path} -L ${library.parentFile.path} ${proofs.path}"
-    if (cases == 0) {
+    if (cases + jvmOnly == 0) {
         println("\nNo problem was translated, so there is no Arend output to check.")
         return true
     }
@@ -202,18 +207,22 @@ private fun runArend(library: File, proofs: File, proofModules: List<String>, re
     println("\nTypechecking ${library.path} with ${cli.path}...")
     val generated = arend(cli, "-L", repoRoot.path, library.path)
     if (!generated.ok) {
-        println("Arend reported ${generated.errors} error(s):")
+        println(generated.headline("Arend reported ${generated.errors} error(s):"))
         generated.printFrom("[ERROR]")
         return false
     }
-    println("Arend: all $cases test cases hold" + if (generated.goals > 0) "; ${generated.goals} obligations are open goals" else "")
+    println(
+        "Arend: all $cases test cases hold" +
+            (if (jvmOnly > 0) "; $jvmOnly JVM-only case(s) (\"arend\": false in tests.json) have no Arend test" else "") +
+            (if (generated.goals > 0) "; ${generated.goals} obligations are open goals" else ""),
+    )
     if (proofModules.isEmpty()) return true
 
     // Only the proofs of problems translated in this run: the others import modules that may be missing.
     println("Typechecking ${proofs.path} (${proofModules.joinToString()})...")
     val checked = arend(cli, "-L", repoRoot.path, "-L", library.parentFile.path, proofs.path, *proofModules.toTypedArray())
     if (!checked.ok || checked.goals > 0) {
-        println("Arend reported ${checked.errors} error(s) and ${checked.goals} goal(s) in the proofs (check with: $proofsCommand):")
+        println(checked.headline("Arend reported ${checked.errors} error(s) and ${checked.goals} goal(s) in the proofs (check with: $proofsCommand):"))
         checked.printFrom("[ERROR]", "[GOAL]")
         return false
     }
@@ -221,7 +230,7 @@ private fun runArend(library: File, proofs: File, proofModules: List<String>, re
     if (checks == null) return true
     val checked2 = arend(cli, "-L", repoRoot.path, "-L", library.parentFile.path, checks.path)
     if (!checked2.ok || checked2.goals > 0) {
-        println("A proof does not prove the obligation it claims (check with: arend -L ${repoRoot.path} -L ${library.parentFile.path} ${checks.path}):")
+        println(checked2.headline("A proof does not prove the obligation it claims (check with: arend -L ${repoRoot.path} -L ${library.parentFile.path} ${checks.path}):"))
         checked2.printFrom("[ERROR]", "[GOAL]")
         return false
     }
@@ -229,26 +238,27 @@ private fun runArend(library: File, proofs: File, proofModules: List<String>, re
     return true
 }
 
-private class ArendOutput(val lines: List<String>) {
+private class ArendOutput(val lines: List<String>, val finished: Boolean) {
     val errors = lines.count { "[ERROR]" in it }
     val goals = lines.count { "[GOAL]" in it }
-    val ok = errors == 0 && lines.any { it.startsWith("--- Done") }
+    val ok = finished && errors == 0 && lines.any { it.startsWith("--- Done") }
+
+    /** [failure], or why the run was stopped if it did not finish. */
+    fun headline(failure: String) = if (finished) failure else ArendCli.timeoutMessage
 
     fun printFrom(vararg markers: String) = lines.dropWhile { line -> markers.none { it in line } }.take(40).forEach(::println)
 }
 
-private fun arend(cli: File, vararg args: String): ArendOutput {
-    val process = ProcessBuilder(listOf(cli.path, "--no-daemon") + args).redirectErrorStream(true).start()
-    process.outputStream.close()
-    val output = process.inputStream.bufferedReader().readLines()
-    process.waitFor()
-    return ArendOutput(output)
-}
+private fun arend(cli: File, vararg args: String): ArendOutput =
+    ArendCli.run(cli, "--no-daemon", *args).let { ArendOutput(it.output, it.finished) }
 
 private class Report(
     val problem: String,
     val summary: String,
+    /** The cases that Arend checks. */
     val cases: Int = 0,
+    /** The cases that are translated but have no Arend test (`"arend": false`). */
+    val jvmOnly: Int = 0,
     val failed: Boolean = false,
     /** The problem's module in `samples/proofs`, if it has one and the problem was translated. */
     val proofModule: String? = null,
@@ -270,6 +280,9 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
         val entry = Entry.find(source) ?: return Report(name, "skipped: no entry point found")
         @Suppress("UNCHECKED_CAST")
         val tests = Json.parse(File(dir, "tests.json").readText()) as List<Map<String, Any?>>
+        val badFlag = tests.firstOrNull { it["arend"] != null && it["arend"] !is Boolean }
+        if (badFlag != null) return Report(name, "failed: tests.json: \"arend\" of ${badFlag["name"]} must be true or false", failed = true)
+        val jvmOnly = tests.count { it["arend"] == false }
         val harness = Harness(packageName, entry, tests).text()
         val kotlinDir = File(out, "kotlin/$name").apply { deleteRecursively(); mkdirs() }
         val harnessFile = File(kotlinDir, "Harness.kt").apply { writeText(harness) }
@@ -287,7 +300,8 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
             writeTests(entry, tests, results, result, arendSrc)
             val o = writeObligations(arendSrc)
             Report(
-                name, "ok: ${tests.size} cases translated${o.summary()}$jvmNote", cases = tests.size,
+                name, "ok: ${tests.size} cases translated${if (jvmOnly > 0) ", $jvmOnly JVM-only" else ""}${o.summary()}$jvmNote",
+                cases = tests.size - jvmOnly, jvmOnly = jvmOnly,
                 failed = mismatches.isNotEmpty(), proofModule = o.proofModule, claims = o.claims, packageDir = packageDir,
             )
         }
@@ -361,6 +375,10 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
             val harness = translated.modules.single { it.path == modulePath + "Harness" }
             tests.forEachIndexed { i, t ->
                 appendLine()
+                if (t["arend"] == false) {
+                    appendLine("-- ${t["name"]}: JVM-only (\"arend\": false in tests.json), so no Arend test")
+                    return@forEachIndexed
+                }
                 appendLine("-- ${t["name"]}")
                 val eq = arendEquality(entry.resultType())
                 val call = "case${i + 1} $FUEL"

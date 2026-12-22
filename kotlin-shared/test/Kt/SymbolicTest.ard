@@ -1,0 +1,24 @@
+-- | Checks on unknown arguments, shaped like the steps of proofs about generated code. Each one
+-- compares terms that a definition could turn into a sum of an unknown number and a large literal,
+-- which Arend expands into that many `suc`s (README, "Evaluation"). With the current definitions they
+-- typecheck at once; if a definition forms such a sum again they stop finishing, and
+-- `./gradlew :kt2ard:testKotlinShared` fails on its timeout instead.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Spec
+
+-- `for (i in a downTo b)` steps by `neg32 1`: the step is a subtraction.
+\func downTo-step (i : Int32) : iadd i (neg32 1) = isub i 1 => idp
+
+-- Unifying a sum with a negative constant, and with a large positive one.
+\func add-negative (i : Int32) : iadd i (neg32 1) = iadd i (neg32 1) => idp
+\func add-large (i : Int32) : iadd i 1000000007 = iadd i 1000000007 => idp
+\func sub-negative (i : Int32) : isub i (neg32 5) = isub i (neg32 5) => idp
+
+-- `c + (-1)` on a `Char`.
+\func char-plus-negative (c : Char16) : cplus c (neg32 1) = cminus c 1 => idp
+
+-- A specification's bound at the end of `Int`, with the number under the bound inferred.
+\func in-range (z : Int) : Bool => (neg 2147483648 <=Z z) and (z <=Z pos 2147483647)
+\func in-range-pos {n : Nat} (f : in-range (pos n) = true) : in-range (pos n) = true => f
+\func product-in-range (a b : Nat) (f : in-range (pos a *Z pos b) = true) : in-range (pos (a Nat.* b)) = true => in-range-pos f

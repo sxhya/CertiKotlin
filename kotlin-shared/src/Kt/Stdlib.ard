@@ -1,9 +1,53 @@
 -- | Models of Kotlin standard-library functions that are not single primitive operations.
 \import Kt.Base
 \import Kt.Int32
+\import Kt.Trie
 \import Kt.Pure
 \import Kt.Heap
 
 \func arrIsEmpty (r : Ref) : KM Bool => arrSize r >>= \lam n => pure (ieq n 0)
 \func arrIsNotEmpty (r : Ref) : KM Bool => arrSize r >>= \lam n => pure (not (ieq n 0))
 \func arrLastIndex (r : Ref) : KM Int32 => arrSize r >>= \lam n => pure (isub n 1)
+
+-- | `xs.max()` on an `IntArray`: `NoSuchElementException` if it is empty, else its largest element,
+-- computed as Kotlin does: `max = xs[0]`, then each further element that is larger replaces it. The
+-- branches go through named functions, as for the array operations of Kt.Heap, and the loop is
+-- structural on the number of elements left.
+\func aMax (xs : Arr Int32) : Result Int32 => sized xs (alen xs)
+  \where {
+    \func sized (xs : Arr Int32) (n : Nat) : Result Int32 \elim n
+      | 0 => rThrown NoSuchElementException
+      | suc n => rOk (from xs (nth xs 0) 1 n)
+
+    -- | The largest of `m` and elements `i, ..., i + c - 1`. The accumulator is `\strict`, so that
+    -- it is evaluated at each step rather than built up as a chain of `imax`s.
+    \func from (xs : Arr Int32) (\strict m : Int32) (\strict i : Nat) (c : Nat) : Int32 \elim c
+      | 0 => m
+      | suc c => from xs (imax m (nth xs i)) (suc i) c
+  }
+
+-- | `aMax` for an array in the heap. Its slots decode as `arrGet cInt` decodes them: a missing slot is
+-- the default of the array's kind, and a slot that does not hold an `Int` makes the result `badTag`.
+\func arrMax (r : Ref) : KM Int32 => \lam h => at (getObj h r) h
+  \where {
+    \func at (o : Maybe Obj) (h : Heap) : Outcome Int32 \elim o
+      | just (oArr k n es) => sized k es n h
+      | _ => unsupported dangling
+
+    \func sized (k : ArrKind) (es : Trie Val) (n : Nat) (h : Heap) : Outcome Int32 \elim n
+      | 0 => thrown NoSuchElementException h
+      | suc n => decoded (from k es (element k es 0) 1 n) h
+
+    -- | Element `i`, if it is an `Int`.
+    \func element (k : ArrKind) (es : Trie Val) (i : Nat) : Maybe Int32
+      => decInt (maybe (defaultVal k) (\lam v => v) (tget es (suc i)))
+
+    -- | The largest of `m` and elements `i, ..., i + c - 1`, if all of them are `Int`s.
+    \func from (k : ArrKind) (es : Trie Val) (\strict m : Maybe Int32) (\strict i : Nat) (c : Nat) : Maybe Int32 \elim c
+      | 0 => m
+      | suc c => from k es (larger m (element k es i)) (suc i) c
+
+    \func larger (a b : Maybe Int32) : Maybe Int32 \elim a, b
+      | just x, just y => just (imax x y)
+      | _, _ => nothing
+  }

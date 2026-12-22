@@ -30,6 +30,8 @@
 
 \func nothing/=just {A : \Type} {a : A} (p : nothing = just a) : Empty => false/=true (inv (pmap isNothing p))
 
+\func suc/=0 {x : Nat} (p : suc x = 0) : Empty => false/=true (pmap (\lam z => eqN z 0) p)
+
 -- Booleans
 
 \func and-true {a b : Bool} (p : a and b = true) : \Sigma (a = true) (b = true) \elim a, b

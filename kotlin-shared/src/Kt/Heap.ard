@@ -140,10 +140,36 @@
 
 -- Arrays
 
-\func newArray (k : ArrKind) (n : Int32) : KM Ref =>
-  \case isNeg n \with {
-    | true => throw NegativeArraySizeException
-    | false => alloc (oArr k n leaf)
+-- The array operations branch through named functions in their `\where` blocks, so that proofs can
+-- rewrite the value a branch depends on (as `aGetIf` in Kt.Pure).
+
+\func newArray (k : ArrKind) (n : Int32) : KM Ref => sized k n (isNeg n)
+  \where
+    \func sized (k : ArrKind) (n : Int32) (negative : Bool) : KM Ref \elim negative
+      | true => throw NegativeArraySizeException
+      | false => alloc (oArr k n leaf)
+
+-- | `IntArray(n) { v }` and friends, where kt2ard has checked that the initializer is total, pure
+-- and does not use the index, so that evaluating it once, after `n` and before the allocation, is
+-- the same as evaluating it for each element (and for none when `n` is 0 or negative): `n` elements,
+-- each `v`. A heap array reads a slot it does not store as the default of its kind, so every
+-- element is stored.
+\func newArrayOf (k : ArrKind) (\strict n : Int32) (\strict v : Val) : KM Ref => sized k n v (isNeg n)
+  \where {
+    \func sized (k : ArrKind) (n : Int32) (v : Val) (negative : Bool) : KM Ref \elim negative
+      | true => throw NegativeArraySizeException
+      | false => alloc (oArr k n (fill v 1 n leaf))
+
+    -- | `t` with `v` at keys `i, ..., i + c - 1`; `fill v 1 n leaf` holds `v` as elements
+    -- `0, ..., n - 1`. Each step is `fill v (suc i) c (tset t i v)`. Matching `t` evaluates the trie
+    -- of the previous step before the next one is built: building it from the innermost `tset`
+    -- outwards instead (`tset (filled v n) (suc n) v`, `tforce (tset t i x)` passed on unevaluated)
+    -- nests the normaliser's evaluation `n` deep, and the CLI's stack overflows at about 150
+    -- elements. This way 6250 elements take about two seconds.
+    \func fill (v : Val) (\strict i : Nat) (c : Nat) (t : Trie Val) : Trie Val \elim c, t
+      | 0, t => t
+      | suc c, leaf => fill v (suc i) c (tset leaf i v)
+      | suc c, branch a l r => fill v (suc i) c (tset (branch a l r) i v)
   }
 
 -- | `intArrayOf(...)` and friends: a new array with the given contents.
@@ -155,29 +181,40 @@
 
 -- | Bounds check: the unsigned representation of a negative index is at least 2^31, above every
 -- array length.
-\func arrGet {A : \Type} (c : Codec A) (r : Ref) (i : Int32) : KM A => \lam h => \case getObj h r \with {
-  | just (oArr k n es) => \case ltN i n \with {
-    | true => \case c.dec (maybe (defaultVal k) (\lam v => v) (tget es (suc i))) \with {
-      | just a => ok a h
-      | nothing => unsupported badTag
-    }
-    | false => thrown ArrayIndexOutOfBoundsException h
-  }
-  | _ => unsupported dangling
-}
+--
+-- The index, and in `arrSet` the value, are `\strict` (README, "Evaluation"). Element `i` is at
+-- trie key `suc i`, and with `i` unevaluated (`dp[i - coin]`) `tget` gets stuck on
+-- `suc (isub i coin) mod 2`: Arend computes `mod` only on literals. A value stored unevaluated is
+-- evaluated again at every read, so a table of partial results (`dp[i] = minOf(dp[i], dp[j] + 1)`)
+-- becomes a tree of pending operations, exponential in its size.
+\func arrGet {A : \Type} (c : Codec A) (r : Ref) (\strict i : Int32) : KM A => \lam h => at c i (getObj h r) h
+  \where {
+    \func at {A : \Type} (c : Codec A) (i : Int32) (o : Maybe Obj) (h : Heap) : Outcome A \elim o
+      | just (oArr k n es) => inBounds c i k es (ltN i n) h
+      | _ => unsupported dangling
 
-\func arrSet {A : \Type} (c : Codec A) (r : Ref) (i : Int32) (a : A) : KM (\Sigma) => \lam h => \case getObj h r \with {
-  | just (oArr k n es) => \case ltN i n \with {
-    | true => okH () (putObj h r (oArr k n (tset es (suc i) (c.enc a))))
-    | false => thrown ArrayIndexOutOfBoundsException h
+    \func inBounds {A : \Type} (c : Codec A) (i : Int32) (k : ArrKind) (es : Trie Val) (b : Bool) (h : Heap) : Outcome A \elim b
+      | true => decoded (c.dec (maybe (defaultVal k) (\lam v => v) (tget es (suc i)))) h
+      | false => thrown ArrayIndexOutOfBoundsException h
   }
-  | _ => unsupported dangling
-}
 
-\func arrSize (r : Ref) : KM Int32 => \lam h => \case getObj h r \with {
-  | just (oArr _ n _) => ok (n Nat.mod 4294967296) h
-  | _ => unsupported dangling
-}
+\func arrSet {A : \Type} (c : Codec A) (r : Ref) (\strict i : Int32) (\strict a : A) : KM (\Sigma) => \lam h => at c r i a (getObj h r) h
+  \where {
+    \func at {A : \Type} (c : Codec A) (r : Ref) (i : Int32) (a : A) (o : Maybe Obj) (h : Heap) : Outcome (\Sigma) \elim o
+      | just (oArr k n es) => inBounds c r i a k n es (ltN i n) h
+      | _ => unsupported dangling
+
+    \func inBounds {A : \Type} (c : Codec A) (r : Ref) (i : Int32) (a : A) (k : ArrKind) (n : Nat) (es : Trie Val) (b : Bool) (h : Heap)
+      : Outcome (\Sigma) \elim b
+      | true => okH () (putObj h r (oArr k n (tset es (suc i) (c.enc a))))
+      | false => thrown ArrayIndexOutOfBoundsException h
+  }
+
+\func arrSize (r : Ref) : KM Int32 => \lam h => at (getObj h r) h
+  \where
+    \func at (o : Maybe Obj) (h : Heap) : Outcome Int32 \elim o
+      | just (oArr _ n _) => ok (n Nat.mod 4294967296) h
+      | _ => unsupported dangling
 
 -- Between `KM` and `Result` (tiers, see Kt.Pure)
 
@@ -200,14 +237,38 @@
 }
 
 -- | The contents of a heap array, as a value. `d` must be what the array's kind stores by default.
-\func freeze {A : \Type} (c : Codec A) (d : A) (r : Ref) : KM (Arr A) => \lam h => \case getObj h r \with {
-  | just (oArr _ n es) => \case tmapMaybe c.dec es \with {
-    | just es' => ok (arr d n es') h
-    | nothing => unsupported badTag
-  }
-  | _ => unsupported dangling
-}
+\func freeze {A : \Type} (c : Codec A) (d : A) (r : Ref) : KM (Arr A) => \lam h => at c d (getObj h r) h
+  \where {
+    \func at {A : \Type} (c : Codec A) (d : A) (o : Maybe Obj) (h : Heap) : Outcome (Arr A) \elim o
+      | just (oArr _ n es) => decodedArr d n (tmapMaybe c.dec es) h
+      | _ => unsupported dangling
 
--- | A new heap array holding a value. `k` must be the kind whose default is the value's.
+    \func decodedArr {A : \Type} (d : A) (n : Nat) (m : Maybe (Trie A)) (h : Heap) : Outcome (Arr A) \elim m
+      | just es => ok (arr d n es) h
+      | nothing => unsupported badTag
+  }
+
+-- | A new heap array of kind `k` holding a value. A heap array reads a slot it does not store as
+-- the default of its kind, and a value reads a missing element as its own default `d`. When the two
+-- agree, as for every array Kotlin code builds, the elements are copied as they are; otherwise every
+-- element is stored, so that the heap array holds what `nth` reads.
 \func thaw {A : \Type} (c : Codec A) (k : ArrKind) (xs : Arr A) : KM Ref \elim xs
-  | arr _ n es => alloc (oArr k n (tmap c.enc es))
+  | arr d n es => alloc (oArr k n (elems c k d n es))
+  \where {
+    \func elems {A : \Type} (c : Codec A) (k : ArrKind) (d : A) (n : Nat) (es : Trie A) : Trie Val
+      => if (sameVal (c.enc d) (defaultVal k)) (tmap c.enc es) (stored c d n es)
+
+    -- | Elements `0, ..., n - 1` of the value, each stored.
+    \func stored {A : \Type} (c : Codec A) (d : A) (n : Nat) (es : Trie A) : Trie Val \elim n
+      | 0 => leaf
+      | suc n => tforce (tset (stored c d n es) (suc n) (c.enc (maybe d (\lam x => x) (tget es (suc n)))))
+
+    \func sameVal (a b : Val) : Bool \elim a, b
+      | vInt x, vInt y => eqN x y
+      | vChar x, vChar y => eqN x y
+      | vBool x, vBool y => beq x y
+      | vRef x, vRef y => eqN x y
+      | vNull, vNull => true
+      | vUnit, vUnit => true
+      | _, _ => false
+  }

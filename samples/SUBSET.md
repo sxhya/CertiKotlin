@@ -372,9 +372,10 @@ what makes specifications of tier 0 and 1 functions statements about values, wit
 **Corpus:** `TreeNode` is declared with `val` fields (section 1), which made `018`'s `deserialize`
 build each node with its children instead of assigning them after construction. `Solution` and
 `Codec` have no fields, so they are value classes too. Of the translatable problems, `005`, `009`,
-`016`, `017` and `030` are of tier 0; `004` and `019`'s `maxPathSum` are of tier 1; `019`'s `maxGain`,
-which changes its `best` argument, is of tier 2. Among the others, `012`, `024` and `025` change their
-input grid or board in place (tier 2), and `013` builds a mutable, cyclic graph of `Node`s.
+`016`, `017` and `030` are of tier 0; `004`, `006`, `007` and `019`'s `maxPathSum` are of tier 1;
+`019`'s `maxGain`, which changes its `best` argument, is of tier 2. Among the others, `012`, `024`
+and `025` change their input grid or board in place (tier 2), and `013` builds a mutable, cyclic
+graph of `Node`s.
 
 ### 13.8 Recursion depth
 
@@ -392,6 +393,33 @@ compiled.
 
 **Corpus:** recursion is as deep as the input tree in `016`–`020` and as deep as the search in
 `021`–`025`; `012`'s flood fill is as deep as an island is large.
+
+### 13.9 Array constructors with an initializer
+
+`IntArray(n) { init }`, `CharArray(n) { init }` and `BooleanArray(n) { init }` are in the subset.
+Kotlin evaluates `n`, allocates the array, throwing `NegativeArraySizeException` if `n` is negative,
+and then evaluates `init` once per element, in index order, with the index as its parameter.
+
+kt2ard translates the constructor when `init` does not use the index and is **total and pure**: it
+is built from constants, reads of local variables and parameters of type `Int`, `Char` or `Boolean`,
+comparisons and `==`, and operations that cannot throw or touch the heap (`+`, `-`, `*`, unary
+minus, `inc`/`dec`, `maxOf`/`minOf`, `max`/`min`, `coerceAtLeast`/`coerceAtMost`, `!`, `Char`
+arithmetic and `code`). Such an initializer has the same value for every element, and nothing can
+tell how often it was evaluated, so the translation evaluates it once, after `n` and before the
+allocation (also when `n` is 0 or negative, where Kotlin does not evaluate it at all). Any other
+initializer is reported as not supported: one that uses the index, divides (`/` and `%` throw on
+zero), reads an array, calls a user function, or contains an `if`, `when`, `&&` or `||`. It could
+throw, or have an effect, once per element.
+
+Two other array features of `006` and `007` translate without restrictions: `for (x in arr)` over a
+primitive array, which reads `arr[i]` when it gets to index `i` (so it sees a change to a later
+element made in the loop body), and `arr.max()` on an `IntArray`, which throws
+`NoSuchElementException` on an empty array.
+
+**Corpus:** `006` (`IntArray(nums.size) { 1 }`) and `007` (`IntArray(amount + 1) { amount + 1 }`)
+are of the translated form, and so is `008`'s `IntArray(word2.length + 1) { Int.MAX_VALUE }` (a
+constant). `027`'s `IntArray(nums1.size + nums2.size) { getNext() }` is not: `getNext` advances two
+cursors, so it has to be called once per element.
 
 ## Appendix: quick feature → problem lookup
 

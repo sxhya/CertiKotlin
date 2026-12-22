@@ -34,10 +34,6 @@
        (\lam q => pmap (\lam z => natSub z b) (natMax-eq-r (leN-of-ltN q)) *> natSub-self {b} *> inv (natSub-zero (leN-of-ltN q)))
        (\lam q => pmap (\lam z => natSub z b) (natMax-eq-l q))
 
-\func natSum-zero {n : Nat} {f : Nat -> Nat} (h : \Pi (i : Nat) -> ltN i n = true -> f i = 0) : natSum n f = 0 \elim n
-  | 0 => idp
-  | suc n => pmap2 (Nat.+) (natSum-zero (\lam i q => h i (ltN-step q))) (h n (ltN-suc n))
-
 -- | Changing a term that was 0 adds the new term to the sum.
 \func natSum-update {n j : Nat} {f g : Nat -> Nat} (jn : ltN j n = true)
   (same : \Pi (i : Nat) -> ltN i n = true -> eqN i j = false -> g i = f i) (fj : f j = 0)
@@ -132,11 +128,6 @@
 -- | `R i = max(h i, R (i + 1))` for `i < last`.
 \func R-step {height : Arr Int32} {i : Nat} (p : ltN i (last height) = true) : R height i = natMax (hN height i) (R height (suc i))
   => pmap (\lam d => mx d (\lam k => hN height (i Nat.+ k))) (natSub-suc-r p) *> mx-front
-  \where
-    \func natSub-suc-r {a b : Nat} (p : ltN b a = true) : natSub a b = suc (natSub a (suc b)) \elim a, b
-      | 0, b => absurd (false/=true (inv (ltN-0-right {b}) *> p))
-      | suc a, 0 => pmap suc (inv (natSub-0 {a}))
-      | suc a, suc b => natSub-suc-r {a} {b} p
 
 \func L-bound {height : Arr Int32} {C N : Nat} (B : Bars height C N) {i : Nat} (p : ltN i (alen height) = true) : leN (L height i) C = true
   => mx-le (\lam j q => B.1 j (leN-ltN-trans q p))
@@ -249,7 +240,7 @@
   : counted height l (natPred r) = counted height l r Nat.+ natSub (R height r) (hN height (natPred r))
   => \let | r0 : ltN 0 r = true => leN-ltN-trans {0} {l} {r} (leN-0 {l}) lr
           | j => natPred r
-          | sj : suc j = r => suc-pred r0
+          | sj : suc j = r => suc-natPred-pos r0
           | same (i : Nat) (q : eqN i j = false) : acc height l j i = acc height l r i
               => pmap (\lam c => if (leN i l or c) (wN height i) 0) (leN-pred-same r0 q)
      \in ltN-cases l j
@@ -275,9 +266,6 @@
              })
              *> inv (pmap (counted height l r Nat.+) (natSub-zero (transport (\lam z => leN (R height r) (hN height z) = true) leq Rl))))
   \where {
-    \func suc-pred {r : Nat} (p : ltN 0 r = true) : suc (natPred r) = r \elim r
-      | 0 => absurd (false/=true p)
-      | suc r => idp
     \func ltN-pred {a b : Nat} (p : ltN a b = true) : leN a (natPred b) = true \elim b
       | 0 => absurd (false/=true (inv (ltN-0-right {a}) *> p))
       | suc b => ltN-to-leN p
@@ -305,10 +293,6 @@
 \func or-elim {A B C : \Type} (o : Or A B) (f : A -> C) (g : B -> C) : C \elim o
   | inl a => f a
   | inr b => g b
-
-\func pred-le {b : Nat} : leN (natPred b) b = true \elim b
-  | 0 => leN-refl {0}
-  | suc b => leN-suc {b}
 
 \func imax-neg-left-nat {a b : Int32} (pa : isNeg a = true) (pb : isNeg b = false) : imax a b = {Nat} b
   => pmap {Int32} {Nat} (\lam z => z) (imax-neg-left pa pb)
@@ -379,7 +363,7 @@
          \let | hr<hl : ltN hr hl = true => ltN-of-not-leN (inv (ile-small hlS hrS) *> c)
               | r0 : ltN 0 r = true => leN-ltN-trans {0} {l} {r} (leN-0 {l}) lr
               | r1V : idec r = {Nat} natPred r => idec-small r0
-              | r1n : ltN (idec r) n = true => transport (\lam z => ltN z n = true) (inv r1V) (leN-ltN-trans pred-le rn)
+              | r1n : ltN (idec r) n = true => transport (\lam z => ltN z n = true) (inv r1V) (leN-ltN-trans natPred-le rn)
               | h1 => nth height (idec r)
               | h1V : h1 = {Nat} hN height (natPred r) => pmap {Nat} {Nat} (\lam z => nth height z) r1V
               | h1C : leN h1 C = true => B.1 (idec r) r1n
@@ -393,7 +377,7 @@
               | volV : iadd s.3 (imax (isub rm' h1) 0) = {Nat} counted height l (idec r)
                   => iadd-small (transport (\lam z => ltN z 4294967296 = true) (inv sum) (ltN-trans (total l (natPred r)) idp))
                      *> sum *> pmap (counted height l) (inv r1V)
-              | sj : suc (natPred r) = r => counted-right.suc-pred r0
+              | sj : suc (natPred r) = r => suc-natPred-pos r0
               | jl : ltN (natPred r) (last height) = true
                   => ltN-leN-trans (transport (\lam z => ltN (natPred r) z = true) sj (ltN-suc (natPred r))) (lt-last rn)
               | Rj : R height (natPred r) = natMax (hN height (natPred r)) (R height r)
