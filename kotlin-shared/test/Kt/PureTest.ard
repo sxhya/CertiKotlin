@@ -41,6 +41,13 @@
   runLocal (newArray kInt 2 >>= \lam r => arrSet cInt r 1 4 >>= \lam _ => freeze cInt 0 r >>= \lam a => liftR (sumFirstTwo a))
 \func lifted-ok : lifted = rOk 4 => idp
 
+-- `Array(n) { IntArray(m) { v } }` (`gNewOf`): `n` rows of `m` elements. A negative row length matters only if there is a row.
+\func grid-filled : (gNewOf {Int32} 7 3 2 >>=R (\lam g => aGet g 1 >>=R (\lam r => aGet r 2))) = rOk 7 => idp
+\func grid-row-end : isThrown (gNewOf {Int32} 7 3 2 >>=R (\lam g => aGet g 1 >>=R (\lam r => aGet r 3))) 1 = true => idp
+\func grid-no-rows : (gNewOf {Int32} 7 (neg32 1) 0 >>=R (\lam g => pureR (aSize g))) = rOk 0 => idp
+\func grid-negative-row : isThrown (gNewOf {Int32} 7 (neg32 1) 2) 9 = true => idp
+\func grid-negative : isThrown (gNewOf {Int32} 7 3 (neg32 1)) 9 = true => idp
+
 -- `IntArray(n) { v }` (`aNewOf`, `newArrayOf`): `n` elements, each `v`.
 \func filled : Result (Arr Int32) => aNewOf {Int32} 7 3
 \func filled-get : (filled >>=R (\lam a => aGet a 2)) = rOk 7 => idp

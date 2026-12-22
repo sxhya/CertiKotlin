@@ -321,9 +321,9 @@ Proposals for the translator and the proofs, after goal generation for loops and
    translator casts `node` again at every use, and each cast is a step in the generated proofs.
    Have it match once on `node` after the null check and use the payload from then on.
 2. **State passing, as Aeneas does.** Done for primitive arrays with one owner (kt2ard README,
-   "State passing"): 019 has no heap code any more, and is proved. Next, in this order: arrays of
-   arrays, whose rows must also be shown distinct (012, 024, 025), and an assumption about the input
-   where the array comes from outside; collections and `StringBuilder` (018, 022). Tier 1 functions
+   "State passing"), and for arrays of them, with an assumption about the input where one comes from
+   outside: 008, 012 and 019 have no heap code, and are proved. Next: objects with `var` fields of
+   these types (024), rows with a name (`g[i][j] += v`), and collections and `StringBuilder` (018, 020, 022). Tier 1 functions
    that fill their own arrays (004, 006, 007) could move to it too, which would replace the array
    models of `Kt.Models`, but their proofs are against today's goals.
 3. **A Hoare/WP layer over `KM`.** Triples with exceptional postconditions, like seL4's `validE`

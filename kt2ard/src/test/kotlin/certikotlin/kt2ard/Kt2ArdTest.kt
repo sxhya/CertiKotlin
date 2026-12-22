@@ -166,10 +166,10 @@ class Kt2ArdTest {
 
     @Test
     fun `reports a construct outside the subset at its position and writes nothing`() {
-        val (result, messages) = compile(kotlinFile("Strings.kt", "fun len(s: String): Int = s.length"))
+        val (result, messages) = compile(kotlinFile("Doubles.kt", "fun half(x: Double): Double = x / 2"))
 
         assertEquals(ExitCode.COMPILATION_ERROR, result.exitCode)
-        assertTrue(messages.any { "kt2ard: type kotlin.String is not in the subset yet" in it }, messages.joinToString("\n"))
+        assertTrue(messages.any { "kt2ard: type kotlin.Double is not in the subset yet" in it }, messages.joinToString("\n"))
         assertNoOutput()
     }
 
@@ -1310,6 +1310,168 @@ class Kt2ArdTest {
         assertNoOutput()
     }
 
+    private val grids = """
+        package demo.grids
+
+        private fun put(g: Array<IntArray>, i: Int, j: Int, v: Int): Int {
+            val old = g[i][j]
+            g[i][j] = v
+            return old
+        }
+
+        fun operands(): Int {
+            val g = Array(2) { IntArray(3) { 5 } }
+            return g[1][2] + put(g, 1, 2, 7) * 10 + g[1][2] * 100
+        }
+
+        fun separate(): Int {
+            val g = Array(3) { IntArray(2) }
+            g[0][1] = 4
+            g[2][1] = g[2][1] + 3
+            return g[0][1] * 100 + g[1][1] * 10 + g[2][1]
+        }
+
+        fun indexed(): Int {
+            val g = Array(2) { IntArray(2) }
+            g[0][0] = 1
+            g[g[0][0]][g[1][0] + 1] = g[0][0] + 8
+            return g[1][1] * 10 + g[0][0]
+        }
+
+        fun literal(): Int {
+            val g = arrayOf(intArrayOf(1, 2, 3), intArrayOf(4))
+            g[1][0] = g[0].size
+            return g[0][2] * 100 + g[1][0] * 10 + g[1].size
+        }
+
+        fun rowOutside(i: Int): Int {
+            val g = Array(2) { IntArray(2) }
+            g[i][0] = 1
+            return g[i][0]
+        }
+
+        fun columnOutside(j: Int): Int {
+            val g = Array(2) { IntArray(2) }
+            g[1][j] = 1
+            return g[1][j]
+        }
+
+        fun made(n: Int, m: Int): Int {
+            val g = Array(n) { IntArray(m) { 2 } }
+            return g.size
+        }
+
+        fun sumOf(g: Array<IntArray>): Int {
+            var s = 0
+            for (i in g.indices) for (x in g[i]) s += x
+            return s
+        }
+
+        fun total(): Int = sumOf(arrayOf(intArrayOf(1, 2), intArrayOf(), intArrayOf(30)))
+
+        fun chars(s: String, t: String): Int {
+            var n = 0
+            for (i in s.indices) if (i < t.length && s[i] == t[i]) n++
+            return n
+        }
+
+        fun same(s: String): Boolean = s == "ab"
+        fun middle(s: String, a: Int, b: Int): Int = s.substring(a, b).length
+        fun charAt(s: String, i: Int): Char = s[i]
+        fun empty(s: String): Boolean = s.isEmpty()
+        fun word(): Int = chars("abcd", "abxd") * 10 + "xyz".length
+    """
+
+    /** The expected values are those of the JVM. */
+    @Test
+    fun `translates arrays of primitive arrays and strings as values`() {
+        val (result, messages) = compile(kotlinFile("src/demo/Grids.kt", grids))
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
+        assertTrue("KM" !in text && "runLocal" !in text, text)
+        val arend = arendCli()
+        out.resolve("demo/grids/Check.ard").writeText(
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Pure
+            \import Kt.Run
+            \import Kt.Strings
+            \import demo.grids.Grids
+
+            \func hello : KString => 104 :: 101 :: 108 :: 108 :: 111 :: nil
+            \func abc : KString => 97 :: 98 :: 99 :: nil
+            \func ok0 : sameResult ieq (operands 100) (rOk 755) = true => idp
+            \func ok1 : sameResult ieq (separate 100) (rOk 403) = true => idp
+            \func ok2 : sameResult ieq (indexed 100) (rOk 91) = true => idp
+            \func ok3 : sameResult ieq (literal 100) (rOk 331) = true => idp
+            \func ok4 : sameResult ieq (rowOutside 100 1) (rOk 1) = true => idp
+            \func ok5 : sameResult ieq (columnOutside 100 1) (rOk 1) = true => idp
+            \func ok6 : sameResult ieq (made 100 3 0) (rOk 3) = true => idp
+            \func ok7 : sameResult ieq (made 100 0 (neg32 1)) (rOk 0) = true => idp
+            \func ok8 : sameResult ieq (total 100) (rOk 33) = true => idp
+            \func ok9 : sameResult ieq (middle 100 hello 1 3) (rOk 2) = true => idp
+            \func ok10 : sameResult ieq (middle 100 abc 3 3) (rOk 0) = true => idp
+            \func ok11 : sameResult ieq (word 100) (rOk 33) = true => idp
+            \func bad0 : sameResult ieq (rowOutside 100 2) (rThrown ArrayIndexOutOfBoundsException) = true => idp
+            \func bad1 : sameResult ieq (rowOutside 100 (neg32 1)) (rThrown ArrayIndexOutOfBoundsException) = true => idp
+            \func bad2 : sameResult ieq (columnOutside 100 2) (rThrown ArrayIndexOutOfBoundsException) = true => idp
+            \func bad3 : sameResult ieq (made 100 2 (neg32 1)) (rThrown NegativeArraySizeException) = true => idp
+            \func bad4 : sameResult ieq (made 100 (neg32 1) (neg32 1)) (rThrown NegativeArraySizeException) = true => idp
+            \func bad5 : sameResult ieq (middle 100 hello 3 1) (rThrown StringIndexOutOfBoundsException) = true => idp
+            \func bad6 : sameResult ieq (middle 100 abc 0 4) (rThrown StringIndexOutOfBoundsException) = true => idp
+            \func char-ok : sameResult ceq (charAt 100 abc 2) (rOk 99) = true => idp
+            \func char-end : sameResult ceq (charAt 100 abc 3) (rThrown StringIndexOutOfBoundsException) = true => idp
+            \func char-negative : sameResult ceq (charAt 100 abc (neg32 1)) (rThrown StringIndexOutOfBoundsException) = true => idp
+            \func same-t : same 100 (97 :: 98 :: nil : KString) = rOk true => idp
+            \func same-f : same 100 abc = rOk false => idp
+            \func empty-t : empty 100 (nil : KString) = rOk true => idp
+            \func empty-f : empty 100 abc = rOk false => idp
+            """.trimIndent(),
+        )
+        assertArendAccepts(arend)
+    }
+
+    /** Without `\strict` parameters, call number 40 would compute `i` by 40 nested sums, each many times over. */
+    @Test
+    fun `a recursive call evaluates its arguments first`() {
+        val (result, messages) = compile(
+            kotlinFile("src/demo/Walk.kt", "package demo\n\nfun walk(i: Int, n: Int): Int = if (n == 0) i else walk(i + 1, n - 1)\n\nfun once(i: Int): Int = walk(i, 40)\n"),
+        )
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single().text
+        assertTrue("walk (fuel : Nat) (\\strict i : Int32) (\\strict n : Int32)" in text && "once (fuel : Nat) (i : Int32)" in text, text)
+        val arend = arendCli()
+        out.resolve("demo/Check.ard").writeText(
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Pure
+            \import Kt.Run
+            \import demo.Walk
+
+            \func walk-ok : sameResult ieq (once 100 2) (rOk 42) = true => idp
+            """.trimIndent(),
+        )
+        assertArendAccepts(arend)
+    }
+
+    /** A second name for a row would not see later writes, since rows are values. */
+    @Test
+    fun `rejects a changed array of arrays whose rows have another name`() {
+        for ((name, body) in mapOf(
+            "NamedRow" to "val g = Array(2) { IntArray(2) }; val row = g[0]; g[0][1] = 3; return row[1]",
+            "SameRowTwice" to "val r = IntArray(2); val g = arrayOf(r, r); g[0][1] = 3; return g[1][1]",
+            "RowPutTwice" to "val g = Array(2) { IntArray(2) }; g[0] = g[1]; g[0][1] = 3; return g[1][1]",
+            // The row is read before `put` changes it.
+            "ChangedInTheIndex" to "val g = Array(2) { IntArray(2) }; g[0][put(g)] = 3; return g[0][0]",
+        )) {
+            val source = "package demo\n\nprivate fun put(g: Array<IntArray>): Int { g[0][0] = 5; return 1 }\n\nfun f(): Int { $body }\n"
+            val (result, messages) = compile(kotlinFile("src/demo/$name.kt", source))
+            assertEquals(ExitCode.COMPILATION_ERROR, result.exitCode, name)
+            assertTrue(messages.any { "each array of arrays that changes must have one name" in it }, "$name: ${messages.joinToString("\n")}")
+        }
+        assertNoOutput()
+    }
+
     @Test
     fun `rejects === on nullable primitives, which compares boxes`() {
         val (result, messages) = compile(kotlinFile("Boxed.kt", "fun same(a: Int, b: Int?): Boolean = a === b"))
@@ -1328,7 +1490,7 @@ class Kt2ArdTest {
 
     @Test
     fun `translates the supported samples and reports the rest without crashing`() {
-        val supported = setOf("004", "005", "006", "007", "009", "016", "017", "019", "030")
+        val supported = setOf("004", "005", "006", "007", "008", "009", "012", "016", "017", "019", "030")
         val samples = File(System.getProperty("certikotlin.samples")).listFiles { d -> d.resolve("Solution.kt").isFile }!!.sorted()
         assertEquals(30, samples.size)
         for (dir in samples) {

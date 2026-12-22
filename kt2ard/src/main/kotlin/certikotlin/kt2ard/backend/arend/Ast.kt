@@ -113,6 +113,8 @@ data class AFunc(
     val clauses: List<Pair<String, AExpr>>,
     val body: AExpr? = null,
     val comment: List<String> = emptyList(),
+    /** The parameters that are evaluated before the call (`\strict`). */
+    val strict: Set<String> = emptySet(),
 ) : ADecl
 
 /**
@@ -131,7 +133,7 @@ class ArendPrinter {
 
     fun func(f: AFunc, indent: Int = 0) {
         for (c in f.comment) line("-- $c", indent)
-        val params = f.params.joinToString("") { (n, t) -> " ($n : ${inline(t)})" }
+        val params = f.params.joinToString("") { (n, t) -> " (${if (n in f.strict) "\\strict " else ""}$n : ${inline(t)})" }
         if (f.body != null) {
             line("\\func ${f.name}$params : ${inline(f.resultType)} =>", indent)
             block(f.body, indent + 1)

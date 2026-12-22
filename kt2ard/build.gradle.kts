@@ -109,6 +109,32 @@ tasks.register<JavaExec>("updateSamples") {
     outputs.upToDateWhen { false }
 }
 
+val arendExecutable = arendPath.orElse(providers.provider {
+    System.getenv("PATH").orEmpty().split(File.pathSeparator).map { File(it, "arend") }.firstOrNull { it.canExecute() }?.path ?: "arend"
+})
+
+// All modules of kotlin-shared: a run with `-t` reports only the errors of the test modules it names.
+val typecheckKotlinShared = tasks.register<Exec>("typecheckKotlinShared") {
+    group = "certikotlin"
+    description = "Typechecks every module of kotlin-shared with the arend CLI, within -ParendTimeout seconds."
+    onlyIf("-PskipArend was not given") { !skipArend.get() }
+    inputs.files(arendLibrary(kotlinSharedDir)).withPropertyName("kotlinShared")
+    val marker = layout.buildDirectory.file("kotlin-shared-checked")
+    outputs.file(marker).withPropertyName("marker")
+    executable = arendExecutable.get()
+    args("--no-daemon", kotlinSharedDir.asFile.path)
+    timeout = arendTimeout.map { Duration.ofSeconds(it) }
+    isIgnoreExitValue = true
+    standardOutput = ByteArrayOutputStream()
+    errorOutput = standardOutput
+    doLast {
+        val output = standardOutput.toString()
+        val failed = !output.contains("--- Done") || listOf("[ERROR]", "[GOAL]").any { it in output }
+        if (failed) throw GradleException("kotlin-shared does not typecheck:\n$output")
+        marker.get().asFile.writeText("ok\n")
+    }
+}
+
 // kotlin-shared's own tests: integer and char semantics against JVM results, arrays as values.
 tasks.register<Exec>("testKotlinShared") {
     group = "certikotlin"
@@ -117,10 +143,8 @@ tasks.register<Exec>("testKotlinShared") {
     inputs.files(arendLibrary(kotlinSharedDir)).withPropertyName("kotlinShared")
     val marker = layout.buildDirectory.file("kotlin-shared-tested")
     outputs.file(marker).withPropertyName("marker")
-    val arend = arendPath.orElse(providers.provider {
-        System.getenv("PATH").orEmpty().split(File.pathSeparator).map { File(it, "arend") }.firstOrNull { it.canExecute() }?.path ?: "arend"
-    })
-    executable = arend.get()
+    dependsOn(typecheckKotlinShared)
+    executable = arendExecutable.get()
     args("--no-daemon", kotlinSharedDir.asFile.path, "-t", "Kt.Int32Test", "Kt.PureTest", "Kt.StringsTest", "Kt.SymbolicTest")
     timeout = arendTimeout.map { Duration.ofSeconds(it) }
     isIgnoreExitValue = true

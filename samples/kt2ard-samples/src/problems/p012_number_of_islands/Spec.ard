@@ -1,0 +1,49 @@
+-- The specification of problem 012 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p012_number_of_islands.Solution
+
+-- A cell: its row and its column.
+\func Cell : \Set => \Sigma Nat Nat
+
+-- The cell `p` is in the grid and is land, '1' (character 49).
+\func Land (grid : Arr (Arr Char16)) (p : Cell) : \Type =>
+  \Sigma (ltN p.1 (alen grid) = true) (ltN p.2 (alen (nth grid p.1)) = true) (nth (nth grid p.1) p.2 = {Nat} 49)
+
+-- `q` is the next cell horizontally or vertically.
+\data Adjacent (p q : Cell)
+  | below (q.1 = suc p.1) (q.2 = p.2)
+  | above (p.1 = suc q.1) (q.2 = p.2)
+  | right (q.1 = p.1) (q.2 = suc p.2)
+  | left (q.1 = p.1) (p.2 = suc q.2)
+
+-- `p` and `q` are land of the same island: one gets from `p` to `q` over land, one adjacent cell at a time.
+\data Connected (grid : Arr (Arr Char16)) (p q : Cell)
+  | same (Land grid p) (p = q)
+  | via (r : Cell) (Land grid p) (Adjacent p r) (Connected grid r q)
+
+-- What problem.md guarantees of the input (Constraints): `m` rows of `n` cells, each '0' or '1'.
+\func Input (grid : Arr (Arr Char16)) : \Type =>
+  \Sigma (m n : Nat) (leN 1 m = true) (leN m 300 = true) (leN 1 n = true) (leN n 300 = true)
+         (alen grid = m)
+         (\Pi (i : Nat) -> ltN i m = true -> alen (nth grid i) = n)
+         (\Pi (i j : Nat) -> ltN i m = true -> ltN j n = true -> Or (nth (nth grid i) j = {Nat} 48) (nth (nth grid i) j = {Nat} 49))
+
+-- What problem.md asks of the answer `result`: the number of islands. There are `k` of them if one can
+-- choose `k` land cells, one of each island: every land cell is connected to a chosen one, and no two
+-- chosen ones are connected.
+\func Answer (grid : Arr (Arr Char16)) (result : Int32) : \Type =>
+  \Sigma (k : Nat) (toZ result = pos k) (chosen : Nat -> Cell)
+         (\Pi (x : Nat) -> ltN x k = true -> Land grid (chosen x))
+         (\Pi (p : Cell) -> Land grid p -> \Sigma (x : Nat) (ltN x k = true) (Connected grid (chosen x) p))
+         (\Pi (x y : Nat) -> ltN x k = true -> ltN y k = true -> Connected grid (chosen x) (chosen y) -> x = y)
+
+-- The statement: on every input that problem.md allows, `numIslands` returns an answer. It also leaves
+-- the grid changed (`after`), which problem.md does not speak of.
+\func statement : \Type =>
+  \Pi (grid : Arr (Arr Char16)) -> Input grid
+    -> \Sigma (result : Int32) (after : Arr (Arr Char16)) (Solution.numIslands-returns grid (result, after)) (Answer grid result)

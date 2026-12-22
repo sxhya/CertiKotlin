@@ -375,9 +375,10 @@ what makes specifications of tier 0 and 1 functions statements about values, wit
 build each node with its children instead of assigning them after construction. `Solution` and
 `Codec` have no fields, so they are value classes too. Of the translatable problems, `005`, `009`,
 `016`, `017` and `030` change nothing (tier 0); `019`'s `maxGain` changes its `best` argument, an array
-that only `maxPathSum` holds, so both are of tier 0 by state passing; `004`, `006` and `007` are of tier
-1. Among the others, `012`, `024`
-and `025` change their input grid or board in place (tier 2), and `013` builds a mutable, cyclic
+that only `maxPathSum` holds, so both are of tier 0 by state passing, as are `008`, which fills its own
+table, and `012`, whose `dfs` changes the grid; `004`, `006` and `007` are of tier
+1. Among the others, `024`
+and `025` change their input board in place, and `013` builds a mutable, cyclic
 graph of `Node`s.
 
 ### 13.8 Recursion depth
@@ -395,7 +396,8 @@ to 20,000 nodes, far below its largest; the exact depth depends on how much of t
 compiled.
 
 **Corpus:** recursion is as deep as the input tree in `016`–`020` and as deep as the search in
-`021`–`025`; `012`'s flood fill is as deep as an island is large.
+`021`–`025`; `012`'s flood fill is as deep as an island is large, up to 90,000
+calls within its constraints. Its proof, like the others, says nothing about the JVM's stack.
 
 ### 13.9 Array constructors with an initializer
 

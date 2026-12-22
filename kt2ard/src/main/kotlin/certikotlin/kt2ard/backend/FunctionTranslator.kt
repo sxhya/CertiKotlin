@@ -13,6 +13,7 @@ import certikotlin.kt2ard.backend.arend.PrimOp
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.IrStatement
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
+import org.jetbrains.kotlin.ir.declarations.IrFunction
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.declarations.IrValueDeclaration
 import org.jetbrains.kotlin.ir.declarations.IrValueParameter
@@ -194,9 +195,13 @@ class FunctionTranslator(
         }
         IrConstKind.Boolean -> Id(if (e.value as Boolean) "true" else "false")
         IrConstKind.Char -> Id("${(e.value as Char).code}")
+        IrConstKind.String -> stringConst(e.value as String)
         IrConstKind.Null -> Id("nothing")
         else -> throw Unsupported(e, "${e.kind} constants are not supported yet")
     }
+
+    /** A string by its UTF-16 code units: `(104 :: 105 :: nil : KString)`. The type keeps Arend from inferring a smaller element type. */
+    private fun stringConst(s: String): AExpr = Id((s.map { "${it.code}" } + "nil").joinToString(" :: ", "(", " : KString)"))
 
     /** A block's value is that of its last statement. */
     private fun block(e: IrContainerExpression, env: Env, k: ValueK): AExpr {
@@ -464,6 +469,11 @@ class FunctionTranslator(
                 if (mode == Mode.PURE) bindValue("size", AExpr.app("aSize", vs[0]), Rep.IntRep, env1, fromSize)
                 else bindEffect(AExpr.app("arrSize", vs[0]), env1, fromSize)
             }
+            Models.stringIndices -> args(call, env) { vs, env1 ->
+                bindValue("size", AExpr.app("sLength", vs[0]), Rep.IntRep, env1) { n, env2 ->
+                    k(Id("0"), AExpr.app("ilt", Id("0"), n), AExpr.app("isub", n, one), one, env2)
+                }
+            }
             else -> throw Unsupported(r, "for-loops over $sig are not supported yet")
         }
     }
@@ -507,7 +517,7 @@ class FunctionTranslator(
      * array (a parameter or a `val`, as every array that changes has).
      */
     private fun currentArray(e: IrExpression?, env: Env): AExpr? {
-        if (mode != Mode.PURE || e !is IrGetValue || types.arrayElement(e.type) == null) return null
+        if (mode != Mode.PURE || e !is IrGetValue || !types.isArray(e.type)) return null
         val root = arrayRoot(e.symbol.owner)
         if ((root as? IrVariable)?.isVar == true) return null
         return env.vars[root.symbol]
@@ -515,15 +525,39 @@ class FunctionTranslator(
 
     /** In pure code, the variable that stands for the array [v] holds ([Ownership.root]); otherwise [v]. */
     private fun arrayRoot(v: IrValueDeclaration): IrValueDeclaration =
-        if (mode == Mode.PURE && types.arrayElement(v.type) != null) Ownership.root(v) else v
+        if (mode == Mode.PURE && types.isArray(v.type)) Ownership.root(v) else v
 
     /** `a[i] = v` in pure code: `aSet a i v >>=R \lam a' => ...`, after which the variable `a` is `a'`. */
     private fun arrayWrite(e: IrCall, env: Env, k: ValueK): AExpr {
+        (e.arguments[0] as? IrCall)?.takeIf { Models.isRowRead(it.symbol.owner) }?.let { return rowWrite(e, it, env, k) }
         val array = (e.arguments[0] as? IrGetValue)?.symbol?.owner?.let(::arrayRoot)
             ?: throw Unsupported(e, "internal: a write to an array without a variable, in code without a heap")
         return args(e, env) { vs, env1 ->
             val name = names.fresh(array.name.asString())
             Bind(App(Id("aSet"), vs), name, k(AExpr.unit, env1.withVar(array.symbol, Id(name))), mode.bind)
+        }
+    }
+
+    /**
+     * `g[i][j] = v`: the row `g[i]` is read, `j` and `v` are evaluated, the row is changed, and the
+     * variable `g` stands for the array with the new row, `aPut g i row'`.
+     */
+    private fun rowWrite(e: IrCall, rowRead: IrCall, env: Env, k: ValueK): AExpr {
+        val grid = Ownership.holder(rowRead) ?: throw Unsupported(e, "internal: a write to a row of an array without a variable")
+        return args(rowRead, env) { (g, index), env1 ->
+            bindValue("i", index, Rep.IntRep, env1) { i, env2 ->
+                bindEffect(AExpr.app("aGet", g, i), env2) { row, env3 ->
+                    val params = e.symbol.owner.parameters
+                    fun value(n: Int, env4: Env, k4: ValueK) = expr(e.arguments[n]!!, env4) { v, env5 -> coerceK(v, e.arguments[n]!!.type, params[n].type, env5, k4) }
+                    value(1, env3) { j, env4 ->
+                        value(2, env4) { v, env5 ->
+                            bindEffect(AExpr.app("aSet", row, j, v), env5) { changed, env6 ->
+                                bindVar(grid, AExpr.app("aPut", env6.vars.getValue(grid.symbol), i, changed), env6) { env7 -> k(AExpr.unit, env7) }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -537,6 +571,8 @@ class FunctionTranslator(
             "kotlin.internal.ir.greater", "kotlin.internal.ir.greaterOrEqual" -> return comparison(e, fq, env, k)
         }
         Models.arrayLiterals[fq]?.let { (element, con) -> return arrayLiteral(e, element, con, env, k) }
+
+        if (fq == Models.GRID_LITERAL) types.gridElement(e.type)?.let { return gridLiteral(e, it, env, k) }
 
         if (mode == Mode.PURE && Models.isArraySet(callee)) return arrayWrite(e, env, k)
 
@@ -635,6 +671,7 @@ class FunctionTranslator(
             return args(e, env) { vs, env1 -> bindEffect(AExpr.Call(ref, Id(fuel), vs, constructor = true), env1, k) }
         }
         Models.arrayInits[Models.signature(ctor)]?.let { (element, con) -> return arrayInit(e, element, con, env, k) }
+        if (Models.signature(ctor) == Models.GRID_INIT) types.gridElement(e.type)?.let { return gridInit(e, it, env, k) }
         val model = Models.find(ctor, mode)
             ?: throw Unsupported(e, "constructor ${Models.signature(ctor)}: no model in kotlin-shared")
         return args(e, env) { vs, env1 ->
@@ -667,6 +704,48 @@ class FunctionTranslator(
     }
 
     /**
+     * `Array(n) { IntArray(m) { v } }` and friends, where `m` and `v` are as the value of an initializer
+     * must be ([initializerValue]): `gNewOf {Int32} v m n`. Kotlin allocates a new row for each index, so
+     * no two rows are the same array.
+     */
+    private fun gridInit(e: IrConstructorCall, element: ArrayElement, env: Env, k: ValueK): AExpr {
+        if (mode != Mode.PURE) rep(e.type)
+        val size = e.arguments[0] ?: throw Unsupported(e, "an array constructor without its size")
+        val lambda = (e.arguments[1] as? IrFunctionExpression)?.function
+        val ret = (lambda?.body as? IrBlockBody)?.statements?.singleOrNull() as? IrReturn
+        val row = ret?.value as? IrConstructorCall
+        val rowCtor = row?.symbol?.owner?.let(Models::signature)
+        if (lambda == null || row == null || ret.returnTargetSymbol != lambda.symbol || types.arrayElement(row.type) != element) {
+            throw Unsupported(e, "Array(size) { ... } is supported only with an initializer that allocates a row, such as IntArray(m) or IntArray(m) { v }")
+        }
+        val rowSize = totalValue(row, lambda, row.arguments[0]!!)
+        val value = if (rowCtor in Models.arrayInits) initializerValue(row, lambda) else null
+        val rep = element.elementRep!!
+        return expr(size, env) { n, env1 ->
+            coerceK(n, size.type, e.symbol.owner.parameters[0].type, env1) { cn, env2 ->
+                expr(rowSize, env2) { m, env3 ->
+                    val build = { v: AExpr, env4: Env -> bindEffect(App(Id("gNewOf"), listOf(Implicit(rep.type), v, m, cn)), env4, k) }
+                    if (value == null) build(rep.default, env3) else expr(value, env3, build)
+                }
+            }
+        }
+    }
+
+    /** `arrayOf(row, ...)` of primitive arrays, in code without a heap: `aOf {Arr Int32} (aOf ...) (row :: ... :: nil)`. */
+    private fun gridLiteral(e: IrCall, element: ArrayElement, env: Env, k: ValueK): AExpr {
+        rep(e.type)
+        val rows = (e.arguments.singleOrNull() as? IrVararg)?.elements.orEmpty()
+            .map { it as? IrExpression ?: throw Unsupported(e, "spread arguments are not supported") }
+        val rowRep = Rep.ArrRep(element)
+        fun go(i: Int, env1: Env, acc: List<AExpr>): AExpr {
+            if (i < rows.size) return expr(rows[i], env1) { v, env2 -> go(i + 1, env2, acc + v) }
+            val items = acc.map { ArendPrinter.inline(it) } + "nil"
+            return k(App(Id("aOf"), listOf(Implicit(rowRep.type), rowRep.default, Id(items.joinToString(" :: ", "(", ")")))), env1)
+        }
+        return go(0, env, emptyList())
+    }
+
+    /**
      * The value of the initializer `{ i -> v }` of an array constructor, which [arrayInit] evaluates
      * once instead of once per element. That is exact only if `v` does not use `i` and is total and
      * pure: built from constants, variables of type `Int`, `Char` or `Boolean` from outside the
@@ -675,7 +754,10 @@ class FunctionTranslator(
      * an array read, a call of a user function, a `when`) is rejected: it might throw or have an
      * effect once per element, or none at all when the size is 0.
      */
-    private fun initializerValue(e: IrConstructorCall): IrExpression {
+    private fun initializerValue(e: IrConstructorCall, outer: IrFunction? = null): IrExpression = totalValue(e, outer, null)
+
+    /** [initializerValue], or, with [value], that expression checked as if it were the value; it may not use the index of [outer] either. */
+    private fun totalValue(e: IrConstructorCall, outer: IrFunction?, value: IrExpression?): IrExpression {
         val array = e.type.classFqName?.shortName()?.asString() ?: "array"
         fun reject(at: IrElement, reason: String): Nothing = throw Unsupported(
             at,
@@ -683,19 +765,23 @@ class FunctionTranslator(
                 "have effects (constants, variables, comparisons, + - * and the like), so that evaluating it once is the " +
                 "same as evaluating it for each element: $reason",
         )
-        val lambda = (e.arguments.getOrNull(1) as? IrFunctionExpression)?.function ?: reject(e, "the initializer is not a lambda")
-        val ret = (lambda.body as? IrBlockBody)?.statements?.singleOrNull() as? IrReturn
-        if (ret == null || ret.returnTargetSymbol != lambda.symbol) reject(lambda, "the initializer is not a single expression")
+        val lambda = (e.arguments.getOrNull(1) as? IrFunctionExpression)?.function
+        val checked = value ?: run {
+            if (lambda == null) reject(e, "the initializer is not a lambda")
+            val ret = (lambda.body as? IrBlockBody)?.statements?.singleOrNull() as? IrReturn
+            if (ret == null || ret.returnTargetSymbol != lambda.symbol) reject(lambda, "the initializer is not a single expression")
+            ret.value
+        }
         fun check(v: IrExpression) {
             val type = v.type.classFqName?.asString()
-            if (v.type.isMarkedNullable() || type !in setOf("kotlin.Int", "kotlin.Char", "kotlin.Boolean")) {
+            if (v.type.isMarkedNullable() || type !in setOf("kotlin.Int", "kotlin.Char", "kotlin.Boolean", "kotlin.String")) {
                 reject(v, "it computes a value of type ${v.type.classFqName?.shortName() ?: "?"}${if (v.type.isMarkedNullable()) "?" else ""}")
             }
             when (v) {
                 is IrConst -> {}
                 is IrGetValue -> {
                     val owner = v.symbol.owner
-                    if (owner is IrValueParameter && owner.parent == lambda) reject(v, "it uses the index ${owner.name}")
+                    if (owner is IrValueParameter && (owner.parent == lambda || owner.parent == outer)) reject(v, "it uses the index ${owner.name}")
                 }
                 is IrCall -> {
                     val callee = v.symbol.owner
@@ -709,8 +795,8 @@ class FunctionTranslator(
                 else -> reject(v, "it contains ${v::class.simpleName?.removePrefix("Ir")?.removeSuffix("Impl")}")
             }
         }
-        check(ret.value)
-        return ret.value
+        check(checked)
+        return checked
     }
 
     private fun arrayLiteral(e: IrCall, element: ArrayElement, con: String, env: Env, k: ValueK): AExpr {
@@ -743,7 +829,7 @@ class FunctionTranslator(
         if (c != null && program.isValueClass(c)) {
             throw Unsupported(e, "== on ${c.name} compares references, and instances of value classes (SUBSET.md 13.7) have none")
         }
-        if (mode == Mode.PURE && types.arrayElement(t) != null) {
+        if (mode == Mode.PURE && types.isArray(t)) {
             throw Unsupported(e, "== on arrays compares references, and arrays are values in this function (it does not change them)")
         }
     }
@@ -798,6 +884,7 @@ class FunctionTranslator(
         Rep.IntRep -> Id("ieq")
         Rep.CharRep -> Id("ceq")
         Rep.BoolRep -> Id("beq")
+        Rep.StringRep -> Id("sEq")
         is Rep.RefRep -> when (rep.kind) {
             is RefKind.UserClass, is RefKind.Array -> Id("eqN")
         }

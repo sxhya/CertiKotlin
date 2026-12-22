@@ -1,0 +1,75 @@
+-- | Lemmas on grids, arrays of arrays that code without a heap passes along as values: element
+-- `g[a][b]` after `g[i][j] = v`, and steps of `Returns` proofs (Kt.Loops) over array writes, reads of
+-- characters and the allocation of a grid.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Trie
+\import Kt.Strings
+\import Kt.Spec
+\import Kt.Lemmas
+\import Kt.Models
+\import Kt.Arith
+\import Kt.Loops
+
+-- | Element `b` of row `a`.
+\func cell {A : \Type} (g : Arr (Arr A)) (a b : Nat) : A => nth (nth g a) b
+
+-- | `g[i][j] = v`, as kt2ard translates it: the row with its new element is put back into the grid.
+\func gset {A : \Type} (g : Arr (Arr A)) (i j : Nat) (v : A) : Arr (Arr A) => aset g i (aset (nth g i) j v)
+
+-- | A property of an element after `g[i][j] = v`: it is the new element or an old one.
+\func gset-cell {A : \Type} {P : A -> \Type} (g : Arr (Arr A)) (i j : Int32) (v : A) (a b : Nat)
+  (same : i = {Nat} a -> j = {Nat} b -> P v) (other : Or (eqN i a = false) (eqN j b = false) -> P (cell g a b)) : P (cell (gset g i j v) a b)
+  => transport (\lam r => P (nth r b)) (inv (nth-aset g i (aset (nth g i) j v) a))
+       (if-cases {_} {\lam r => P (nth r b)} (eqN i a) {aset (nth g i) j v} {nth g a}
+          (\lam p => transport P (inv (nth-aset (nth g i) j v b))
+            (if-cases {_} {P} (eqN j b) {v} {nth (nth g i) b} (\lam q => same (eqN-eq p) (eqN-eq q))
+               (\lam q => transport (\lam z => P (nth (nth g z) b)) (inv (eqN-eq p)) (other (inr q)))))
+          (\lam p => other (inl p)))
+
+-- | `g` has `m` rows of `n` elements.
+\func Shape {A : \Type} (g : Arr (Arr A)) (m n : Nat) : \Type => \Sigma (alen g = m) (\Pi (a : Nat) -> ltN a m = true -> alen (nth g a) = n)
+
+\func shape-gset {A : \Type} {g : Arr (Arr A)} {m n : Nat} (s : Shape g m n) (i j : Int32) (v : A) : Shape (gset g i j v) m n
+  => (alen-aset g i (aset (nth g i) j v) *> s.1,
+      \lam a am => transport (\lam r => alen r = n) (inv (nth-aset g i (aset (nth g i) j v) a))
+        (if-cases {_} {\lam r => alen r = n} (eqN i a) {aset (nth g i) j v} {nth g a}
+          (\lam p => alen-aset (nth g i) j v *> pmap (\lam z => alen (nth g z)) (eqN-eq p) *> s.2 a am) (\lam _ => s.2 a am)))
+
+-- | A row, and an element of a row, read in bounds.
+\func returns-row {A B : \Type} {P : B -> \Type} {g : Arr (Arr A)} {m n : Nat} (s : Shape g m n) {i : Int32} {k : Arr A -> Result B}
+  (q : ltN i m = true) (h : Returns P (k (nth g i))) : Returns P (aGet g i >>=R k)
+  => returns-aGet (transport (\lam z => ltN i z = true) (inv s.1) q) h
+
+\func returns-cell {A B : \Type} {P : B -> \Type} {g : Arr (Arr A)} {m n : Nat} (s : Shape g m n) {i j : Int32} {k : A -> Result B}
+  (q : ltN i m = true) (p : ltN j n = true) (h : Returns P (k (cell g i j))) : Returns P (aGet (nth g i) j >>=R k)
+  => returns-aGet {_} {_} {P} {nth g i} {j} (transport (\lam z => ltN j z = true) (inv (s.2 i q)) p) h
+
+-- | An array written in bounds.
+\func aSet-ok {A : \Type} {xs : Arr A} {i : Int32} {v : A} (q : ltN i (alen xs) = true) : aSet xs i v = rOk (aset xs i v)
+  => transport (\lam b => aSetIf xs i v b = rOk (aset xs i v)) (inv q) idp
+
+\func returns-aSet {A B : \Type} {P : B -> \Type} {xs : Arr A} {i : Int32} {v : A} {k : Arr A -> Result B}
+  (q : ltN i (alen xs) = true) (h : Returns P (k (aset xs i v))) : Returns P (aSet xs i v >>=R k)
+  => returns-bind (aSet-ok q) h
+
+-- | An element of row `i` written in bounds. The code goes on with the row; `gset g i j v` is the grid
+-- once the row is back in it.
+\func returns-set {A B : \Type} {P : B -> \Type} {g : Arr (Arr A)} {m n : Nat} (s : Shape g m n) {i j : Int32} {v : A} {k : Arr A -> Result B}
+  (q : ltN i m = true) (p : ltN j n = true) (h : Returns P (k (aset (nth g i) j v))) : Returns P (aSet (nth g i) j v >>=R k)
+  => returns-aSet {_} {_} {P} {nth g i} {j} (transport (\lam z => ltN j z = true) (inv (s.2 i q)) p) h
+
+-- | A character read in bounds.
+\func returns-sGet {B : \Type} {P : B -> \Type} {s : KString} {i : Int32} {k : Char16 -> Result B}
+  (q : ltN i s.len = true) (h : Returns P (k (sAt s i))) : Returns P (sGet s i >>=R k)
+  => returns-bind (transport (\lam b => sGetIf s i b = rOk (sAt s i)) (inv q) idp) h
+
+-- | `Array(n) { IntArray(m) { v } }` with `n > 0` and `m >= 0`.
+\func gNewOf-ok {A : \Type} {v : A} {m n : Int32} (pn : isNeg n = false) (n0 : ieq n 0 = false) (pm : isNeg m = false)
+  : gNewOf v m n = rOk (arr (arr v m leaf) n leaf)
+  => transport (\lam a => gNewOf.sized v m n a (ieq n 0) (isNeg m) = rOk (arr (arr v m leaf) n leaf)) (inv pn)
+       (transport (\lam a => gNewOf.sized v m n false a (isNeg m) = rOk (arr (arr v m leaf) n leaf)) (inv n0)
+         (transport (\lam a => gNewOf.sized v m n false false a = rOk (arr (arr v m leaf) n leaf)) (inv pm) idp))
+
+\func shape-new {A : \Type} {v : A} {m n : Nat} : Shape (arr (arr v m leaf) n leaf) n m => (idp, \lam _ _ => idp)

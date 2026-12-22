@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrMemberAccessExpression
 import org.jetbrains.kotlin.ir.declarations.name
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
+import org.jetbrains.kotlin.ir.types.classFqName
 import org.jetbrains.kotlin.ir.util.fileOrNull
 import org.jetbrains.kotlin.ir.util.isFakeOverride
 import org.jetbrains.kotlin.ir.util.parentClassOrNull
@@ -101,6 +102,17 @@ class ProgramInfo(module: IrModuleFragment) {
         Ownership.statePassing(this, Effects.tiers(this, arendNames.keys.filterIsInstance<IrSimpleFunction>()))
     }
 
+    /** The user functions that may call themselves, directly or through others. */
+    val recursive: Set<IrFunction> by lazy {
+        val callees = effects.keys.associateWith { f -> Ownership.calledFunctions(f.body).filter { it in effects } }
+        callees.keys.filterTo(mutableSetOf()) { f ->
+            val seen = mutableSetOf<IrFunction>()
+            val todo = ArrayDeque(callees.getValue(f))
+            while (todo.isNotEmpty()) todo.removeFirst().let { if (seen.add(it)) todo += callees.getValue(it) }
+            f in seen
+        }
+    }
+
     /** The parameters of [f] whose new values its translation returns with its result (state passing). */
     fun returnedParams(f: IrFunction): List<Int> = effects[f]?.returnedParams.orEmpty()
 
@@ -162,6 +174,24 @@ class ProgramInfo(module: IrModuleFragment) {
             }
         })
         return files.filter { it in found && it != file }
+    }
+
+    /** Whether [file]'s code works with strings, so that its module imports kotlin-shared's Kt.Strings. */
+    fun usesStrings(file: IrFile): Boolean {
+        var found = false
+        fun type(t: org.jetbrains.kotlin.ir.types.IrType) {
+            if (t.classFqName?.asString() == "kotlin.String") found = true
+        }
+        file.acceptVoid(object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) {
+                when (element) {
+                    is IrExpression -> type(element.type)
+                    is IrValueDeclaration -> type(element.type)
+                }
+                element.acceptChildrenVoid(this)
+            }
+        })
+        return found
     }
 
     fun modulePath(file: IrFile): List<String> =

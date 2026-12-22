@@ -30,6 +30,11 @@
   (e : m = rOk a) (h : Returns P (k a)) : Returns P (m >>=R k)
   => transport (\lam m' => Returns P (m' >>=R k)) (inv e) h
 
+-- | `m >>=R k` where `m` returns a value that satisfies `Q`, as a call does by its own lemma.
+\func returns-then {A B : \Type} {Q : A -> \Type} {P : B -> \Type} {m : Result A} {k : A -> Result B}
+  (h : Returns Q m) (next : \Pi (a : A) -> Q a -> Returns P (k a)) : Returns P (m >>=R k)
+  => returns-bind h.2 (next h.1 h.3)
+
 \func returns-if-true {A : \Type} {P : A -> \Type} {c : Bool} {X Y : Result A} (q : c = true) (h : Returns P X)
   : Returns P (if c X Y)
   => transport (\lam c' => Returns P (if c' X Y)) (inv q) h

@@ -15,6 +15,7 @@ import org.jetbrains.kotlin.ir.expressions.IrConstructorCall
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrGetValue
 import org.jetbrains.kotlin.ir.expressions.IrReturn
+import org.jetbrains.kotlin.ir.expressions.IrVararg
 import org.jetbrains.kotlin.ir.symbols.IrValueSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.IrType
@@ -41,6 +42,8 @@ import org.jetbrains.kotlin.ir.visitors.acceptVoid
  * - a call that changes an array passes that array for no other parameter;
  * - nobody else can call the function with one array for two parameters: it is private, so all its
  *   calls are checked here, or it has only one array parameter;
+ * - a row `g[i]` of an array of arrays that changes gets no name: it is only read, written or asked
+ *   about in place, and rows are new arrays where the array of arrays is built;
  * - nothing in it needs the heap otherwise, and no array in it is nullable.
  *
  * A function that calls such a function must satisfy the same, since it has the array as a value too.
@@ -54,7 +57,7 @@ object Ownership {
     /** [effects], with the functions translated by state passing made tier 0 ([FunctionEffects.statePassing]). */
     fun statePassing(program: ProgramInfo, effects: Map<IrFunction, FunctionEffects>): Map<IrFunction, FunctionEffects> {
         val functions = effects.keys.filterIsInstance<IrSimpleFunction>()
-        val passing = functions.filter { effects.getValue(it).let { e -> e.tier == 2 && e.mutatedParams.isNotEmpty() } }.toMutableSet<IrFunction>()
+        val passing = functions.filter { effects.getValue(it).let { e -> e.tier == 2 && e.mutatedParams.isNotEmpty() || e.tier == 1 && usesGrid(program, it) } }.toMutableSet<IrFunction>()
         val callees = functions.associateWith { calledFunctions(it.body) }
         // Constructors run on the heap, so what property initializers and `init` blocks call stays there.
         for (c in program.userClasses) for (d in c.declarations) {
@@ -76,7 +79,19 @@ object Ownership {
         return effects.mapValues { (f, e) -> if (f in pure) FunctionEffects(0, e.mutatedParams, emptySet(), statePassing = true) else e }
     }
 
-    private fun calledFunctions(code: IrElement?): Set<IrFunction> = buildSet {
+    /** Whether [f] works with an array of arrays, which heap code cannot. */
+    private fun usesGrid(program: ProgramInfo, f: IrSimpleFunction): Boolean {
+        var found = (f.parameters.map { it.type } + f.returnType).any { program.types.gridElement(it) != null }
+        f.body?.acceptVoid(object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) {
+                if (element is IrExpression && program.types.gridElement(element.type) != null) found = true
+                element.acceptChildrenVoid(this)
+            }
+        })
+        return found
+    }
+
+    fun calledFunctions(code: IrElement?): Set<IrFunction> = buildSet {
         code?.acceptVoid(object : IrVisitorVoid() {
             override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
             override fun visitCall(expression: IrCall) {
@@ -100,9 +115,17 @@ object Ownership {
         }
     }
 
+    /** The variable that holds the array [e], or the array of arrays that [e] is a row of. */
+    fun holder(e: IrExpression?): IrValueDeclaration? = when (e) {
+        is IrGetValue -> root(e.symbol.owner)
+        is IrCall -> if (Models.isRowRead(e.symbol.owner)) (e.arguments[0] as? IrGetValue)?.symbol?.owner?.let(::root) else null
+        else -> null
+    }
+
     /** The variables whose arrays the call [e] itself changes: the array it writes to, or those passed for [changed] parameters. */
     fun changedVariables(e: IrCall, changed: (IrFunction) -> Collection<Int>): List<IrValueDeclaration> {
-        val positions = if (Models.isArraySet(e.symbol.owner)) listOf(0) else changed(e.symbol.owner)
+        if (Models.isArraySet(e.symbol.owner)) return listOfNotNull(holder(e.arguments[0]))
+        val positions = changed(e.symbol.owner)
         return positions.mapNotNull { (e.arguments.getOrNull(it) as? IrGetValue)?.symbol?.owner?.let(::root) }
     }
 
@@ -117,7 +140,7 @@ object Ownership {
 
         private fun changedParams(g: IrFunction): Set<Int> = if (g in passing) effects.getValue(g).mutatedParams else emptySet()
 
-        private fun isArray(t: IrType) = program.types.arrayElement(t) != null
+        private fun isArray(t: IrType) = program.types.isArray(t)
 
         private fun isHeapObject(t: IrType) = program.types.userClass(t)?.let { !program.isValueClass(it) } == true
 
@@ -155,10 +178,25 @@ object Ownership {
             is IrConstructorCall -> isArray(e.type)
             is IrCall -> {
                 val g = e.symbol.owner
-                isArray(e.type) && (g.fqNameWhenAvailable?.asString() in Models.arrayLiterals ||
+                val fq = g.fqNameWhenAvailable?.asString()
+                isArray(e.type) && (fq in Models.arrayLiterals ||
+                    fq == Models.GRID_LITERAL && (e.arguments.singleOrNull() as? IrVararg)?.elements.orEmpty().all { it is IrExpression && isNewArray(it) } ||
                     effects[g]?.let { (it.tier < 2 || g in passing) && it.resultOrigins.all { o -> o == Origin.Fresh } } == true)
             }
             else -> false
+        }
+
+        /** Whether evaluating [e] may change the array that [v] holds. */
+        private fun changes(e: IrExpression, v: IrValueDeclaration): Boolean {
+            var found = false
+            e.acceptVoid(object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+                override fun visitCall(expression: IrCall) {
+                    if (v in changedVariables(expression, ::changedParams)) found = true
+                    expression.acceptChildrenVoid(this)
+                }
+            })
+            return found
         }
 
         private val uses = object : IrVisitorVoid() {
@@ -205,6 +243,21 @@ object Ownership {
                         }
                         args.forEachIndexed { i, a -> if (held[i] == null) a?.acceptVoid(this) }
                     }
+                    // A row of an array that changes has no name of its own: it is only read, written or asked about.
+                    Models.isRowRead(callee) -> {
+                        if (holder(expression)?.symbol in changed) ok = false
+                        visitElement(expression)
+                    }
+                    Models.isArrayOperation(callee) && (args[0] as? IrCall)?.symbol?.owner?.let(Models::isRowRead) == true && holder(args[0]) != null -> {
+                        val grid = holder(args[0])!!
+                        val rest = listOf((args[0] as IrCall).arguments[1]) + args.drop(1)
+                        if (grid.symbol in changed) {
+                            // The row is read before the index in it and the value written are evaluated, and a loop over it reads it all along.
+                            if (Models.signature(callee) in Models.arrayIterators || rest.any { it != null && changes(it, grid) }) ok = false
+                        } else if (Models.isArraySet(callee)) ok = false
+                        rest.forEach { it?.acceptVoid(this) }
+                    }
+                    Models.isGridOperation(callee) -> if (args[0] !is IrGetValue) visitElement(expression)
                     Models.isArrayOperation(callee) -> {
                         val array = args[0]
                         // A write needs the variable that will stand for the changed array.

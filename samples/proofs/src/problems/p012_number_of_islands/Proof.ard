@@ -1,0 +1,499 @@
+-- | Proof of 012's statement: `numIslands` returns the number of islands (Spec.ard).
+--
+-- `dfs(grid, i, j)` is a flood fill: the land that disappears is connected to `(i, j)`, and it leaves
+-- no neighbour of it (`Flood`), so exactly the island of `(i, j)` is gone. Its recursion ends because
+-- every call has less land left (`dfs-ok`, by induction on fuel above `lands`). The loops keep one cell
+-- of every island that is gone (`Counted`) and leave no land behind the cell they are at (`Main`): at
+-- the end there is no land, and the count is the number of these cells.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Control
+\import Kt.Spec
+\import Kt.Lemmas
+\import Kt.Models
+\import Kt.Arith
+\import Kt.Ring
+\import Kt.Loops
+\import Kt.Grids
+\import problems.p012_number_of_islands.Solution
+\import problems.p012_number_of_islands.Spec
+
+-- Islands
+
+\func Grid : \Type => Arr (Arr Char16)
+
+-- | The cell `p` is land of the grid `g` with `m` rows and `n` columns.
+\func isLand (m n : Nat) (g : Grid) (p : Cell) : Bool => (ltN p.1 m and ltN p.2 n) and eqN (cell g p.1 p.2) 49
+
+\func land-in {m n : Nat} {g : Grid} {p : Cell} (l : isLand m n g p = true) : \Sigma (ltN p.1 m = true) (ltN p.2 n = true) (eqN (cell g p.1 p.2) 49 = true)
+  => \let | a => and-true {ltN p.1 m and ltN p.2 n} {eqN (cell g p.1 p.2) 49} l
+          | b => and-true {ltN p.1 m} {ltN p.2 n} a.1
+     \in (b.1, b.2, a.2)
+
+\func land-intro {m n : Nat} {g : Grid} {p : Cell} (a : ltN p.1 m = true) (b : ltN p.2 n = true) (c : eqN (cell g p.1 p.2) 49 = true) : isLand m n g p = true
+  => true-and (true-and a b) c
+
+-- | Not land: outside the grid, or not '1'.
+\func no-land {m n : Nat} {g : Grid} {p : Cell} (h : isLand m n g p = true -> false = true) : isLand m n g p = false
+  => \case isLand m n g p \as b, idp : isLand m n g p = b \return b = false \with {
+    | true, q => absurd (false/=true (h q))
+    | false, _ => idp
+  }
+
+\func contra {A : \Type} {b : Bool} (p : b = true) (q : b = false) : A => absurd (false/=true (inv q *> p))
+
+-- | A way from `p` to `q` over cells that satisfy `L`.
+\data Path (L : Cell -> Bool) (p q : Cell)
+  | stay (L p = true) (p = q)
+  | move (r : Cell) (L p = true) (Adjacent p r) (Path L r q)
+
+\func path-start {L : Cell -> Bool} {p q : Cell} (w : Path L p q) : L p = true \elim w
+  | stay l _ => l
+  | move _ l _ _ => l
+
+\func path-mono {L L' : Cell -> Bool} (h : \Pi (p : Cell) -> L p = true -> L' p = true) {p q : Cell} (w : Path L p q) : Path L' p q \elim w
+  | stay l e => stay (h p l) e
+  | move r l a w => move r (h p l) a (path-mono h w)
+
+\func path-append {L : Cell -> Bool} {p q r : Cell} (w : Path L p q) (v : Path L q r) : Path L p r \elim w
+  | stay _ e => transport (\lam p => Path L p r) (inv e) v
+  | move s l a w => move s l a (path-append w v)
+
+\func adjacent-sym {p q : Cell} (a : Adjacent p q) : Adjacent q p \elim a
+  | below e f => above e (inv f)
+  | above e f => below e (inv f)
+  | right e f => left (inv e) f
+  | left e f => right (inv e) f
+
+\func path-sym {L : Cell -> Bool} {p q : Cell} (w : Path L p q) : Path L q p \elim w
+  | stay l e => transport (\lam z => Path L z p) e (stay l idp)
+  | move r l a w => path-append (path-sym w) (move p (path-start w) (adjacent-sym a) (stay l idp))
+
+-- | From `L` to `L'` nothing becomes land.
+\func Sinks (L L' : Cell -> Bool) : \Type => \Pi (p : Cell) -> L' p = true -> L p = true
+
+\func sunk {L L' : Cell -> Bool} (s : Sinks L L') {p : Cell} (q : L p = false) : L' p = false
+  => \case L' p \as b, idp : L' p = b \return b = false \with {
+    | true, r => contra (s p r) q
+    | false, _ => idp
+  }
+
+-- | The neighbours of the land that disappears from `L` to `L'` are not land any more.
+\func Fills (L L' : Cell -> Bool) : \Type => \Pi (p q : Cell) -> Adjacent p q -> L p = true -> L' p = false -> L' q = false
+
+-- | So whole islands disappear.
+\func fills-island {L L' : Cell -> Bool} (f : Fills L L') {p q : Cell} (w : Path L p q) (d : L' p = false) : L' q = false \elim w
+  | stay _ e => transport (\lam z => L' z = false) e d
+  | move r l a w => fills-island f w (f p r a l d)
+
+-- | What a flood fill from `s` does: the land that disappears is connected to `s`, it includes `s`,
+-- and its neighbours disappear, too.
+\func Flood (L : Cell -> Bool) (s : Cell) (L' : Cell -> Bool) : \Type =>
+  \Sigma (Sinks L L') (L' s = false) (Fills L L') (\Pi (p : Cell) -> L p = true -> L' p = false -> Path L s p)
+
+-- | Nothing happens where there is no land.
+\func flood-none {L : Cell -> Bool} {s : Cell} (d : L s = false) : Flood L s L
+  => (\lam _ l => l, d, \lam p q _ l l' => contra l l', \lam p l l' => contra l l')
+
+-- | A flood fill from `s` on its way: the neighbours of `s` itself may still be land.
+\func Part (L : Cell -> Bool) (s : Cell) (L' : Cell -> Bool) : \Type =>
+  \Sigma (Sinks L L') (L' s = false)
+         (\Pi (p q : Cell) -> Adjacent p q -> L p = true -> L' p = false -> Or (s = p) (L' q = false))
+         (\Pi (p : Cell) -> L p = true -> L' p = false -> Path L s p)
+
+\func part-start {L L' : Cell -> Bool} {s : Cell} (l : L s = true) (k : Sinks L L') (d : L' s = false) (o : \Pi (p : Cell) -> L p = true -> L' p = false -> s = p) : Part L s L'
+  => (k, d, \lam p q _ l d => inl (o p l d), \lam p l' d => stay l (o p l' d))
+
+\func part-next {L L1 L2 : Cell -> Bool} {s r : Cell} (l : L s = true) (P : Part L s L1) (a : L1 r = true -> Adjacent s r) (F : Flood L1 r L2) : Part L s L2
+  => (\lam p l' => P.1 p (F.1 p l'),
+      sunk F.1 P.2,
+      \lam p q e lp d => \case L1 p \as b, idp : L1 p = b \with {
+        | true, l1 => inr (F.3 p q e l1 d)
+        | false, d1 => \case P.3 p q e lp d1 \with {
+          | inl e => inl e
+          | inr d' => inr (sunk F.1 d')
+        }
+      },
+      \lam p lp d => \case L1 p \as b, idp : L1 p = b \with {
+        | true, l1 => \let w => F.4 p l1 d \in move r l (a (path-start w)) (path-mono P.1 w)
+        | false, d1 => P.4 p lp d1
+      })
+
+\func part-end {L L' : Cell -> Bool} {s : Cell} (P : Part L s L') (h : \Pi (q : Cell) -> Adjacent s q -> L' q = false) : Flood L s L'
+  => (P.1, P.2, \lam p q a l d => \case P.3 p q a l d \with {
+        | inl e => h q (transport (\lam z => Adjacent z q) (inv e) a)
+        | inr d' => d'
+      }, P.4)
+
+-- The number of land cells
+
+\func bit (b : Bool) : Nat => if b 1 0
+
+\func lands (m n : Nat) (L : Cell -> Bool) : Nat => natSum m (\lam a => natSum n (\lam b => bit (L (a, b))))
+
+\func bit-le {b c : Bool} (h : b = true -> c = true) : leN (bit b) (bit c) = true \elim b, c
+  | true, true => idp
+  | true, false => h idp
+  | false, true => idp
+  | false, false => idp
+
+\func lands-le {m n : Nat} {L L' : Cell -> Bool} (s : Sinks L L') : leN (lands m n L') (lands m n L) = true
+  => natSum-le (\lam a _ => natSum-le (\lam b _ => bit-le (s (a, b))))
+
+\func natSum-lt {n k : Nat} {f g : Nat -> Nat} (h : \Pi (i : Nat) -> leN (f i) (g i) = true) (kn : ltN k n = true) (lt : ltN (f k) (g k) = true)
+  : ltN (natSum n f) (natSum n g) = true \elim n
+  | 0 => absurd (false/=true (inv (ltN-0-right {k}) *> kn))
+  | suc n => \case ltN-suc-cases kn \with {
+    | inl kn' => ltN-plus (natSum-lt h kn' lt) (h n)
+    | inr e => leN-to-ltN {natSum n f Nat.+ f n} (leN-plus {natSum n f} {natSum n g} {suc (f n)} {g n} (natSum-le (\lam i _ => h i)) (ltN-to-leN {f n} {g n} (transport (\lam z => ltN (f z) (g z) = true) e lt)))
+  }
+
+\func lands-lt {m n : Nat} {L L' : Cell -> Bool} (s : Sinks L L') {p : Cell} (am : ltN p.1 m = true) (bn : ltN p.2 n = true) (l : L p = true) (d : L' p = false)
+  : ltN (lands m n L') (lands m n L) = true
+  => natSum-lt {m} {p.1} (\lam a => natSum-le (\lam b _ => bit-le (s (a, b)))) am
+       (natSum-lt {n} {p.2} (\lam b => bit-le (s (p.1, b))) bn
+          (transport (\lam x => ltN (bit x) (bit (L p)) = true) (inv d) (transport (\lam x => ltN 0 (bit x) = true) (inv l) idp)))
+
+\func lands-bound {m n : Nat} {L : Cell -> Bool} : leN (lands m n L) (n Nat.* m) = true
+  => natSum-bound (\lam a _ => transport (\lam z => leN (natSum n (\lam b => bit (L (a, b)))) z = true) (one-times n)
+       (natSum-bound {n} {1} (\lam b _ => bit-1 {L (a, b)})))
+  \where {
+    \func bit-1 {b : Bool} : leN (bit b) 1 = true \elim b
+      | true => idp
+      | false => idp
+
+    \func one-times (n : Nat) : 1 Nat.* n = n \elim n
+      | 0 => idp
+      | suc n => pmap suc (one-times n)
+  }
+
+-- Counting
+
+-- | The islands of `L` counted so far, when the land left is `L'`: `k` cells `at`, one of each island
+-- that disappeared.
+\func Counted (L L' : Cell -> Bool) (k : Nat) (at : Nat -> Cell) : \Type =>
+  \Sigma (Sinks L L') (Fills L L')
+         (\Pi (x : Nat) -> ltN x k = true -> \Sigma (L (at x) = true) (L' (at x) = false))
+         (\Pi (p : Cell) -> L p = true -> L' p = false -> \Sigma (x : Nat) (ltN x k = true) (Path L (at x) p))
+         (\Pi (x y : Nat) -> ltN x k = true -> ltN y k = true -> Path L (at x) (at y) -> x = y)
+
+\func counted-none (L : Cell -> Bool) : Counted L L 0 (\lam _ => (0, 0))
+  => (\lam _ l => l, \lam _ _ _ l d => contra l d, \lam x q => contra q (ltN-0-right {x}), \lam _ l d => contra l d, \lam x _ q => contra q (ltN-0-right {x}))
+
+-- | `at` with the cell `s` as number `k`.
+\func also (k : Nat) (at : Nat -> Cell) (s : Cell) (x : Nat) : Cell => if (eqN x k) s (at x)
+
+\func also-new (k : Nat) (at : Nat -> Cell) (s : Cell) : also k at s k = s => if-then (eqN-refl {k})
+\func also-old (k : Nat) (at : Nat -> Cell) (s : Cell) {x : Nat} (q : ltN x k = true) : also k at s x = at x => if-else (eqN-ltN q)
+
+-- | A flood fill from land that is left takes away one more island.
+\func counted-next {L L1 L2 : Cell -> Bool} {k : Nat} {at : Nat -> Cell} (C : Counted L L1 k at) {s : Cell} (l : L1 s = true) (F : Flood L1 s L2)
+  : Counted L L2 (suc k) (also k at s)
+  => (\lam p l' => C.1 p (F.1 p l'),
+      \lam p q a lp d => \case L1 p \as b, idp : L1 p = b \with {
+        | true, l1 => F.3 p q a l1 d
+        | false, d1 => sunk F.1 (C.2 p q a lp d1)
+      },
+      \lam x q => \case ltN-suc-cases q \with {
+        | inl q' => transport (\lam z => \Sigma (L z = true) (L2 z = false)) (inv (also-old k at s q')) ((C.3 x q').1, sunk F.1 (C.3 x q').2)
+        | inr e => transport (\lam x => \Sigma (L (also k at s x) = true) (L2 (also k at s x) = false)) (inv e)
+                     (transport (\lam z => \Sigma (L z = true) (L2 z = false)) (inv (also-new k at s)) (C.1 s l, F.2))
+      },
+      \lam p lp d => \case L1 p \as b, idp : L1 p = b \with {
+        | true, l1 => (k, ltN-suc k, transport (\lam z => Path L z p) (inv (also-new k at s)) (path-mono C.1 (F.4 p l1 d)))
+        | false, d1 => \let r => C.4 p lp d1 \in (r.1, ltN-step r.2, transport (\lam z => Path L z p) (inv (also-old k at s r.2)) r.3)
+      },
+      \lam x y qx qy w => \case ltN-suc-cases qx, ltN-suc-cases qy \with {
+        | inl qx, inl qy => C.5 x y qx qy (transport2 (Path L) (also-old k at s qx) (also-old k at s qy) w)
+        | inl qx, inr ey => contra l (fills-island C.2 (transport2 (Path L) (also-old k at s qx) (pmap (also k at s) ey *> also-new k at s) w) (C.3 x qx).2)
+        | inr ex, inl qy => contra l (fills-island C.2 (path-sym (transport2 (Path L) (pmap (also k at s) ex *> also-new k at s) (also-old k at s qy) w)) (C.3 y qy).2)
+        | inr ex, inr ey => ex *> inv ey
+      })
+
+\func transport2 {A B : \Type} (F : A -> B -> \Type) {a a' : A} {b b' : B} (p : a = a') (q : b = b') (f : F a b) : F a' b'
+  => transport (F a') q (transport (\lam x => F x b) p f)
+
+-- Indices
+
+\func cell-eq {a b : Nat} {p : Cell} (e : a = p.1) (e' : b = p.2) : (a, b) = {Cell} p
+  => pmap2 {Nat} {Nat} {Cell} (\lam x y => (x, y)) e e'
+
+\func small-index {i : Int32} {m : Nat} (m300 : leN m 300 = true) (q : ltN i m = true) : isNeg i = false
+  => small-of (ltN-trans {i} {300} {2147483648} (ltN-leN-trans q m300) idp)
+
+-- | `i < 0` is false of an index in range, and an `i` that is not negative has the value it stands for.
+\func below-0 {A : \Type} {i : Int32} {m : Nat} (m300 : leN m 300 = true) (c : ilt i 0 = true) (q : ltN i m = true) : A
+  => contra (inv (ilt-small {i} {0} (small-index m300 q) idp) *> c) (ltN-0-right {i})
+
+\func not-below-0 {i : Int32} (c : ilt i 0 = false) : isNeg i = false
+  => \case isNeg i \as s, idp : isNeg i = s \return s = false \with {
+    | false, _ => idp
+    | true, q => absurd (false/=true (inv (transport (\lam s => iltSign s false (ltN i 0) = false) q c)))
+  }
+
+-- | `i >= size` for the size `M` of the grid or of a row.
+\func in-range {i M : Int32} {m : Nat} (e : M = {Nat} m) (m300 : leN m 300 = true) (pi : isNeg i = false) : ilt i M = ltN i m
+  => ilt-small {i} {M} pi (small-of-le {M} {300} (transport (\lam (z : Nat) => leN z 300 = true) (inv e) m300) idp) *> pmap (\lam (z : Nat) => ltN i z) e
+
+\func index-up {i : Int32} {m : Nat} (m300 : leN m 300 = true) (q : ltN i m = true) : iadd i 1 = {Nat} suc i
+  => iadd-small {i} {1} (leN-ltN-trans {suc i} {300} {4294967296} (leN-trans {suc i} (ltN-to-leN {i} {m} q) m300) idp)
+
+\func index-down {i : Int32} {a : Nat} (e : i = {Nat} suc a) : isub i 1 = {Nat} a
+  => isub-small {i} {1} (transport (\lam (z : Nat) => leN 1 z = true) (inv e) (leN-0 {a})) *> natSub-1 {i} *> pmap natPred e
+
+-- | `i - 1` is in range only for `i > 0`.
+\func index-down-in {i : Int32} {m : Nat} (m300 : leN m 300 = true) (q : ltN (isub i 1) m = true) : i = {Nat} suc (isub i 1)
+  => \case eqN 0 i \as b, idp : eqN 0 i = b \with {
+    | true, z => contra (transport (\lam (x : Int32) => ltN (isub x 1) 300 = true) (is-0 (inv (eqN-eq z))) (ltN-leN-trans q m300)) idp
+    | false, z => \let p : ltN 0 i = true => leN-neq-lt {0} {i} (leN-0 {i}) z
+                  \in inv (suc-natPred-pos p) *> pmap suc (inv (isub-small {i} {1} (ltN-to-leN {0} {i} p) *> natSub-1 {i}))
+  }
+  \where
+    \func is-0 {i : Int32} (e : i = {Nat} 0) : i = 0 \elim i
+      | 0 => idp
+      | suc _ => \case e \with {}
+
+-- Cells
+
+-- | Every cell is '0' or '1'.
+\func Cells (m n : Nat) (g : Grid) : \Type => \Pi (a b : Nat) -> ltN a m = true -> ltN b n = true -> Or (cell g a b = {Nat} 48) (cell g a b = {Nat} 49)
+
+\func cells-sink {m n : Nat} {g : Grid} (C : Cells m n g) (i j : Int32) : Cells m n (gset g i j 48)
+  => \lam a b am bn => gset-cell {_} {\lam z => Or (z = {Nat} 48) (z = {Nat} 49)} g i j 48 a b (\lam _ _ => inl idp) (\lam _ => C a b am bn)
+
+-- | `g[i][j] = '0'` takes away the cell `(i, j)` and no other.
+\func sink-sinks {m n : Nat} {g : Grid} (i j : Int32) : Sinks (isLand m n g) (isLand m n (gset g i j 48))
+  => \lam p l => \let r => land-in {m} {n} {gset g i j 48} {p} l
+     \in land-intro {m} {n} {g} {p} r.1 r.2 (gset-cell {_} {\lam z => eqN z 49 = true -> eqN (cell g p.1 p.2) 49 = true} g i j 48 p.1 p.2
+           (\lam _ _ q => absurd (false/=true q)) (\lam _ q => q) r.3)
+
+\func sink-gone {m n : Nat} {g : Grid} (i j : Int32) : isLand m n (gset g i j 48) (i, j) = false
+  => no-land {m} {n} {gset g i j 48} {(i, j)} (\lam l => gset-cell {_} {\lam z => eqN z 49 = true -> false = true} g i j 48 i j
+       (\lam _ _ q => q) (\lam ne => \case ne \with {
+         | inl e => contra (eqN-refl {i}) e
+         | inr e => contra (eqN-refl {j}) e
+       }) (land-in {m} {n} {gset g i j 48} {(i, j)} l).3)
+
+\func sink-only {m n : Nat} {g : Grid} (i j : Int32) (p : Cell) (l : isLand m n g p = true) (d : isLand m n (gset g i j 48) p = false) : (i, j) = {Cell} p
+  => \let r => land-in {m} {n} {g} {p} l
+     \in gset-cell {_} {\lam z => (eqN z 49 = true -> isLand m n (gset g i j 48) p = true) -> (i, j) = {Cell} p} g i j 48 p.1 p.2
+           (\lam e e' _ => cell-eq e e') (\lam _ h => contra (h r.3) d) (\lam c => land-intro {m} {n} {gset g i j 48} {p} r.1 r.2 c)
+
+-- `dfs`
+
+-- | `dfs(g, i, j)` leaves `g'`: a grid of the same size where the island of `(i, j)` is gone.
+\func Sunk (m n : Nat) (g : Grid) (i j : Int32) (g' : Grid) : \Type =>
+  \Sigma (Shape g' m n) (Cells m n g') (Flood (isLand m n g) (i, j) (isLand m n g'))
+
+\func dfs-ok (m n : Nat) (m300 : leN m 300 = true) (n300 : leN n 300 = true) (f : Nat) (g : Grid) (S : Shape g m n) (C : Cells m n g) (i j : Int32)
+  (enough : ltN (lands m n (isLand m n g)) f = true) : Returns (Sunk m n g i j) (Solution.dfs f mkSolution g i j) \elim f
+  | 0 => absurd (false/=true (inv (ltN-0-right {lands m n (isLand m n g)}) *> enough))
+  | suc f =>
+    \let | L (g : Grid) : Cell -> Bool => isLand m n g
+         | s : Cell => (i, j)
+         | none (h : L g s = true -> false = true) : Returns (Sunk m n g i j) (pureR g) => returns-pure (S, C, flood-none (no-land {m} {n} {g} {s} h))
+         | eM : aSize g = {Nat} m => aSize-small {_} {g} (transport (\lam z => ltN z 4294967296 = true) (inv S.1) (leN-ltN-trans {m} {300} {4294967296} m300 idp)) *> S.1
+    \in returns-if
+      (\lam c => none (\lam l => below-0 m300 c (land-in {m} {n} {g} {s} l).1))
+      (\lam c1 => returns-if
+        (\lam c => none (\lam l => contra (land-in {m} {n} {g} {s} l).1 (inv (in-range eM m300 (not-below-0 c1)) *> not-true c)))
+        (\lam c2 => returns-if
+          (\lam c => none (\lam l => below-0 n300 c (land-in {m} {n} {g} {s} l).2))
+          (\lam c3 =>
+            \let | im : ltN i m = true => inv (in-range eM m300 (not-below-0 c1)) *> not-false c2
+                 | eN : aSize (nth g i) = {Nat} n => aSize-small {_} {nth g i} (transport (\lam z => ltN z 4294967296 = true) (inv (S.2 i im)) (leN-ltN-trans {n} {300} {4294967296} n300 idp)) *> S.2 i im
+            \in returns-row S {i} im (returns-if
+              (\lam c => none (\lam l => contra (land-in {m} {n} {g} {s} l).2 (inv (in-range eN n300 (not-below-0 c3)) *> not-true c)))
+              (\lam c4 =>
+                \let jn : ltN j n = true => inv (in-range eN n300 (not-below-0 c3)) *> not-false c4
+                \in returns-row S {i} im (returns-cell S {i} {j} im jn (returns-if
+                  (\lam c => none (\lam l => contra (land-in {m} {n} {g} {s} l).3 (transport (\lam (z : Nat) => eqN z 49 = false) (inv (eqN-eq c)) idp)))
+                  (\lam c5 =>
+                    \let | l : L g s = true => land-intro {m} {n} {g} {s} im jn (\case C i j im jn \with {
+                                | inl e => contra (transport (\lam (z : Nat) => eqN z 48 = true) (inv e) idp) c5
+                                | inr e => transport (\lam (z : Nat) => eqN z 49 = true) (inv e) idp
+                              })
+                         | g1 : Grid => gset g i j 48
+                         | S1 : Shape g1 m n => shape-gset {Char16} {g} S i j 48
+                         | P1 : Part (L g) s (L g1) => part-start l (sink-sinks i j) (sink-gone i j) (sink-only i j)
+                         | b1 : ltN (lands m n (L g1)) f = true => ltN-leN-trans (lands-lt P1.1 {s} im jn l P1.2) (ltN-to-leN {lands m n (L g)} {suc f} enough)
+                         | up (g' : Grid) (q : L g' (isub i 1, j) = true) : Adjacent s (isub i 1, j) => above (index-down-in m300 (land-in {m} {n} {g'} {(isub i 1, j)} q).1) idp
+                         | left' (g' : Grid) (q : L g' (i, isub j 1) = true) : Adjacent s (i, isub j 1) => left idp (index-down-in n300 (land-in {m} {n} {g'} {(i, isub j 1)} q).2)
+                    \in returns-row S {i} im (returns-set S {i} {j} im jn
+                      (returns-then (dfs-ok m n m300 n300 f g1 S1 (cells-sink C i j) (iadd i 1) j b1) (\lam g2 F2 =>
+                        \let | P2 : Part (L g) s (L g2) => part-next l P1 (\lam _ => below (index-up m300 im) idp) F2.3
+                             | b2 : ltN (lands m n (L g2)) f = true => leN-ltN-trans (lands-le F2.3.1) b1
+                        \in returns-then (dfs-ok m n m300 n300 f g2 F2.1 F2.2 (isub i 1) j b2) (\lam g3 F3 =>
+                          \let | P3 : Part (L g) s (L g3) => part-next l P2 (up g2) F3.3
+                               | b3 : ltN (lands m n (L g3)) f = true => leN-ltN-trans (lands-le F3.3.1) b2
+                          \in returns-then (dfs-ok m n m300 n300 f g3 F3.1 F3.2 i (iadd j 1) b3) (\lam g4 F4 =>
+                            \let | P4 : Part (L g) s (L g4) => part-next l P3 (\lam _ => right idp (index-up n300 jn)) F4.3
+                                 | b4 : ltN (lands m n (L g4)) f = true => leN-ltN-trans (lands-le F4.3.1) b3
+                            \in returns-then (dfs-ok m n m300 n300 f g4 F4.1 F4.2 i (isub j 1) b4) (\lam g5 F5 =>
+                              returns-pure (F5.1, F5.2, part-end (part-next l P4 (left' g4) F5.3) (\lam q a => \case \elim q, a \with {
+                                | (a, b), below e e' => sunk F5.3.1 {(a, b)} (sunk F4.3.1 {(a, b)} (sunk F3.3.1 {(a, b)} (transport {Cell} (\lam z => L g2 z = false) (cell-eq {_} {_} {(a, b)} (index-up m300 im *> inv e) (inv e')) F2.3.2)))
+                                | (a, b), above e e' => sunk F5.3.1 {(a, b)} (sunk F4.3.1 {(a, b)} (transport {Cell} (\lam z => L g3 z = false) (cell-eq {_} {_} {(a, b)} (index-down e) (inv e')) F3.3.2))
+                                | (a, b), right e e' => sunk F5.3.1 {(a, b)} (transport {Cell} (\lam z => L g4 z = false) (cell-eq {_} {_} {(a, b)} (inv e) (index-up n300 jn *> inv e')) F4.3.2)
+                                | (a, b), left e e' => transport {Cell} (\lam z => L g5 z = false) (cell-eq {_} {_} {(a, b)} (inv e) (index-down e')) F5.3.2
+                              }))))))))))))))))
+
+-- Bounds: a grid has at most 90000 cells. Stated apart, because comparing such numbers in the middle of
+-- a proof with unknowns is slow.
+
+\func area-300 {n m : Nat} (n300 : leN n 300 = true) (m300 : leN m 300 = true) : leN (n Nat.* m) 90000 = true
+  => leN-mul {n} {300} {m} {300} n300 m300
+
+\func area-more {a j : Nat} (p : leN a 90000 = true) (q : leN j 300 = true) : leN (a Nat.+ j) 90300 = true
+  => leN-plus {a} {90000} {j} {300} p q
+
+\func fuel-dfs {a c f : Nat} (p : leN c a = true) (q : leN a 90000 = true) (enough : leN 90001 f = true) : ltN c f = true
+  => ltN-leN-trans {c} {90001} {f} (leN-ltN-trans {c} {90000} {90001} (leN-trans {c} {a} {90000} p q) idp) enough
+
+
+\func toZ-area {r : Int32} {k a : Nat} (e : r = {Nat} k) (p : leN k a = true) (q : leN a 90000 = true) : toZ r = pos k
+  => toZ-small-val {r} {k} {90000} e (leN-trans {k} {a} {90000} p q) idp
+
+-- `numIslands`
+
+-- | The cells before column `j` of row `i`, row by row.
+\func Before (i j : Nat) (p : Cell) : \Type => Or (ltN p.1 i = true) (\Sigma (p.1 = i) (ltN p.2 j = true))
+
+-- | Before cell `(i, j)`: the islands of `G` with a cell before it are gone from the grid, and counted.
+\func State : \Type => \Sigma Grid Int32
+\func Main (m n : Nat) (G : Grid) (i j : Nat) (s : State) : \Type =>
+  \Sigma (k : Nat) (at : Nat -> Cell) (s.2 = {Nat} k) (Shape s.1 m n) (Cells m n s.1)
+         (Counted (isLand m n G) (isLand m n s.1) k at)
+         (\Pi (p : Cell) -> Before i j p -> isLand m n s.1 p = false)
+         (leN k (n Nat.* i Nat.+ j) = true)
+
+\func before-next {i j : Nat} {p : Cell} (b : Before i (suc j) p) : Or (Before i j p) ((i, j) = {Cell} p) \elim b
+  | inl q => inl (inl q)
+  | inr (e, q) => \case ltN-suc-cases q \with {
+      | inl q' => inl (inr (e, q'))
+      | inr e' => inr (cell-eq (inv e) (inv e'))
+    }
+
+-- | The cell `(i, j)` is not land: on to the next one.
+\func main-skip {m n : Nat} {G : Grid} {i j j' : Nat} {s : State} (I : Main m n G i j s) (e : j' = suc j) (d : isLand m n s.1 (i, j) = false) : Main m n G i j' s
+  => transport (\lam z => Main m n G i z s) (inv e)
+       (I.1, I.2, I.3, I.4, I.5, I.6, \lam p b => \case before-next {i} {j} {p} b \with {
+          | inl b => I.7 p b
+          | inr e => transport (\lam z => isLand m n s.1 z = false) e d
+        }, leN-step {I.1} {n Nat.* i Nat.+ j} I.8)
+
+-- | The cell `(i, j)` is land: one more island, gone in `g'`.
+\func main-count {m n : Nat} {G : Grid} {i j : Int32} {j' : Nat} {s : State} {g' : Grid} (I : Main m n G i j s) (e : j' = suc j)
+  (l : isLand m n s.1 (i, j) = true) (F : Sunk m n s.1 i j g') (small : leN (n Nat.* i Nat.+ j) 90300 = true) : Main m n G i j' (g', iinc s.2)
+  => transport (\lam z => Main m n G i z (g', iinc s.2)) (inv e)
+       (suc I.1, also I.1 I.2 (i, j), iinc-small {s.2} {90300} (transport (\lam (z : Nat) => leN z 90300 = true) (inv I.3) (leN-trans {I.1} I.8 small)) idp *> pmap suc I.3,
+        F.1, F.2, counted-next I.6 l F.3,
+        \lam p b => \case before-next {i} {j} {p} b \with {
+          | inl b => sunk F.3.1 {p} (I.7 p b)
+          | inr e => transport (\lam z => isLand m n g' z = false) e F.3.2
+        }, leN-suc-suc {I.1} {n Nat.* i Nat.+ j} I.8)
+
+-- | At the end of row `i`, on to the next row.
+\func main-row {m n : Nat} {G : Grid} {i i' j : Nat} {s : State} (I : Main m n G i j s) (ej : j = n) (ei : i' = suc i) : Main m n G i' 0 s
+  => transport (\lam z => Main m n G z 0 s) (inv ei)
+       (I.1, I.2, I.3, I.4, I.5, I.6, \lam p b => \case b \with {
+          | inl q => \case ltN-suc-cases q \with {
+            | inl q' => I.7 p (inl q')
+            | inr e => no-land {m} {n} {s.1} {p} (\lam l => contra l (I.7 p (inr (e, transport (\lam z => ltN p.2 z = true) (inv ej) (land-in {m} {n} {s.1} {p} l).2))))
+          }
+          | inr (_, q) => absurd (false/=true (inv (ltN-0-right {p.2}) *> q))
+        }, transport (\lam z => leN I.1 (n Nat.* i Nat.+ z) = true) ej I.8)
+
+-- | What the answer says of the grid, by `isLand`.
+\func Result-is (m n : Nat) (G : Grid) (r : \Sigma Int32 Grid) : \Type =>
+  \Sigma (k : Nat) (at : Nat -> Cell) (r.1 = {Nat} k) (Counted (isLand m n G) (isLand m n r.2) k at)
+         (\Pi (p : Cell) -> isLand m n r.2 p = false) (leN k (n Nat.* m) = true)
+
+\func cell-of {m n i j : Nat} {g : Grid} (S : Shape g m n) (im : ltN i m = true) (jn : ltN j n = true) {c : Bool} (e : eqN (cell g i j) 49 = c) : isLand m n g (i, j) = c
+  => transport (\lam x => ((x and ltN j n) and eqN (cell g i j) 49) = c) (inv im)
+       (transport (\lam x => ((true and x) and eqN (cell g i j) 49) = c) (inv jn) e)
+
+\func until-end {hi i : Int32} {n : Nat} (e : hi = {Nat} n) (u : UntilAt 0 hi i false = true) : i = {Nat} n
+  => eqN-eq (and-true {leN 0 i} {eqN i (natMax 0 hi)} u).2 *> natMax-0-l {hi} *> e
+
+\func until-in {hi i : Int32} {n : Nat} (e : hi = {Nat} n) (u : UntilAt 0 hi i true = true) : ltN i n = true
+  => transport (\lam (z : Nat) => ltN i z = true) e (and-true {leN 0 i} {ltN i hi} u).2
+
+\func fuel-until {N : Int32} {n : Nat} (e : N = {Nat} n) (s : leN n 300 = true) {f : Nat} (enough : leN 90001 f = true) (more : Bool) : ltN (until-left N 0 more) f = true \elim more
+  | true => ltN-leN-trans {natSub N 0} {90001} {f} (transport (\lam (z : Nat) => ltN z 90001 = true) (inv (natSub-0 {N} *> e)) (leN-ltN-trans {n} {300} {90001} s idp)) enough
+  | false => ltN-leN-trans {0} {90001} {f} idp enough
+
+\func numIslands-ok (m n : Nat) (m1 : leN 1 m = true) (m300 : leN m 300 = true) (n300 : leN n 300 = true) (G : Grid) (S : Shape G m n) (C : Cells m n G)
+  (f : Nat) (enough : leN 90001 f = true) : Returns (Result-is m n G) (Solution.numIslands (suc f) mkSolution G)
+  => \let | M : Int32 => aSize G
+          | size {A : \Set0} (xs : Arr A) {k : Nat} (e : alen xs = k) (k300 : leN k 300 = true) : aSize xs = {Nat} k
+              => aSize-small {_} {xs} (transport (\lam z => ltN z 4294967296 = true) (inv e) (leN-ltN-trans {k} {300} {4294967296} k300 idp)) *> e
+          | eM : M = {Nat} m => size G S.1 m300
+          | pos {x : Int32} {k : Nat} (e : x = {Nat} k) (k300 : leN k 300 = true) : isNeg x = false => small-of-le {x} {300} (transport (\lam (z : Nat) => leN z 300 = true) (inv e) k300) idp
+          | pM : isNeg M = false => pos eM m300
+          | area {i j : Nat} (im : leN i m = true) (jn : leN j n = true) : leN (n Nat.* i Nat.+ j) 90300 = true
+              => area-more {n Nat.* i} {j} (area-300 {n} {i} n300 (leN-trans {i} im m300)) (leN-trans {j} jn n300)
+     \in forR-returns {State} {\Sigma Int32 Grid} (\lam i more s => \Sigma (UntilAt 0 M i more = true) (Main m n G i 0 s)) (Result-is m n G) (\lam i more => until-left M i more) {isub M 1} {1}
+          (\lam i s again I ih =>
+            \let | im : ltN i m = true => until-in {M} {i} eM I.1
+                 | N : Int32 => aSize (nth s.1 0)
+                 | eN : N = {Nat} n => size (nth s.1 0) (I.2.4.2 0 (leN-to-ltN {0} {m} m1)) n300
+                 | pN : isNeg N = false => pos eN n300
+            \in returns-row I.2.4 {0} (leN-to-ltN {0} {m} m1)
+                 (forR-returns {State} {\Sigma Int32 Grid} (\lam j more s => \Sigma (UntilAt 0 N j more = true) (Main m n G i j s)) (Result-is m n G) (\lam j more => until-left N j more) {isub N 1} {1}
+                   (\lam j s again J jh =>
+                     \let | jn : ltN j n = true => until-in {N} {j} eN J.1
+                          | j-next : UntilAt 0 N (iadd j 1) (not (ieq j (isub N 1))) = true => until-next {0} {N} pN {j} J.1
+                          | j1 : iadd j 1 = {Nat} suc j => index-up n300 jn
+                     \in returns-row J.2.4 {i} im (returns-cell J.2.4 {i} {j} im jn (returns-if
+                          (\lam c => \let l : isLand m n s.1 (i, j) = true => cell-of J.2.4 im jn c
+                                     \in returns-then (dfs-ok m n m300 n300 f s.1 J.2.4 J.2.5 i j (fuel-dfs {n Nat.* m} (lands-bound {m} {n} {isLand m n s.1}) (area-300 {n} {m} n300 m300) enough))
+                                          (\lam g' F => jh (g', iinc s.2) (j-next, main-count {m} {n} {G} {i} {j} J.2 j1 l F (area (leN-of-ltN im) (leN-of-ltN jn)))))
+                          (\lam c => jh (s.1, s.2) (j-next, main-skip {m} {n} {G} {i} {j} J.2 j1 (cell-of J.2.4 im jn c))))))
+                   (\lam j s J => until-down {0} {N} pN {j} J.1)
+                   (\lam j s J => ih (s.1, s.2) (until-next {0} {M} pM {i} I.1, main-row {m} {n} {G} {i} {_} {j} J.2 (until-end {N} {j} eN J.1) (index-up m300 im)))
+                   f 0 (ilt 0 N) (s.1, s.2) (until-start {0} {N} idp pN, I.2) (fuel-until eN n300 enough (ilt 0 N))))
+          (\lam i s I => until-down {0} {M} pM {i} I.1)
+          (\lam i s I => \let e : i = {Nat} m => until-end {M} {i} eM I.1 \in
+             returns-pure {_} {Result-is m n G} {(s.2, s.1)} (I.2.1, I.2.2, I.2.3, I.2.6,
+               \lam p => no-land {m} {n} {s.1} {p} (\lam l => contra l (I.2.7 p (inl (transport (\lam (z : Nat) => ltN p.1 z = true) (inv e) (land-in {m} {n} {s.1} {p} l).1)))),
+               transport (\lam (z : Nat) => leN I.2.1 (n Nat.* z) = true) e I.2.8))
+          f 0 (ilt 0 M) (G, 0)
+          (until-start {0} {M} idp pM, (0, \lam _ => (0, 0), idp, S, C, counted-none (isLand m n G),
+             \lam p b => \case b \with {
+               | inl q => absurd (false/=true (inv (ltN-0-right {p.1}) *> q))
+               | inr (_, q) => absurd (false/=true (inv (ltN-0-right {p.2}) *> q))
+             }, leN-0 {n Nat.* 0}))
+          (fuel-until eM m300 enough (ilt 0 M))
+
+-- The statement
+
+\func to-connected {G : Grid} {L : Cell -> Bool} (h : \Pi (p : Cell) -> L p = true -> Land G p) {p q : Cell} (w : Path L p q) : Connected G p q \elim w
+  | stay l e => same (h p l) e
+  | move r l a w => via r (h p l) a (to-connected h w)
+
+\func from-connected {G : Grid} {L : Cell -> Bool} (h : \Pi (p : Cell) -> Land G p -> L p = true) {p q : Cell} (w : Connected G p q) : Path L p q \elim w
+  | same l e => stay (h p l) e
+  | via r l a w => move r (h p l) a (from-connected h w)
+
+-- | The answer from what `numIslands` returns with some fuel `f`.
+\func answer (G : Grid) (inp : Input G) (f : Nat) (R : Returns (Result-is inp.1 inp.2 G) (Solution.numIslands f mkSolution G))
+  : \Sigma (result : Int32) (after : Grid) (Solution.numIslands-returns G (result, after)) (Answer G result) =>
+  \let | m => inp.1
+       | n => inp.2
+       | rows : \Pi (a : Nat) -> ltN a m = true -> alen (nth G a) = n => inp.8
+       | A => R.3
+       | to (p : Cell) (l : isLand m n G p = true) : Land G p =>
+           \let r => land-in {m} {n} {G} {p} l
+           \in (transport (\lam z => ltN p.1 z = true) (inv inp.7) r.1, transport (\lam z => ltN p.2 z = true) (inv (rows p.1 r.1)) r.2, eqN-eq r.3)
+       | from (p : Cell) (l : Land G p) : isLand m n G p = true =>
+           \let pm : ltN p.1 m = true => transport (\lam z => ltN p.1 z = true) inp.7 l.1
+           \in land-intro {m} {n} {G} {p} pm (transport (\lam z => ltN p.2 z = true) (rows p.1 pm) l.2) (transport (\lam (z : Nat) => eqN z 49 = true) (inv l.3) idp)
+  \in (R.1.1, R.1.2, (f, R.2),
+       (A.1, toZ-area {R.1.1} {A.1} {n Nat.* m} A.3 A.6 (area-300 {n} {m} inp.6 inp.4), A.2,
+        \lam x q => to (A.2 x) (A.4.3 x q).1,
+        \lam p l => \let c => A.4.4 p (from p l) (A.5 p) \in (c.1, c.2, to-connected to c.3),
+        \lam x y qx qy w => A.4.5 x y qx qy (from-connected from w)))
+
+\func statement-proof : statement => \lam G inp =>
+  answer G inp (suc 90001) (numIslands-ok inp.1 inp.2 inp.3 inp.4 inp.6 G (inp.7, inp.8) inp.9 90001 idp)

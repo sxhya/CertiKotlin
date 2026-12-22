@@ -59,7 +59,11 @@
 -- Element `i` is at trie key `suc i`, as in a heap array, and a missing element is `dflt`: the
 -- JVM's default for the element type, except in an array that `aNewOf` fills with another value.
 -- Specifications read arrays with `alen` and `nth` only.
-\data Arr (A : \Type) | arr (dflt : A) (len : Nat) (elems : Trie A)
+--
+-- The trie is `\strict`, or an array after a write would hold the pending `tset`, which every read
+-- would compute again: with arrays of arrays, and rows read from the array before the write, the cost
+-- multiplies. (This forces the root only, whose children are evaluated: see Kt.Trie.)
+\data Arr (A : \Type) | arr (dflt : A) (len : Nat) (\strict elems : Trie A)
 
 \func alen {A : \Type} (xs : Arr A) : Nat \elim xs
   | arr _ n _ => n
@@ -81,6 +85,11 @@
 -- | `xs` with element `i` set to `v`.
 \func aset {A : \Type} (xs : Arr A) (i : Nat) (v : A) : Arr A \elim xs
   | arr d n es => arr d n (tset es (suc i) v)
+
+-- | `aset` with the index evaluated first, for the row that a write `g[i][j] = v` puts back into `g`: the
+-- index is in bounds, since the row was read before. (In `aset` itself a `\strict` index would unfold
+-- `iadd i 1` in proofs.)
+\func aPut {A : \Type} (xs : Arr A) (\strict i : Int32) (v : A) : Arr A => aset xs i v
 
 -- | `xs[i] = v` in code that passes the state of an array along (kt2ard README, "State passing"): the
 -- array after the write, which takes the place of `xs` in the code that follows. The index and the
@@ -111,9 +120,22 @@
       | true => rThrown NegativeArraySizeException
       | false => rOk (arr v n leaf)
 
+-- | `Array(n) { IntArray(m) { v } }` and friends, where `m` and `v` do not use the index and are total
+-- and pure: `n` rows of `m` elements, each `v`. Without rows, no row has a negative size.
+\func gNewOf {A : \Type} (\strict v : A) (\strict m n : Int32) : Result (Arr (Arr A)) => sized v m n (isNeg n) (ieq n 0) (isNeg m)
+  \where
+    \func sized {A : \Type} (v : A) (m n : Int32) (negative empty negativeRow : Bool) : Result (Arr (Arr A)) \elim negative, empty, negativeRow
+      | true, _, _ => rThrown NegativeArraySizeException
+      | false, true, _ => rOk (arr (arr v 0 leaf) 0 leaf)
+      | false, false, true => rThrown NegativeArraySizeException
+      | false, false, false => rOk (arr (arr v m leaf) n leaf)
+
 -- | `intArrayOf(...)` and friends.
 \func aOf {A : \Type} (d : A) (xs : Array A) : Arr A => arr d xs.len (fill xs 1 leaf)
   \where
     \func fill {A : \Type} (xs : Array A) (\strict i : Nat) (t : Trie A) : Trie A \elim xs
       | nil => t
-      | x :: xs => fill xs (suc i) (tforce (tset t i x))
+      | x :: xs => fill xs (suc i) (tforce (set-evaluated t i x))
+
+    -- | `tset` of an evaluated element: a row of an array of arrays would otherwise be computed at each read.
+    \func set-evaluated {A : \Type} (t : Trie A) (i : Nat) (\strict x : A) : Trie A => tset t i x

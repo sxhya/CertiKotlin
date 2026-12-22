@@ -65,8 +65,8 @@ stdlib. Keep the function/class signature close to the idiomatic LeetCode signat
 
 ### `Spec.ard`
 
-The formal specification, in Arend, of the nine problems kt2ard can translate (004, 005, 006, 007, 009,
-016, 017, 019, 030); see `kt2ard/README.md`. It imports the module kt2ard generates from `Solution.kt`,
+The formal specification, in Arend, of the eleven problems kt2ard can translate (004, 005, 006, 007, 008,
+009, 012, 016, 017, 019, 030); see `kt2ard/README.md`. It imports the module kt2ard generates from `Solution.kt`,
 and kt2ard copies it next to that module. Its `statement` is problem.md's claim about the solution,
 written from `problem.md` alone: on every input that the Constraints allow (`Input`), the solution
 returns an answer (`Answer`). It sees the code through the views `f-returns` and `f-returns-in`
@@ -110,7 +110,7 @@ read, and a change in kt2ard's output shows up in `git diff`. Do not edit it.
 
 `proofs/` is an Arend library holding the proofs: the module `problems.pNNN_slug.Proof` proves the
 goals in `SolutionGoals`, with them the contracts and termination, and from those the problem's
-`statement`. All nine are proved. `checkSamples` checks each claimed proof against the obligation
+`statement`. All eleven are proved. `checkSamples` checks each claimed proof against the obligation
 it claims, and rejects axioms. The proofs are not
 in the problem directories because Arend library and module names cannot start with a digit. It
 depends on `kotlin-shared` and `kt2ard-samples`; `checkSamples` checks it too. By hand, from the

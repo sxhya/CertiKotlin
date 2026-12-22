@@ -1,0 +1,38 @@
+-- The specification of problem 008 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Strings
+\import Kt.Spec
+\import problems.p008_edit_distance.Solution
+
+-- One edit (problem.md, Statement): a character is inserted into `a`, deleted from it or replaced by
+-- another, between a beginning `p` and an end `s` that stay. (Replacing a character by itself changes
+-- nothing, so allowing it does not make any number of edits smaller.)
+\data Edit (a b : KString)
+  | inserted (p s : KString) (c : Char16) (a = sAppend p s) (b = sAppend p (c :: s))
+  | deleted (p s : KString) (c : Char16) (a = sAppend p (c :: s)) (b = sAppend p s)
+  | replaced (p s : KString) (c d : Char16) (a = sAppend p (c :: s)) (b = sAppend p (d :: s))
+
+-- `n` edits, one after the other, turn `a` into `b`.
+\func Edits (n : Nat) (a b : KString) : \Set0 \elim n
+  | 0 => a = b
+  | suc n => \Sigma (c : KString) (Edit a c) (Edits n c b)
+
+\func Lowercase (s : KString) : \Type => \Pi (i : Fin s.len) -> (leN 97 (s i) and leN (s i) 122)
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (word1 word2 : KString) : \Type =>
+  \Sigma (leN word1.len 500) (leN word2.len 500) (Lowercase word1) (Lowercase word2)
+
+-- What problem.md asks of the answer `result`: that many edits turn `word1` into `word2`, and no
+-- smaller number does.
+\func Answer (word1 word2 : KString) (result : Int32) : \Type =>
+  \Sigma (n : Nat) (toZ result = pos n) (Edits n word1 word2) (\Pi (m : Nat) -> Edits m word1 word2 -> leN n m)
+
+-- The statement: on every input that problem.md allows, `minDistance` returns an answer.
+\func statement : \Type =>
+  \Pi (word1 word2 : KString) -> Input word1 word2
+    -> \Sigma (result : Int32) (Solution.minDistance-returns word1 word2 result) (Answer word1 word2 result)

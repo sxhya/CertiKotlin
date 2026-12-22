@@ -4,6 +4,7 @@ import certikotlin.kt2ard.backend.arend.AExpr
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
+import org.jetbrains.kotlin.ir.types.IrTypeProjection
 import org.jetbrains.kotlin.ir.types.classFqName
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.isMarkedNullable
@@ -63,6 +64,12 @@ sealed class Rep(val type: AExpr, val codec: AExpr, val default: AExpr) {
     data class ArrRep(val element: ArrayElement) :
         Rep(AExpr.app("Arr", element.elementRep!!.type), NO_CODEC, AExpr.App(AExpr.id("aOf"), listOf(AExpr.Implicit(element.elementRep.type), element.elementRep.default, AExpr.id("nil"))))
 
+    /** An array of primitive arrays (a *grid*) as a value, `Arr (Arr A)`. Heap code has none ([TypeMapper.gridElement]). */
+    data class GridRep(val element: ArrayElement) : Rep(AExpr.app("Arr", ArrRep(element).type), NO_CODEC, NO_DEFAULT)
+
+    /** A `String`, which is a value in both modes: `KString` of kotlin-shared's Kt.Strings. */
+    data object StringRep : Rep(AExpr.id("KString"), NO_CODEC, AExpr.id("nil"))
+
     /** An instance of a value class: the Arend data type of the same name. */
     data class ValueRep(val irClass: IrClass, val name: String) : Rep(AExpr.id(name), NO_CODEC, NO_DEFAULT)
 
@@ -75,7 +82,7 @@ sealed class Rep(val type: AExpr, val codec: AExpr, val default: AExpr) {
 
         fun storable(rep: Rep): Boolean = when (rep) {
             is NullableRep -> storable(rep.base)
-            is ArrRep, is ValueRep, EmptyRep -> false
+            is ArrRep, is GridRep, is ValueRep, StringRep, EmptyRep -> false
             else -> true
         }
     }
@@ -94,7 +101,7 @@ enum class ArrayElement(val arendKind: String, val elementRep: Rep?) {
     OBJECT("kRef", null),
 }
 
-class UnsupportedType(val type: IrType) : Exception("type ${type.render()} is not in the subset yet")
+class UnsupportedType(val type: IrType, reason: String = "is not in the subset yet") : Exception("type ${type.render()} $reason")
 
 /**
  * Maps IR types to [Rep]s. User classes are the ones declared in the module being translated;
@@ -109,7 +116,13 @@ class TypeMapper(private val isUserClass: (IrClass) -> Boolean, private val valu
             return Rep.NullableRep(rep(base, mode))
         }
         arrayElement(type)?.let { return if (mode == Mode.PURE) Rep.ArrRep(it) else Rep.RefRep(RefKind.Array(it)) }
+        gridElement(type)?.let {
+            if (mode == Mode.PURE) return Rep.GridRep(it)
+            throw UnsupportedType(type, "is supported only in functions that need no heap (kt2ard README, \"State passing\"): each array of " +
+                "arrays that changes must have one name, and so must its rows")
+        }
         return when (type.classFqName?.asString()) {
+            "kotlin.String" -> Rep.StringRep
             "kotlin.Int" -> Rep.IntRep
             "kotlin.Char" -> Rep.CharRep
             "kotlin.Boolean" -> Rep.BoolRep
@@ -130,6 +143,17 @@ class TypeMapper(private val isUserClass: (IrClass) -> Boolean, private val valu
         "kotlin.BooleanArray" -> ArrayElement.BOOLEAN
         else -> null
     }
+
+    /** The element kind of the rows of an array of primitive arrays, `Array<IntArray>` and friends (nullable or not). */
+    fun gridElement(type: IrType): ArrayElement? {
+        val t = type.makeNotNull() as? IrSimpleType ?: return null
+        if (t.classFqName?.asString() != "kotlin.Array") return null
+        val row = (t.arguments.singleOrNull() as? IrTypeProjection)?.type ?: return null
+        return if (row.isMarkedNullable()) null else arrayElement(row)
+    }
+
+    /** Whether [type] is a primitive array or an array of them (nullable or not). */
+    fun isArray(type: IrType): Boolean = arrayElement(type) != null || gridElement(type) != null
 
     /** The user class of a type (nullable or not). */
     fun userClass(type: IrType): IrClass? =

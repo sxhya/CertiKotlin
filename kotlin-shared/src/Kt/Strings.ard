@@ -1,5 +1,5 @@
--- | Kotlin's `String` as a value (AREND_PLAN §3.2, SUBSET.md section 9). An experiment: kt2ard does not
--- translate strings yet.
+-- | Kotlin's `String` as a value (AREND_PLAN §3.2, SUBSET.md section 9). kt2ard translates
+-- constants, `length`, `s[i]`, `substring`, `isEmpty` and `==`; the rest is not used by it yet.
 --
 -- A string is the array of its UTF-16 code units, as an Arend `Array`, not the trie that `Arr` (Kt.Pure)
 -- is. Nothing writes to a string, so it needs no cheap update, and on `Array`, unlike on tries, equal

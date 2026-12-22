@@ -7,11 +7,12 @@ Status: the core of the subset, roughly what [SnaKt](https://github.com/JetBrain
 translates. That covers `Int`, `Boolean` and `Char`; locals and assignment; `if` and `when`; `while`
 and `for` over `Int` ranges and over primitive arrays; `break`, `continue` and early `return`; `?.`,
 `?:`, `!!` and smart casts; final classes with properties, and value classes as Arend data types;
-recursion; and primitive arrays, including `IntArray(n) { v }` with an initializer that does not use
-the index and cannot throw, and `max()`. Each function is translated by its
-[effect tier](#effect-tiers). **9 of the 30 samples translate** (004, 005, 006, 007, 009, 016, 017,
-019, 030), and 55 of their 56 test cases are proved in Arend; the other one, 007's
-`large-coin-values`, is checked on the JVM only (see [Usage](#usage)). The other 21 samples stop with a
+recursion; primitive arrays, including `IntArray(n) { v }` with an initializer that does not use
+the index and cannot throw, and `max()`; arrays of primitive arrays, in code that needs no heap; and
+`String` with `length`, `s[i]`, `substring(a, b)`, `isEmpty`, `==` and constants. Each function is translated by its
+[effect tier](#effect-tiers). **11 of the 30 samples translate** (004, 005, 006, 007, 008, 009, 012,
+016, 017, 019, 030), and 68 of their 69 test cases are proved in Arend; the other one, 007's
+`large-coin-values`, is checked on the JVM only (see [Usage](#usage)). The other 19 samples stop with a
 diagnostic naming the first missing type or model.
 
 ## Pipeline
@@ -73,7 +74,9 @@ becomes (abridged)
   in heap code, as are instances of other classes. Every heap access goes through a codec for the
   static type.
 - **Fuel.** Every function eliminates `fuel` at the top, which is also what Arend's termination
-  checker needs. Calls and loops receive the decremented value.
+  checker needs. Calls and loops receive the decremented value. The `Int`, `Char` and `Boolean`
+  parameters of a recursive function are `\strict`: evaluating a test would otherwise compute the
+  argument of `f(i + 1)` again at every use, over all the calls before it.
 - **Nothing unmodelled.** A call to a library function without an entry in `Models.kt`, or a type
   outside `Types.kt`, is a compile error at its source position, and then nothing is written.
 - **Arrays.** `IntArray(n)` is `newArray kInt n` in heap code and `aNew {Int32} 0 n` in code without
@@ -120,7 +123,7 @@ SUBSET.md 13.7):
   `liftR`, freezing each array argument into a value first and thawing an array result into a new
   heap array. This is exact: such a callee neither changes its arguments nor keeps them, and its array
   result is fresh. Code without a heap never calls tier 2, since then it would be of tier 1.
-- **In the samples.** 005, 009, 016, 017 and 030 change nothing, and 019 goes by state passing: all are
+- **In the samples.** 005, 009, 016, 017 and 030 change nothing, and 008, 012 and 019 go by state passing: all are
   of tier 0. 004, 006 and 007 (they fill a new array) are of tier 1. None is of tier 2.
 
 ### State passing
@@ -149,11 +152,26 @@ This is exact only if a changed array has one name. Rust's borrow checker guaran
 - the function needs no heap for anything else, is not called by a constructor, and has no nullable arrays;
 - its callers satisfy the same rules.
 
+An array of primitive arrays (`Array<IntArray>`, `Array<CharArray>`, `Array<BooleanArray>`) is a value of
+values, `Arr (Arr Int32)`, and only in code without a heap; where the rules fail, it is an error.
+`g[i][j] = v` reads the row, writes it, and puts it back into `g` (`aPut`). Rows are arrays too, so they
+must have one name as well:
+
+- `Array(n) { IntArray(m) { v } }` (`gNewOf`) and `arrayOf(intArrayOf(...), ...)` make a new array for
+  each row; `arrayOf(r, r)` and `g[i] = r` are rejected in code that changes the rows;
+- a row of an array that changes is only read, written or asked about in place: `val row = g[i]` is
+  rejected, and so is `g[i][j] += v`, whose temporary names the row (write `g[i][j] = g[i][j] + v`);
+- in `g[i][j] = v`, evaluating `j` and `v` does not change `g`.
+
+**An assumption.** When `g` comes from outside the program, as 012's `grid` does, nothing checks that its
+rows are different arrays. The translation assumes it: a caller that passes `arrayOf(r, r)` to
+`numIslands` runs code that the translation, and so a proof about it, does not describe.
+
 Where one fails, the function stays on the heap (tier 2, or 1), and so do the functions it calls that change
 arrays. A function of tier 1 that calls no such function also stays as it is. This check is part of
 the translator, so it is trusted, like the rest of it. A function that throws loses the state it had
 reached; nothing can see that, since `try` is not translated, and translating it will need `rThrown` to
-carry the state. Arrays of arrays, collections and objects with `var`s are not passed as state yet.
+carry the state. Collections and objects with `var`s are not passed as state yet.
 
 ## Specifications
 
@@ -432,7 +450,7 @@ kt2ard/build/install/kt2ard/bin/kt2ard -d out/src path/to/Foo.kt [FooSpec.ard]  
 ./gradlew :kt2ard:test                            # unit tests; those that typecheck generated code need arend
 ./gradlew :kt2ard:checkSamples                    # all of samples/problems; -Pproblems=005,016 for a subset
 ./gradlew :kt2ard:updateSamples                   # the same, after bringing samples/kt2ard-samples up to date
-./gradlew :kt2ard:testKotlinShared                # kotlin-shared's own Arend tests
+./gradlew :kt2ard:testKotlinShared                # all of kotlin-shared, and its own Arend tests
 
 # by hand (-L: where kotlin-shared and kt2ard-samples are)
 arend -L . samples/kt2ard-samples                 # tests, specifications, goals, generated proofs, open obligations
@@ -454,7 +472,8 @@ arend -L . -L samples samples/proofs              # the proofs
 5. checks that the repository's copy of the generated library, `samples/kt2ard-samples`, is what
    kt2ard generates now (into `kt2ard/build/samples/kt2ard-samples`), and fails with the list of
    files that differ if not;
-6. typechecks `samples/kt2ard-samples` with the `arend` CLI, then the proof modules of the
+6. typechecks all of kotlin-shared with the `arend` CLI (which reports errors only for the modules it is
+   asked for, not for the libraries they import), then `samples/kt2ard-samples`, then the proof modules of the
    translated problems, and then a generated library (`kt2ard/build/samples/check`) that checks each
    claimed proof against its obligation; and it fails on any `\axiom` in kotlin-shared, the
    specifications or the proofs.

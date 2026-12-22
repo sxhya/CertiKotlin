@@ -32,6 +32,17 @@ object Models {
     private const val INT = "kotlin.Int"
     private const val CHAR = "kotlin.Char"
 
+    private const val STRING = "kotlin.String"
+
+    /** The receiver of string extensions. `String` is the only class of the subset that is one. */
+    private const val CHARS = "kotlin.CharSequence"
+
+    /** Operations on strings that can throw: plain functions to a `Result`, which heap code lifts. */
+    private val stringReads = mapOf(
+        "$STRING.get($STRING,$INT)" to "sGet",
+        "kotlin.text.substring($STRING,$INT,$INT)" to "sSubstring",
+    )
+
     private val primitiveArrays = listOf(
         Triple("kotlin.IntArray", INT, ArrayElement.INT),
         Triple("kotlin.CharArray", CHAR, ArrayElement.CHAR),
@@ -58,6 +69,12 @@ object Models {
         put("$CHAR.minus($CHAR,$INT)", pure("cminus"))
         put("$CHAR.<get-code>($CHAR)", pure("ccode"))
 
+        // Strings (Kt.Strings)
+        put("$STRING.<get-length>($STRING)", pure("sLength"))
+        put("kotlin.text.isEmpty($CHARS)", pure("sIsEmpty"))
+        put("kotlin.text.isNotEmpty($CHARS)", Model(false) { c -> AExpr.app("not", AExpr.app("sIsEmpty", c.args[0])) })
+        put("kotlin.text.<get-lastIndex>($CHARS)", pure("sLastIndex"))
+
         // Comparisons and clamping
         put("kotlin.comparisons.maxOf($INT,$INT)", pure("imax"))
         put("kotlin.comparisons.minOf($INT,$INT)", pure("imin"))
@@ -75,6 +92,7 @@ object Models {
 
     /** [Mode.HEAP]: `/` and `%` throw on zero; arrays are heap objects. */
     private val heap: Map<String, Model> = buildMap {
+        for ((s, name) in stringReads) put(s, Model(true) { c -> AExpr.app("liftR", AExpr.App(AExpr.id(name), c.args)) })
         put("$INT.div($INT,$INT)", effect("idiv"))
         put("$INT.rem($INT,$INT)", effect("imod"))
         for ((array, element, kind) in primitiveArrays) {
@@ -92,6 +110,9 @@ object Models {
 
     /** [Mode.PURE]: arrays are `Arr` values (Kt.Pure). A write is not in the table: it changes what a variable stands for. */
     private val pure: Map<String, Model> = buildMap {
+        for ((s, name) in stringReads) put(s, effect(name))
+        put(ROW, effect("aGet"))
+        put(GRID_SIZE, pure("aSize"))
         put("$INT.div($INT,$INT)", effect("idivR"))
         put("$INT.rem($INT,$INT)", effect("imodR"))
         for ((array, _, kind) in primitiveArrays) {
@@ -110,6 +131,23 @@ object Models {
     fun isArraySet(f: IrFunction): Boolean = signature(f) in arraySets
 
     private val arraySets = primitiveArrays.map { (array, element, _) -> "$array.set($array,$INT,$element)" }.toSet()
+
+    private const val GRID = "kotlin.Array"
+    private const val ROW = "$GRID.get($GRID,$INT)"
+    private const val GRID_SIZE = "$GRID.<get-size>($GRID)"
+    private const val GRID_INDICES = "kotlin.collections.<get-indices>($GRID)"
+
+    /** `g[i]` on an array of arrays. */
+    fun isRowRead(f: IrFunction): Boolean = signature(f) == ROW
+
+    /** Whether [f] asks an array of arrays for its size or indices. */
+    fun isGridOperation(f: IrFunction): Boolean = signature(f).let { it == GRID_SIZE || it == GRID_INDICES }
+
+    /** `Array(n) { init }`, translated where `init` allocates a row ([FunctionTranslator]). */
+    const val GRID_INIT = "$GRID.<init>($INT,kotlin.Function1)"
+
+    /** `arrayOf(...)`, translated where the elements are primitive arrays. */
+    const val GRID_LITERAL = "kotlin.arrayOf"
 
     /** Whether [f] reads, writes or asks about the primitive array that is its first argument, and does not keep it. */
     fun isArrayOperation(f: IrFunction): Boolean = signature(f).let { s ->
@@ -140,5 +178,6 @@ object Models {
     val rangeTo = "$INT.rangeTo($INT,$INT)"
     val until = "kotlin.ranges.until($INT,$INT)"
     val downTo = "kotlin.ranges.downTo($INT,$INT)"
-    val indices = primitiveArrays.map { "kotlin.collections.<get-indices>(${it.first})" }.toSet()
+    val indices = primitiveArrays.map { "kotlin.collections.<get-indices>(${it.first})" }.toSet() + GRID_INDICES
+    val stringIndices = "kotlin.text.<get-indices>($CHARS)"
 }

@@ -24,6 +24,7 @@ import org.jetbrains.kotlin.ir.expressions.IrGetValue
 import org.jetbrains.kotlin.ir.expressions.IrReturn
 import org.jetbrains.kotlin.ir.expressions.IrSetValue
 import org.jetbrains.kotlin.ir.expressions.IrTypeOperatorCall
+import org.jetbrains.kotlin.ir.expressions.IrVararg
 import org.jetbrains.kotlin.ir.expressions.IrWhen
 import org.jetbrains.kotlin.ir.symbols.IrValueSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
@@ -80,7 +81,7 @@ sealed interface Origin {
  *
  * A value class (SUBSET.md 13.7) is a final class whose fields are all `val`s initialized from
  * primary constructor parameters, with no `init` blocks, and whose fields have value types: `Int`,
- * `Char`, `Boolean`, value classes, and nullable versions of those. Since nothing can change an
+ * `Char`, `Boolean`, `String`, value classes, and nullable versions of those. Since nothing can change an
  * instance and nothing can observe its identity (`==` and `===` on value classes are rejected), an
  * instance is translated as an Arend value of a data type.
  *
@@ -125,7 +126,7 @@ object Effects {
     private fun isValueType(t: IrType, valueClasses: Set<IrClass>): Boolean {
         val base = t.makeNotNull()
         return when (base.classFqName?.asString()) {
-            "kotlin.Int", "kotlin.Char", "kotlin.Boolean" -> true
+            "kotlin.Int", "kotlin.Char", "kotlin.Boolean", "kotlin.String" -> true
             else -> (base as? IrSimpleType)?.classOrNull?.owner in valueClasses
         }
     }
@@ -265,7 +266,14 @@ object Effects {
 
         private fun callOrigin(e: IrCall): Set<Origin> {
             val callee = e.symbol.owner
-            if (callee.fqNameWhenAvailable?.asString() in Models.arrayLiterals) return setOf(Origin.Fresh)
+            val fq = callee.fqNameWhenAvailable?.asString()
+            if (fq in Models.arrayLiterals) return setOf(Origin.Fresh)
+            // The rows of an array of arrays belong to it: what changes one changes the other.
+            if (Models.isRowRead(callee)) return origin(e.arguments[0]!!)
+            if (fq == Models.GRID_LITERAL) {
+                val rows = (e.arguments.singleOrNull() as? IrVararg)?.elements.orEmpty()
+                return rows.flatMap { if (it is IrExpression) origin(it) else setOf(Origin.Unknown) }.toSet() + Origin.Fresh
+            }
             val g = effects[callee] ?: return setOf(Origin.Unknown)
             if (g.tier < 2) return setOf(Origin.Fresh)
             return g.resultOrigins.flatMap { o ->
@@ -277,7 +285,7 @@ object Effects {
         }
 
         /** An array, or an instance of a user class that is not a value class. */
-        private fun isHeapValue(t: IrType): Boolean = program.types.arrayElement(t) != null || isObject(t)
+        private fun isHeapValue(t: IrType): Boolean = program.types.isArray(t) || isObject(t)
 
         private fun isObject(t: IrType): Boolean = program.types.userClass(t)?.let { !program.isValueClass(it) } == true
     }

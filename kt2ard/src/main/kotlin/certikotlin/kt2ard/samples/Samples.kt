@@ -204,6 +204,14 @@ private fun runArend(
         println("\nThe arend CLI was not found, so the generated library and the proofs cannot be checked. ${ArendCli.HOW_TO_FIX}")
         return false
     }
+    // Arend reports the errors of the modules it is asked for, not those of the libraries they import, and
+    // a proof that uses a broken lemma would check. So each library is checked as a whole.
+    val shared = arend(cli, File(repoRoot, "kotlin-shared").path)
+    if (!shared.ok || shared.goals > 0) {
+        println("\n" + shared.headline("Arend reported ${shared.errors} error(s) and ${shared.goals} goal(s) in kotlin-shared:"))
+        shared.printFrom("[ERROR]", "[GOAL]")
+        return false
+    }
     println("\nTypechecking ${library.path} with ${cli.path}...")
     val generated = arend(cli, "-L", repoRoot.path, library.path)
     if (!generated.ok) {
