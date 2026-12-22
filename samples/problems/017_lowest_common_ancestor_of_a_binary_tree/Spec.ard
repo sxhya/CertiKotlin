@@ -65,8 +65,9 @@
 -- would do as well (SUBSET.md 13.7).
 \func statement : \Type =>
   \Pi (root p q : Maybe TreeNode) -> Input root p q
-    -> \Sigma (result : Maybe TreeNode) (Solution.lowestCommonAncestor-returns-in (nodeCount root Nat.+ 1) root p q result)
-               (Answer root p q result)
+    -> \Sigma (result : Maybe TreeNode)
+              (Solution.lowestCommonAncestor-returns-in (nodeCount root Nat.+ 1) root p q result)
+              (Answer root p q result)
 
 -- The contract of lowestCommonAncestor, the interface kt2ard generates proof goals from (in
 -- SolutionGoals). It must also hold at the recursive calls, on subtrees that may hold both `p` and
