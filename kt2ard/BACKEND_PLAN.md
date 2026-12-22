@@ -311,3 +311,27 @@ run because its statements depend on the final shape of the combinators.
   change. The golden tests of §5 are the tripwire.
 - **Trust.** The translator and the model table are unverified. Differential testing against
   the JVM runner is the only check on them.
+
+## 9. Next steps
+
+Proposals for the translator and the proofs, after goal generation for loops and for tier 1 arrays
+(kt2ard README, "Specifications").
+
+1. **Match a smart cast once.** After a null check such as `if (node == null) return 0`, the
+   translator casts `node` again at every use, and each cast is a step in the generated proofs.
+   Have it match once on `node` after the null check and use the payload from then on.
+2. **State passing for fresh arrays, as Aeneas does.** If every caller passes a tier 2 function an
+   array that it allocated itself and that no other argument can alias, translate the function by
+   state passing instead of on the heap: `maxGain : … -> Arr Int32 -> Result (\Sigma Int32 (Arr Int32))`.
+   019's `best` is exactly this case (`maxPathSum` allocates it and passes it only to `maxGain`),
+   and the alias analysis of `Effects.kt` already knows that it is a fresh local. 019 would then
+   have no heap code at all, and would be within the goal generator's reach once that handles
+   writes to array values.
+3. **A Hoare/WP layer over `KM`.** Triples with exceptional postconditions, like seL4's `validE`
+   or Lean's `Std.Do`, with specification lemmas for `arrGet`, `arrSet` and `alloc`, to extend the
+   goal generator to tiers 1 and 2 in general (tier 1 arrays have goals today, through the array
+   models of `Kt.Models`). Combined with a typed heap, or with the heap invariant of AREND_PLAN.md
+   §3.8 proved once, it also discharges the `unsupported` branches of heap operations, which heap
+   proofs handle one by one today.
+4. **A decision procedure for `+Z` and `<=Z`.** A small one, for linear arithmetic over the
+   specifications' integers. It would remove more proof lines than any change to the monad.
