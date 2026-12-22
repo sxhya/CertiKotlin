@@ -59,7 +59,8 @@ sealed interface GoalResult {
  * A function with a measure (`f-measure`) also gets termination goals, `f-termination-goals`, and
  * `f-termination`, which proves `f-terminates` from them: the same walk, over any run of the code
  * (`returns : <code> = o`), shows `isOkR o = true`. Each call needs a smaller measure (`decL`) and
- * the callee's precondition (`tpreL`); a smart cast or `!!` that no condition on the path justifies
+ * the callee's precondition (`tpreL`), and a callee that returns arrays it changes also gives its
+ * postcondition, from its contract, which `f-termination` then takes; a smart cast or `!!` that no condition on the path justifies
  * needs a reason (`castL`, `nullL`), and so does a path that throws (`throwL`).
  *
  * The walk reads the structure of the generated code: calls of translated functions are
@@ -81,6 +82,9 @@ sealed interface GoalResult {
  * A tier 1 body runs on a private heap, which its goals never mention: each array it allocates is a
  * model, an `Arr` value that a write replaces by `aset a i v` (Kt.Models), and the generated proof
  * keeps for each array a proof that the current heap holds its model ([HeapArray]).
+ *
+ * An array that tier 0 code changes by state passing ([Ownership]) is a value like any other: a write gives
+ * `aset a i v`, and a call returns the new values as components of its result.
  *
  * Supported so far: conditions, local values, join points, field reads of `Int` and nullable
  * references, smart casts, `!!`, array reads and loops in tier 0, `Int` arrays and their loops in
@@ -196,9 +200,12 @@ class Goals(functions: List<CodeFunction>) {
             contracts.joinToString("") { " (${it.name}-c : ${it.name}-contract)" } + terminations.joinToString("") { " (${it.name}-t : ${it.name}-terminates)" }
         for (b in Contracts.terminationBinders(f).dropLast(1)) lines += "  $b"
         lines += "  : \\Sigma (result : ${ArendPrinter.inline(f.resultType)}) (${f.ref("returns")}$view result) (${f.name}-post$specArgs result)"
-        lines += "  => \\let t => ${f.name}-termination$invs tgoals${terminations.joinToString("") { " ${it.name}-t" }}$view$pre (suc ($measure)) (ltN-suc ($measure))"
         val tg = if (f.function in sharing) " tgoals" else ""
-        lines += "     \\in (t.1, (suc ($measure), t.2), ${f.name}-sound$invs goals$tg${contracts.joinToString("") { " ${it.name}-c" }}$view$pre (suc ($measure), t.2))"
+        val sound = "${f.name}-sound$invs goals$tg${contracts.joinToString("") { " ${it.name}-c" }}"
+        // The contracts `f-termination` needs: that of `f` itself is proved by `f-sound`.
+        val stateful = statefulCallees(f).joinToString("") { if (it.function == f.function) " ($sound)" else " ${it.name}-c" }
+        lines += "  => \\let t => ${f.name}-termination$invs tgoals$stateful${terminations.joinToString("") { " ${it.name}-t" }}$view$pre (suc ($measure)) (ltN-suc ($measure))"
+        lines += "     \\in (t.1, (suc ($measure), t.2), $sound$view$pre (suc ($measure), t.2))"
         return ARaw(lines)
     }
 
@@ -223,6 +230,13 @@ class Goals(functions: List<CodeFunction>) {
         }
     }
 
+    /**
+     * The functions [f] calls, itself included, that return arrays they change: what the code after such a
+     * call can rely on is what their contracts say of the arrays, so termination needs those contracts.
+     */
+    private fun statefulCallees(f: CodeFunction): List<CodeFunction> =
+        userCalls(f.code).distinct().mapNotNull { byName[it] }.filter { it.changed.isNotEmpty() }
+
     /** The functions whose contract goals take some goals from the termination goals (`tgoals`). */
     private val sharing = mutableSetOf<String>()
 
@@ -237,6 +251,8 @@ class Goals(functions: List<CodeFunction>) {
         val calleeParams = LinkedHashMap<String, String>()
         for (g in callees) calleeParams[g.function] = "${g.name}-t"
         val walker = Walker(f, Mode.TOTAL, emptySet(), calleeParams)
+        val stateful = statefulCallees(f)
+        val contractBinders = stateful.joinToString("") { " (${it.name}-c : ${it.name}-contract)" }
         val proof = walker.run()
         terminationDone[f.function] = callees
         val goalLines = mutableListOf<String>()
@@ -252,7 +268,7 @@ class Goals(functions: List<CodeFunction>) {
         val pre = if (f.contract!!.hasPre) " (pre : ${f.name}-pre$specArgs)" else ""
         val fuelLines = mutableListOf<String>()
         fuelLines += "-- Termination of ${f.displayName} for a given amount of fuel, by induction on it: every run returns."
-        fuelLines += "\\func ${f.name}-terminates-fuel${invsBinder(f)} (goals : ${f.name}-termination-goals${invsArg(f)})$calleeBinders${fuelBinders(f, allParams = false)}$pre"
+        fuelLines += "\\func ${f.name}-terminates-fuel${invsBinder(f)} (goals : ${f.name}-termination-goals${invsArg(f)})$contractBinders$calleeBinders${fuelBinders(f, allParams = false)}$pre"
         fuelLines += "  (enough : ltN (${f.name}-measure$specArgs) fuel = true)"
         fuelLines += "  {o : Result ${ArendPrinter.inline(App(Id("x"), listOf(f.resultType))).removePrefix("x ")}} (returns : ${f.function} ${callArgs(f, allParams = false)} = o) : isOkR o = true \\elim fuel"
         fuelLines += "  | 0 => absurd (false/=true enough)"
@@ -261,11 +277,12 @@ class Goals(functions: List<CodeFunction>) {
 
         val lines = mutableListOf<String>()
         lines += "-- Termination of ${f.displayName}, from its goals" + (if (callees.isEmpty()) "." else " and the termination of the functions it calls.")
-        lines += "-- `${f.name}-termination${invsArg(f)} goals${callees.joinToString("") { " " + calleeParams.getValue(it.function) }}` is a proof of `${f.name}-terminates`."
-        lines += "\\func ${f.name}-termination${invsBinder(f)} (goals : ${f.name}-termination-goals${invsArg(f)})$calleeBinders"
+        if (stateful.isNotEmpty()) lines += "-- It also takes the contracts of the functions that return arrays they change, which say what is known of those."
+        lines += "-- `${f.name}-termination${invsArg(f)} goals${stateful.joinToString("") { " ${it.name}-c" }}${callees.joinToString("") { " " + calleeParams.getValue(it.function) }}` is a proof of `${f.name}-terminates`."
+        lines += "\\func ${f.name}-termination${invsBinder(f)} (goals : ${f.name}-termination-goals${invsArg(f)})$contractBinders$calleeBinders"
         for (b in Contracts.terminationBinders(f)) lines += "  $b"
         lines += "  : ${Contracts.terminationResult(f)}"
-        val args = (listOfNotNull("invs".takeIf { hasLoops(f) }, "goals") + calleeParams.values + "fuel" + f.viewParams.map { it.name } +
+        val args = (listOfNotNull("invs".takeIf { hasLoops(f) }, "goals") + stateful.map { "${it.name}-c" } + calleeParams.values + "fuel" + f.viewParams.map { it.name } +
             listOfNotNull("pre".takeIf { f.contract!!.hasPre }) + "enough").joinToString(" ")
         lines += "  => okR-of (${f.name}-terminates-fuel $args idp)"
         return GoalResult.Generated(invariants(f) + listOf(ARaw(goalLines), ARaw(fuelLines), ARaw(lines)), callees) to walker.goals
@@ -540,7 +557,7 @@ class Goals(functions: List<CodeFunction>) {
                 (if (f.contract?.hasPre == true && mode != Mode.FRAME) {
                     listOf(Binder("pre", App(Id("${f.name}-pre"), f.specParams.map { Id(it.name) } + heapArgs(Id("heap"))), false))
                 } else emptyList())
-            val used = f.params.map { it.name }.toSet() + calleeParams.values +
+            val used = f.params.map { it.name }.toSet() + calleeParams.values + statefulCallees(f).map { "${it.name}-c" } +
                 setOf("heap", "pre", "goals", "invs", "fuel", "result", "heap'", "returns", "cond!", "m!", "enough")
             val vars = f.params.associate { p ->
                 p.name to (if (mode != Mode.FRAME && p.isReceiver && f.receiverConstant != null) Id(f.receiverConstant) else Id(p.name))
@@ -641,6 +658,7 @@ class Goals(functions: List<CodeFunction>) {
                 m is Prim && (m.op == PrimOp.SMART_CAST || m.op == PrimOp.NOT_NULL) -> cast(m, m.args.single(), code, st)
                 m is Prim && m.op == PrimOp.PURE -> walk(code.k, st.copy(vars = st.vars + (code.x to subst(m.args.last(), st))))
                 m is App && m.head == Id("aGet") && m.args.size == 2 && pure && !local -> arrayRead(m.args[0], m.args[1], code, st)
+                m is App && m.head == Id("aSet") && m.args.size == 3 && pure && !local -> arrayWrite(m.args[0], m.args[1], m.args[2], code, st)
                 m is App && local && (m.head as? Id)?.text in HEAP_OPS -> heapStep(m, code, st)
                 m is AExpr.Call -> call(m, code, st)
                 m is Prim -> throw GoalsUnsupported("`${m.name}` is not supported yet")
@@ -883,18 +901,24 @@ class Goals(functions: List<CodeFunction>) {
             val viewValues = g.viewArgs(argValues)
             val run = if (g.function == f.function) {
                 App(Id("okR-of"), listOf(App(Id("${f.name}-terminates-fuel"),
-                    invsIds + Id("goals") + calleeParams.values.map(::Id) + fuel + viewValues + listOfNotNull(pre) + enough + Id("idp"))))
+                    invsIds + Id("goals") + statefulCallees(f).map { Id("${it.name}-c") } + calleeParams.values.map(::Id) + fuel + viewValues + listOfNotNull(pre) + enough + Id("idp"))))
             } else {
                 App(Id(calleeParams.getValue(g.function)), viewValues + listOfNotNull(pre) + fuel + enough)
             }
             val (r, s1) = st.fresh("r$line"); st = s1
             val (callName, s2) = st.fresh("call$line"); st = s2
-            val rest = walk(code.k, st.copy(
+            val after = st.copy(
                 vars = st.vars + (code.x to Id(r)), types = st.types + (code.x to g.resultType),
                 ctx = st.ctx + Binder(r, g.resultType, true),
                 e = App(Id("bindR-ok"), listOf(Id(callName), st.e)),
-            ))
-            return Proof.CaseTuple(run, listOf(r, callName), rest)
+            )
+            if (g.changed.isEmpty()) return Proof.CaseTuple(run, listOf(r, callName), walk(code.k, after))
+            // The code goes on with the arrays as [g] leaves them, of which its contract says what is known.
+            val (postName, s3) = after.fresh("$r-post")
+            val contract = App(Id("${g.name}-c"), viewValues + listOfNotNull(pre) + Implicit(Id(r)) + AExpr.Tuple(listOf(fuel, Id(callName))))
+            val post = App(Id("${g.name}-post"), specValues + Id(r))
+            return Proof.CaseTuple(run, listOf(r, callName), Proof.Let(postName, contract,
+                walk(code.k, s3.copy(ctx = s3.ctx + Binder(postName, post, false)))))
         }
 
         /**
@@ -1086,6 +1110,33 @@ class Goals(functions: List<CodeFunction>) {
             val (e, st2) = st1.fresh("e")
             // A read of the same element again teaches nothing new.
             return Proof.CaseTuple(App(Id("aGetR-step"), listOf(st.e)), listOf(fact, e),
+                next(st2.copy(ctx = if (known != null) st2.ctx else st2.ctx + Binder(fact, inBounds, false), e = Id(e))))
+        }
+
+        /**
+         * `aSet xs i v >>=R \lam xs' => k`, a write in state-passing code: as [arrayRead], the index was in
+         * bounds (`bL`) or must be (`boundsL`), and the walk goes on with `aset xs i v`.
+         */
+        private fun arrayWrite(array: AExpr, index: AExpr, value: AExpr, code: AExpr.Bind, st: State): Proof {
+            val xs = subst(array, st)
+            val i = subst(index, st)
+            val inBounds = Eq(App(Id("ltN"), listOf(i, App(Id("alen"), listOf(xs)))), TRUE)
+            val arrayType = typeOf(array, st)
+            val changed = App(Id("aset"), listOf(xs, i, subst(value, st)))
+            fun next(st1: State) = walk(code.k, st1.copy(
+                vars = st1.vars + (code.x to changed),
+                types = if (arrayType != null) st1.types + (code.x to arrayType) else st1.types,
+            ))
+            val line = st.line?.toString() ?: ""
+            val (fact, st1) = st.fresh("b$line")
+            val known = st.ctx.firstOrNull { !it.implicit && it.type == inBounds }
+            if (mode == Mode.TOTAL) {
+                if (known != null) return next(st1.copy(e = App(Id("aSetR-total"), listOf(Id(known.name), st.e))))
+                val q = goal("bounds$line", st, inBounds)
+                return Proof.Let(fact, q, next(st1.copy(ctx = st1.ctx + Binder(fact, inBounds, false), e = App(Id("aSetR-total"), listOf(Id(fact), st.e)))))
+            }
+            val (e, st2) = st1.fresh("e")
+            return Proof.CaseTuple(App(Id("aSetR-step"), listOf(st.e)), listOf(fact, e),
                 next(st2.copy(ctx = if (known != null) st2.ctx else st2.ctx + Binder(fact, inBounds, false), e = Id(e))))
         }
 
@@ -1539,7 +1590,12 @@ class Goals(functions: List<CodeFunction>) {
     // Terms
 
     private fun subst(e: AExpr, st: State): AExpr = when (e) {
-        is Id -> st.vars[e.text] ?: e
+        is Id -> st.vars[e.text] ?: e.also {
+            // An array literal `(x :: y :: nil)` is text, so a variable in it that the goals name otherwise would be wrong.
+            if ("::" in e.text && e.text.split(NAME_SEPARATORS).any { x -> st.vars[x].let { it != null && it != Id(x) } }) {
+                throw GoalsUnsupported("an array literal of computed values is not supported yet")
+            }
+        }
         is App -> App(subst(e.head, st), e.args.map { subst(it, st) })
         is Implicit -> Implicit(subst(e.arg, st))
         is AExpr.Tuple -> AExpr.Tuple(e.items.map { subst(it, st) })

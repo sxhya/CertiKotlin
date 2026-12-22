@@ -77,7 +77,7 @@ typealias StmtK = (Env) -> AExpr
  * Translates the body of one Kotlin function to Arend in continuation-passing style.
  *
  * Every translation function receives the code that follows as a continuation `k` and returns
- * Arend code of type `M R`, where `R` is [resultRep] and `M` is `KM` in [Mode.HEAP] and `Result` in
+ * Arend code of type `M R`, where `R` is [resultType] and `M` is `KM` in [Mode.HEAP] and `Result` in
  * [Mode.PURE] (see [Mode]). Effectful operations become `m >>= \lam t => k t` (`>>=R` in pure
  * code); `return` ignores `k`; a construct whose continuation is reached from several branches binds
  * it once as a join point (`\let k (x : T) ... : M R => ... \in`).
@@ -90,6 +90,11 @@ typealias StmtK = (Env) -> AExpr
  * Mutable locals are not heap cells: each assignment binds a new Arend variable, a join point
  * takes the variables a construct assigns as parameters, and a loop carries them as its state.
  *
+ * In pure code an array that changes is like a mutable local (state passing, [Ownership]): a write
+ * `a[i] = v` binds the variable `a` to the changed array, and a call of a function that changes `a`
+ * to the new value the function returns. Each such array has one variable, whose current value is the
+ * array's, so an argument that is such a variable is read after all arguments are evaluated.
+ *
  * [fuel] is the name of the fuel variable after the function's entry decrement. Calls and loops
  * all receive it.
  *
@@ -99,7 +104,7 @@ typealias StmtK = (Env) -> AExpr
 @OptIn(UnsafeDuringIrConstructionAPI::class)
 class FunctionTranslator(
     private val program: ProgramInfo,
-    private val resultRep: Rep,
+    private val resultType: AExpr,
     private val names: NameSupply,
     val mode: Mode = Mode.HEAP,
     private val fuel: String = "fuel",
@@ -130,7 +135,9 @@ class FunctionTranslator(
     fun stmt(s: IrStatement, env: Env, k: StmtK): AExpr = when (s) {
         is IrVariable -> {
             val init = s.initializer
-            if (init == null) bindVar(s, defaultOf(s), env, k)
+            // Another name for an array is no other array: uses of it read the variable it names.
+            if (arrayRoot(s) != s) k(env)
+            else if (init == null) bindVar(s, defaultOf(s), env, k)
             else expr(init, env) { v, env1 -> coerceK(v, init.type, s.type, env1) { cv, env2 -> bindVar(s, cv, env2, k) } }
         }
         is IrExpression -> expr(s, env) { _, env1 -> k(env1) }
@@ -152,7 +159,7 @@ class FunctionTranslator(
 
     fun expr(e: IrExpression, env: Env, k: ValueK): AExpr = when (e) {
         is IrConst -> k(const(e), env)
-        is IrGetValue -> k(env.vars[e.symbol] ?: throw Unsupported(e, "unbound variable ${e.symbol.owner.name}"), env)
+        is IrGetValue -> k(env.vars[arrayRoot(e.symbol.owner).symbol] ?: throw Unsupported(e, "unbound variable ${e.symbol.owner.name}"), env)
         is IrSetValue -> expr(e.value, env) { v, env1 ->
             coerceK(v, e.value.type, e.symbol.owner.type, env1) { cv, env2 ->
                 bindVar(e.symbol.owner, cv, env2) { env3 -> k(AExpr.unit, env3) }
@@ -279,7 +286,7 @@ class FunctionTranslator(
             val args = listOfNotNull(if (valueRep != null) v else null) + assigned.map { envAtJump.vars.getValue(it.symbol) }
             AExpr.Jump(j, args)
         }
-        return Let(false, j, params, km(resultRep.type), body, gen(call))
+        return Let(false, j, params, km(resultType), body, gen(call))
     }
 
     private fun whenExpr(e: IrWhen, env: Env, k: ValueK, asStatement: Boolean = false): AExpr {
@@ -343,7 +350,7 @@ class FunctionTranslator(
                 ifThenElse(c, optionalExpr(loop.body, env1) { env2 -> continueCode(env2) }, exit(AExpr.unit, env1))
             }
             at(loop, Prim(PrimOp.LOOP, mode.loop, listOf(
-                Implicit(stateType(state)), Implicit(resultRep.type), Id(fuel), pack(state, env),
+                Implicit(stateType(state)), Implicit(resultType), Id(fuel), pack(state, env),
                 Lam(listOf(param, again), unpackCode(body)),
             )))
         }
@@ -388,7 +395,7 @@ class FunctionTranslator(
      * with [read], the element that `read index` reads at the start of each iteration.
      */
     private fun iterate(
-        loop: ForLoop, first: AExpr, more: AExpr, last: AExpr, step: AExpr, read: ((AExpr) -> AExpr)?, env1: Env, k: StmtK,
+        loop: ForLoop, first: AExpr, more: AExpr, last: AExpr, step: AExpr, read: ((AExpr, Env) -> AExpr)?, env1: Env, k: StmtK,
     ): AExpr {
         val state = assignedOuterVars(loop.block, env1)
         return withJoin(env1, state, null, { _, envAfter -> k(envAfter) }) { exit ->
@@ -402,11 +409,11 @@ class FunctionTranslator(
                 rest(loopEnv.withVar(loop.loopVar.symbol, Id(i)))
             } else {
                 val x = names.fresh(loop.loopVar.name.asString())
-                Bind(read(Id(i)), x, rest(loopEnv.withVar(loop.loopVar.symbol, Id(x))), mode.bind)
+                Bind(read(Id(i), loopEnv), x, rest(loopEnv.withVar(loop.loopVar.symbol, Id(x))), mode.bind)
             }
             val (exitParam, exitEnv, exitUnpack) = unpack(state, env1)
             at(loop.block, Prim(PrimOp.FOR, mode.forProgression, listOf(
-                Implicit(stateType(state)), Implicit(resultRep.type), Id(fuel), first, more, last, step, pack(state, env1),
+                Implicit(stateType(state)), Implicit(resultType), Id(fuel), first, more, last, step, pack(state, env1),
                 Lam(listOf(i, param, again), unpackCode(bodyCode)),
                 Lam(listOf(exitParam), exitUnpack(exit(AExpr.unit, exitEnv))),
             )))
@@ -423,13 +430,16 @@ class FunctionTranslator(
         iterable: IrExpression,
         element: ArrayElement,
         env: Env,
-        k: (AExpr, (AExpr) -> AExpr, Env) -> AExpr,
+        k: (AExpr, (AExpr, Env) -> AExpr, Env) -> AExpr,
     ): AExpr = expr(iterable, env) { v, env1 ->
         bindValue("array", v, rep(iterable.type), env1) { a, env2 ->
             if (mode == Mode.PURE) {
-                bindValue("size", AExpr.app("aSize", a), Rep.IntRep, env2) { n, env3 -> k(n, { i -> AExpr.app("aGet", a, i) }, env3) }
+                bindValue("size", AExpr.app("aSize", a), Rep.IntRep, env2) { n, env3 ->
+                    // An array the body changes is read as it is when the loop gets to the element.
+                    k(n, { i, now -> AExpr.app("aGet", currentArray(iterable, now) ?: a, i) }, env3)
+                }
             } else {
-                bindEffect(AExpr.app("arrSize", a), env2) { n, env3 -> k(n, { i -> AExpr.app("arrGet", element.elementRep!!.codec, a, i) }, env3) }
+                bindEffect(AExpr.app("arrSize", a), env2) { n, env3 -> k(n, { i, _ -> AExpr.app("arrGet", element.elementRep!!.codec, a, i) }, env3) }
             }
         }
     }
@@ -481,7 +491,8 @@ class FunctionTranslator(
     private fun args(call: IrMemberAccessExpression<*>, env: Env, k: (List<AExpr>, Env) -> AExpr): AExpr {
         val params = (call.symbol.owner as org.jetbrains.kotlin.ir.declarations.IrFunction).parameters
         fun go(i: Int, env1: Env, acc: List<AExpr>): AExpr {
-            if (i == params.size) return k(acc, env1)
+            // The evaluation of a later argument may have changed an array passed before it.
+            if (i == params.size) return k(acc.mapIndexed { j, v -> currentArray(call.arguments[j], env1) ?: v }, env1)
             val arg = call.arguments[i] ?: throw Unsupported(call, "default arguments are not supported yet")
             if (arg is IrVararg) throw Unsupported(arg, "vararg arguments are not supported here")
             return expr(arg, env1) { v, env2 ->
@@ -489,6 +500,31 @@ class FunctionTranslator(
             }
         }
         return go(0, env, emptyList())
+    }
+
+    /**
+     * In pure code, the array that the variable [e] holds in [env], if [e] is one that never gets another
+     * array (a parameter or a `val`, as every array that changes has).
+     */
+    private fun currentArray(e: IrExpression?, env: Env): AExpr? {
+        if (mode != Mode.PURE || e !is IrGetValue || types.arrayElement(e.type) == null) return null
+        val root = arrayRoot(e.symbol.owner)
+        if ((root as? IrVariable)?.isVar == true) return null
+        return env.vars[root.symbol]
+    }
+
+    /** In pure code, the variable that stands for the array [v] holds ([Ownership.root]); otherwise [v]. */
+    private fun arrayRoot(v: IrValueDeclaration): IrValueDeclaration =
+        if (mode == Mode.PURE && types.arrayElement(v.type) != null) Ownership.root(v) else v
+
+    /** `a[i] = v` in pure code: `aSet a i v >>=R \lam a' => ...`, after which the variable `a` is `a'`. */
+    private fun arrayWrite(e: IrCall, env: Env, k: ValueK): AExpr {
+        val array = (e.arguments[0] as? IrGetValue)?.symbol?.owner?.let(::arrayRoot)
+            ?: throw Unsupported(e, "internal: a write to an array without a variable, in code without a heap")
+        return args(e, env) { vs, env1 ->
+            val name = names.fresh(array.name.asString())
+            Bind(App(Id("aSet"), vs), name, k(AExpr.unit, env1.withVar(array.symbol, Id(name))), mode.bind)
+        }
     }
 
     private fun call(e: IrCall, env: Env, k: ValueK): AExpr {
@@ -501,6 +537,8 @@ class FunctionTranslator(
             "kotlin.internal.ir.greater", "kotlin.internal.ir.greaterOrEqual" -> return comparison(e, fq, env, k)
         }
         Models.arrayLiterals[fq]?.let { (element, con) -> return arrayLiteral(e, element, con, env, k) }
+
+        if (mode == Mode.PURE && Models.isArraySet(callee)) return arrayWrite(e, env, k)
 
         // A default accessor of a property of a user class: a field of the object or value.
         val property = callee.correspondingPropertySymbol?.owner
@@ -542,7 +580,8 @@ class FunctionTranslator(
         val calleeTier = program.tierOf(callee)
         val direct = mode == Mode.PURE || calleeTier == 2
         if (mode == Mode.PURE && calleeTier == 2) throw Unsupported(e, "internal: code without a heap calls ${callee.name}, which needs one")
-        if (direct) return bindEffect(at(e, AExpr.Call(ref, Id(fuel), vs)), env, k)
+        if (direct) return bindEffect(at(e, AExpr.Call(ref, Id(fuel), vs)), env) { r, env1 -> newStates(e, callee, r, env1, k) }
+        if (program.returnedParams(callee).isNotEmpty()) throw Unsupported(e, "internal: heap code calls ${callee.name}, which returns the arrays it changes")
         fun go(i: Int, acc: List<AExpr>, env1: Env): AExpr {
             if (i == vs.size) {
                 val call = AExpr.app("liftR", at(e, AExpr.Call(ref, Id(fuel), acc)))
@@ -555,6 +594,25 @@ class FunctionTranslator(
             return bindEffect(Crossing.freeze(element, vs[i]), env1) { a, env2 -> go(i + 1, acc + a, env2) }
         }
         return go(0, emptyList(), env)
+    }
+
+    /**
+     * Takes apart what a call of [callee] returned, [r]: its result, for the code that follows, and the
+     * new values of the arrays it changed, for the variables that hold them ([StateResult]).
+     */
+    private fun newStates(e: IrCall, callee: IrSimpleFunction, r: AExpr, env: Env, k: ValueK): AExpr {
+        val changed = program.returnedParams(callee)
+        if (changed.isEmpty()) return k(r, env)
+        val hasValue = StateResult.hasValue(callee)
+        val single = !hasValue && changed.size == 1
+        fun part(i: Int) = if (single) r else AExpr.Proj(r, i + 1)
+        fun go(i: Int, env1: Env): AExpr {
+            if (i == changed.size) return k(if (hasValue) part(0) else AExpr.unit, env1)
+            // An array that no variable holds was new, and nothing can read it any more.
+            val v = (e.arguments[changed[i]] as? IrGetValue)?.symbol?.owner?.let(::arrayRoot) ?: return go(i + 1, env1)
+            return bindVar(v, part(i + (if (hasValue) 1 else 0)), env1) { env2 -> go(i + 1, env2) }
+        }
+        return go(0, env)
     }
 
     /** The element kind of an array passed between heap code and a function of tier 0 or 1. */
@@ -787,7 +845,7 @@ class FunctionTranslator(
         return !t.isMarkedNullable() && (fq == "kotlin.Unit" || fq == "kotlin.Nothing")
     }
 
-    /** The variables in scope at [env] that [e] assigns, in order of first assignment. */
+    /** The variables in scope at [env] that [e] assigns, or whose arrays it changes in pure code, in order of first assignment. */
     private fun assignedOuterVars(e: IrElement, env: Env): List<IrValueDeclaration> {
         val result = LinkedHashSet<IrValueDeclaration>()
         e.acceptVoid(object : IrVisitorVoid() {
@@ -795,6 +853,10 @@ class FunctionTranslator(
             override fun visitSetValue(expression: IrSetValue) {
                 if (expression.symbol in env.vars) result += expression.symbol.owner
                 expression.acceptChildrenVoid(this)
+            }
+            override fun visitCall(expression: IrCall) {
+                expression.acceptChildrenVoid(this)
+                if (mode == Mode.PURE) result += Ownership.changedVariables(expression, program::returnedParams).filter { it.symbol in env.vars }
             }
         })
         return result.toList()
@@ -806,6 +868,28 @@ private val TOTAL_COMPARISONS = setOf(
     "kotlin.internal.ir.EQEQ", "kotlin.internal.ir.less", "kotlin.internal.ir.lessOrEqual",
     "kotlin.internal.ir.greater", "kotlin.internal.ir.greaterOrEqual",
 )
+
+/**
+ * What a function translated by state passing returns ([Ownership]): its Kotlin result, unless that is
+ * `Unit`, and then the new value of each array parameter it changes; a tuple, if that is more than one.
+ */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+object StateResult {
+    fun hasValue(f: IrSimpleFunction): Boolean = f.returnType.classFqName?.asString() != "kotlin.Unit"
+
+    fun type(f: IrSimpleFunction, changed: List<Int>, value: AExpr, types: TypeMapper): AExpr {
+        if (changed.isEmpty()) return value
+        val parts = listOfNotNull(value.takeIf { hasValue(f) }) + changed.map { types.rep(f.parameters[it].type, Mode.PURE).type }
+        return parts.singleOrNull() ?: AExpr.Sigma(parts)
+    }
+
+    /** The result [value] of a return at [env], where the parameters hold their arrays' final values. */
+    fun value(f: IrSimpleFunction, changed: List<Int>, value: AExpr, env: Env): AExpr {
+        if (changed.isEmpty()) return value
+        val parts = listOfNotNull(value.takeIf { hasValue(f) }) + changed.map { env.vars.getValue(f.parameters[it].symbol) }
+        return parts.singleOrNull() ?: AExpr.Tuple(parts)
+    }
+}
 
 /** Arrays passing between heap code and functions of tier 0 or 1 (kotlin-shared's Kt.Heap). */
 object Crossing {

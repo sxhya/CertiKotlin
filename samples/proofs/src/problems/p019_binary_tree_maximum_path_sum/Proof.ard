@@ -1,0 +1,650 @@
+-- | Problem 019: the solution returns the largest path sum of the tree.
+--
+-- 1. The code. `maxGain` returns `gain node` and raises `best[0]` to `peak node best[0]` (Spec.ard).
+-- 2. The values. Node values are within 1000 and there are at most 30000 nodes, so no sum wraps, and
+--    `gain` and `peak` satisfy the integer equations one expects.
+-- 3. No path is better. A path goes up and then down. Its part below a node is worth at most the
+--    `gain` there, so the whole path is worth at most what `peak` counts for its highest node.
+-- 4. Some path is as good: from the highest node down the better children on both sides.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Models
+\import Kt.Spec
+\import Kt.Arith
+\import Kt.Ring
+\import Kt.Integers
+\import Kt.Lemmas
+\import problems.p019_binary_tree_maximum_path_sum.Solution
+\import problems.p019_binary_tree_maximum_path_sum.Spec
+\import problems.p019_binary_tree_maximum_path_sum.SolutionGoals
+
+-- 1. The code
+
+-- A tree with a node is larger than its subtrees.
+\func left-smaller (n : TreeNode) : ltN (nodeCount (TreeNode.left n)) (nodeCount (just n)) = true \elim n
+  | mkTreeNode _ l r => ltN-plus-l (nodeCount l) (nodeCount r)
+
+\func right-smaller (n : TreeNode) : ltN (nodeCount (TreeNode.right n)) (nodeCount (just n)) = true \elim n
+  | mkTreeNode _ l r => ltN-plus-r (nodeCount l) (nodeCount r)
+
+\func nonempty {a b : Arr Int32} (p : ltN 0 (alen a) = true) (e : alen b = alen a) : ltN 0 (alen b) = true
+  => transport (\lam n => ltN 0 n = true) (inv e) p
+
+\func maxGain-tgoals : maxGain-termination-goals \cowith
+  | tpre25 pre _ _ => pre
+  | dec25 _ _ {n} is => transport (\lam t => ltN (nodeCount (TreeNode.left n)) (nodeCount t) = true) (inv is) (left-smaller n)
+  | tpre26 pre _ _ post => nonempty pre post.1
+  | dec26 _ _ {n} is _ => transport (\lam t => ltN (nodeCount (TreeNode.right n)) (nodeCount t) = true) (inv is) (right-smaller n)
+  | bounds26 pre _ _ post post' => nonempty pre (post'.1 *> post.1)
+
+-- What the code computes from the results for the subtrees is what `gain` and `peak` say.
+\func gain-node (n : TreeNode) {x y : Int32} (xl : x = gain (TreeNode.left n)) (yr : y = gain (TreeNode.right n))
+  : iadd (TreeNode.val n) (imax (imax 0 x) (imax 0 y)) = gain (just n) \elim n
+  | mkTreeNode v l r => pmap2 (\lam x y => iadd v (imax (imax 0 x) (imax 0 y))) xl yr
+
+\func peak-node (n : TreeNode) {b x y c c' : Int32} (xl : x = gain (TreeNode.left n)) (yr : y = gain (TreeNode.right n))
+  (cl : c = peak (TreeNode.left n) b) (cr : c' = peak (TreeNode.right n) c)
+  : imax c' (iadd (iadd (TreeNode.val n) (imax 0 x)) (imax 0 y)) = peak (just n) b \elim n
+  | mkTreeNode v l r => pmap2 imax (cr *> pmap (peak r) cl) (pmap2 (\lam x y => iadd (iadd v (imax 0 x)) (imax 0 y)) xl yr)
+
+\func is-nothing {A : \Type} {m : Maybe A} (p : isNothing m = true) : m = nothing \elim m
+  | nothing => idp
+  | just _ => absurd (false/=true p)
+
+\func maxGain-correct : maxGain-goals \cowith
+  | ret22 {node} {best} _ c => (idp, pmap gain (inv (is-nothing c)), pmap (\lam t => peak t (nth best 0)) (inv (is-nothing c)))
+  | ret32 {node} {best} pre _ {n} is {r} post {r'} post' _ =>
+      (alen-aset r'.2 0 _ *> post'.1 *> post.1,
+       gain-node n post.2 post'.2 *> pmap gain (inv is),
+       nth-aset-same r'.2 0 _ *> peak-node n post.2 post'.2 post.3 post'.3 *> pmap (\lam t => peak t (nth best 0)) (inv is))
+
+\func maxGain-proof : maxGain-contract => maxGain-sound maxGain-correct maxGain-tgoals
+
+\func maxGain-t : maxGain-terminates => maxGain-termination maxGain-tgoals maxGain-proof
+
+-- 2. The values
+
+-- What `maxGain` counts for a subtree, as integers, and what it counts for a node as the highest.
+\func G (t : Maybe TreeNode) : Int => toZ (gain t)
+\func G0 (t : Maybe TreeNode) : Int => toZ (gain0 t)
+
+\func P (t : Maybe TreeNode) : Int \elim t
+  | nothing => pos 0
+  | just (mkTreeNode v l r) => toZ v +Z G0 l +Z G0 r
+
+\func Values (t : Maybe TreeNode) : \Type => everyValue t (between (-1000) 1000) = true
+\func Small (t : Maybe TreeNode) : \Type => leN (nodeCount t) 30000 = true
+\func Ok (t : Maybe TreeNode) : \Type => \Sigma (Values t) (Small t)
+
+\func ok-value {v : Int32} {l r : Maybe TreeNode} (ok : Ok (just (mkTreeNode v l r))) : (toZ v <=Z pos 1000) = true
+  => (and-true (and-true (and-true ok.1).1).1).2
+
+\func ok-left {v : Int32} {l r : Maybe TreeNode} (ok : Ok (just (mkTreeNode v l r))) : Ok l
+  => ((and-true (and-true ok.1).1).2,
+      leN-trans {nodeCount l} {suc (nodeCount l Nat.+ nodeCount r)} {30000} (leN-of-ltN (ltN-plus-l (nodeCount l) (nodeCount r))) ok.2)
+
+\func ok-right {v : Int32} {l r : Maybe TreeNode} (ok : Ok (just (mkTreeNode v l r))) : Ok r
+  => ((and-true ok.1).2,
+      leN-trans {nodeCount r} {suc (nodeCount l Nat.+ nodeCount r)} {30000} (leN-of-ltN (ltN-plus-r (nodeCount l) (nodeCount r))) ok.2)
+
+\func G0-pos (t : Maybe TreeNode) : (pos 0 <=Z G0 t) = true => imax-ge-l 0 (gain t)
+\func G-G0 (t : Maybe TreeNode) : (G t <=Z G0 t) = true => imax-ge-r 0 (gain t)
+
+-- The largest value of a node, times a number of nodes. It does not unfold, so that Arend never
+-- writes a sum with the literal 1000 as that many `suc`s.
+\sfunc bound (c : Nat) : Nat => 1000 Nat.* c
+
+\func bound-mono {c d : Nat} (p : leN c d = true) : leN (bound c) (bound d) = true
+  => transport (\lam z => leN z (bound d) = true) (inv (\peval bound c))
+       (transport (\lam z => leN (1000 Nat.* c) z = true) (inv (\peval bound d)) (leN-mul {1000} {1000} {c} {d} idp p))
+
+\func bound-suc (c : Nat) : 1000 Nat.+ bound c = bound (suc c)
+  => pmap (1000 Nat.+) (\peval bound c) *> mul-suc-r 1000 c *> inv (\peval bound (suc c))
+  \where
+    \func mul-suc-r (k c : Nat) : k Nat.+ k Nat.* c = k Nat.* suc c => plus-comm k (k Nat.* c)
+
+\func bound-plus (a b : Nat) : bound a Nat.+ bound b = bound (a Nat.+ b)
+  => pmap2 (Nat.+) (\peval bound a) (\peval bound b) *> inv (mul-plus 1000 a b) *> inv (\peval bound (a Nat.+ b))
+  \where
+    \func mul-plus (k a b : Nat) : k Nat.* (a Nat.+ b) = k Nat.* a Nat.+ k Nat.* b \elim b
+      | 0 => idp
+      | suc b => pmap (Nat.+ k) (mul-plus k a b) *> plus-assoc (k Nat.* a) (k Nat.* b) k
+
+\func bound-small {c : Nat} (p : leN c 30000 = true) : leN (bound c) 30000000 = true
+  => transport (\lam z => leN (bound c) z = true) (\peval bound 30000) (bound-mono {c} {30000} p)
+
+\func to-leN {x : Int32} {n : Nat} (p : (pos 0 <=Z toZ x) = true) (q : (toZ x <=Z pos n) = true) : leN x n = true
+  => transport (\lam z => (z <=Z pos n) = true) (toZ-small (isNeg-of-geZ p)) q
+
+-- The two additions of a node.
+\func add-value {v y : Int32} {c m : Nat} (vb : (toZ v <=Z pos 1000) = true) (y0 : (pos 0 <=Z toZ y) = true)
+  (yb : (toZ y <=Z pos (bound c)) = true) (cm : leN (suc c) m = true) (m30000 : leN m 30000 = true)
+  : \Sigma (toZ (iadd v y) = toZ v +Z toZ y) ((toZ (iadd v y) <=Z pos (bound (suc c))) = true)
+  => \let | eq : toZ (iadd v y) = toZ v +Z toZ y
+              => toZ-iadd {v} {y} {1000} {bound c} {30000000} (isNeg-of-geZ y0) vb (to-leN y0 yb)
+                   (transport (\lam z => leN z 30000000 = true) (inv (bound-suc c)) (bound-small {suc c} (leN-trans {suc c} {m} {30000} cm m30000))) idp
+          | le : (toZ v +Z toZ y <=Z pos (bound (suc c))) = true
+              => transport (\lam z => (toZ v +Z toZ y <=Z pos z) = true) (bound-suc c) (leZ-plus {toZ v} {pos 1000} {toZ y} {pos (bound c)} vb yb)
+     \in (eq, transport (\lam z => (z <=Z pos (bound (suc c))) = true) (inv eq) le)
+
+\func max-le {x y : Int32} {z : Int} (p : (toZ x <=Z z) = true) (q : (toZ y <=Z z) = true) : (toZ (imax x y) <=Z z) = true
+  => \case imax-cases x y \with {
+    | inl c => transport (\lam w => (toZ w <=Z z) = true) (inv c.1) p
+    | inr c => transport (\lam w => (toZ w <=Z z) = true) (inv c.1) q
+  }
+
+-- `G0 t` is at most 1000 for each node.
+\func Bounded (t : Maybe TreeNode) : \Type => (G0 t <=Z pos (bound (nodeCount t))) = true
+
+\func child-bounds {l r : Maybe TreeNode} (bl : Bounded l) (br : Bounded r)
+  : (toZ (imax (gain0 l) (gain0 r)) <=Z pos (bound (nodeCount l Nat.+ nodeCount r))) = true
+  => max-le {gain0 l} {gain0 r} {pos (bound (nodeCount l Nat.+ nodeCount r))}
+       (leZ-trans {G0 l} {pos (bound (nodeCount l))} {pos (bound (nodeCount l Nat.+ nodeCount r))} bl (bound-mono (leN-plus-r {nodeCount l} {nodeCount r})))
+       (leZ-trans {G0 r} {pos (bound (nodeCount r))} {pos (bound (nodeCount l Nat.+ nodeCount r))} br (bound-mono (leN-plus-l {nodeCount l} {nodeCount r})))
+
+\func node-sum {v : Int32} {l r : Maybe TreeNode} (ok : Ok (just (mkTreeNode v l r))) (bl : Bounded l) (br : Bounded r)
+  : \Sigma (toZ (iadd v (imax (gain0 l) (gain0 r))) = toZ v +Z toZ (imax (gain0 l) (gain0 r)))
+           ((toZ (iadd v (imax (gain0 l) (gain0 r))) <=Z pos (bound (suc (nodeCount l Nat.+ nodeCount r)))) = true)
+  => add-value {v} {imax (gain0 l) (gain0 r)} {nodeCount l Nat.+ nodeCount r} {suc (nodeCount l Nat.+ nodeCount r)} (ok-value ok)
+       (leZ-trans {pos 0} {G0 l} {toZ (imax (gain0 l) (gain0 r))} (G0-pos l) (imax-ge-l (gain0 l) (gain0 r))) (child-bounds bl br) leN-refl ok.2
+
+-- The value of `gain` comes with an equation: comparing types that contain `gain` of a node makes
+-- Arend evaluate it, which takes long.
+\func bounded-of {t : Maybe TreeNode} {x : Int32} {n : Nat} (g : gain t = x) (c : nodeCount t = n) (p : (toZ x <=Z pos (bound n)) = true) : Bounded t
+  => transport (\lam y => (toZ (imax 0 y) <=Z pos (bound (nodeCount t))) = true) (inv g)
+       (transport (\lam n => (toZ (imax 0 x) <=Z pos (bound n)) = true) (inv c) (max-le {0} {x} {pos (bound n)} (leN-0 {bound n}) p))
+
+\func bounded-node {v : Int32} {l r : Maybe TreeNode} (ok : Ok (just (mkTreeNode v l r))) (bl : Bounded l) (br : Bounded r)
+  : Bounded (just (mkTreeNode v l r))
+  => bounded-of {just (mkTreeNode v l r)} {iadd v (imax (gain0 l) (gain0 r))} idp idp (node-sum ok bl br).2
+
+\func bounded-nothing : Bounded nothing => leN-0 {bound 0}
+
+\func G0-bound (t : Maybe TreeNode) (ok : Ok t) : Bounded t \elim t
+  | nothing => bounded-nothing
+  | just (mkTreeNode v l r) => bounded-node ok (G0-bound l (ok-left ok)) (G0-bound r (ok-right ok))
+
+-- The best path through a node is the sum of its three parts.
+\func P-node {v : Int32} {l r : Maybe TreeNode} (ok : Ok (just (mkTreeNode v l r)))
+  : toZ (iadd (iadd v (gain0 l)) (gain0 r)) = toZ v +Z G0 l +Z G0 r
+  => \let | cl : Nat => nodeCount l
+          | cr : Nat => nodeCount r
+          | s => add-value {v} {gain0 l} {cl} {suc (cl Nat.+ cr)} (ok-value ok) (G0-pos l) (G0-bound l (ok-left ok)) (leN-plus-r {cl} {cr}) ok.2
+          | sum : bound (suc cl) Nat.+ bound cr = bound (suc (cl Nat.+ cr)) => bound-plus (suc cl) cr *> pmap bound (plus-suc-l cl cr)
+     \in toZ-iadd {iadd v (gain0 l)} {gain0 r} {bound (suc cl)} {bound cr} {30000000} (isNeg-of-geZ (G0-pos r)) s.2 (to-leN (G0-pos r) (G0-bound r (ok-right ok)))
+           (transport (\lam z => leN z 30000000 = true) (inv sum) (bound-small {suc (cl Nat.+ cr)} ok.2)) idp
+         *> pmap (+Z G0 r) s.1
+
+\func transport2 {A B : \Type} (F : A -> B -> \Type) {a a' : A} {b b' : B} (p : a = a') (q : b = b') (f : F a b) : F a' b'
+  => transport (F a') q (transport (\lam x => F x b) p f)
+
+-- `gain` of a node, without `Int`: the better child is counted if it is worth more than 0.
+\func G-node {v : Int32} {l r : Maybe TreeNode} (ok : Ok (just (mkTreeNode v l r)))
+  : G (just (mkTreeNode v l r)) = toZ v +Z toZ (imax (gain0 l) (gain0 r))
+  => (node-sum ok (G0-bound l (ok-left ok)) (G0-bound r (ok-right ok))).1
+
+-- The subtree on side `d`, and the value of the root.
+\func kid (d : Bool) (t : Maybe TreeNode) : Maybe TreeNode \elim t
+  | nothing => nothing
+  | just n => if d (TreeNode.right n) (TreeNode.left n)
+
+\func rootValue (t : Maybe TreeNode) : Int \elim t
+  | nothing => pos 0
+  | just n => toZ (TreeNode.val n)
+
+\func Has (t : Maybe TreeNode) : \Type => not (isNothing t) = true
+
+\func gain-ge (t : Maybe TreeNode) (ok : Ok t) (h : Has t) (d : Bool) : (rootValue t +Z G0 (kid d t) <=Z G t) = true \elim t, d
+  | nothing, _ => absurd (false/=true h)
+  | just (mkTreeNode v l r), false => transport (\lam z => (toZ v +Z G0 l <=Z z) = true) (inv (G-node ok)) (leZ-plus-l (toZ v) (imax-ge-l (gain0 l) (gain0 r)))
+  | just (mkTreeNode v l r), true => transport (\lam z => (toZ v +Z G0 r <=Z z) = true) (inv (G-node ok)) (leZ-plus-l (toZ v) (imax-ge-r (gain0 l) (gain0 r)))
+
+-- A subtree that is counted has a node.
+\func counted (t : Maybe TreeNode) : Or (G0 t = pos 0) (\Sigma (Has t) (G0 t = G t)) \elim t
+  | nothing => inl idp
+  | just n => \case imax-cases 0 (gain (just n)) \with {
+    | inl c => inl (pmap toZ c.1)
+    | inr c => inr (idp, pmap toZ c.1)
+  }
+
+-- `gain` is the value of the node, and `gain` of a child if it is worth more than 0.
+\func gain-attained {v : Int32} {l r : Maybe TreeNode} (ok : Ok (just (mkTreeNode v l r)))
+  : Or (G (just (mkTreeNode v l r)) = toZ v)
+       (Or (\Sigma (Has l) (G (just (mkTreeNode v l r)) = toZ v +Z G l)) (\Sigma (Has r) (G (just (mkTreeNode v l r)) = toZ v +Z G r)))
+  => \case imax-cases (gain0 l) (gain0 r) \with {
+    | inl c => \let e => G-node ok *> pmap (\lam x => toZ v +Z toZ x) c.1 \in \case counted l \with {
+      | inl z => inl (e *> pmap (toZ v +Z) z *> plusZ-0-r (toZ v))
+      | inr z => inr (inl (z.1, e *> pmap (toZ v +Z) z.2))
+    }
+    | inr c => \let e => G-node ok *> pmap (\lam x => toZ v +Z toZ x) c.1 \in \case counted r \with {
+      | inl z => inl (e *> pmap (toZ v +Z) z *> plusZ-0-r (toZ v))
+      | inr z => inr (inr (z.1, e *> pmap (toZ v +Z) z.2))
+    }
+  }
+
+-- Positions
+
+\func Pos : \Set0 => Array Bool
+
+-- What holds of a tree and passes on to subtrees holds at every position.
+\func at-position (Q : Maybe TreeNode -> \Type) (qn : Q nothing) (ql : \Pi {v : Int32} {l r : Maybe TreeNode} -> Q (just (mkTreeNode v l r)) -> Q l)
+  (qr : \Pi {v : Int32} {l r : Maybe TreeNode} -> Q (just (mkTreeNode v l r)) -> Q r) (t : Maybe TreeNode) (q : Q t) (w : Pos) : Q (nodeAt t w) \elim w
+  | nil => q
+  | d :: ds => transport Q (inv (nodeAt-kid t d ds)) (at-kid (nodeAt t ds) (at-position Q qn ql qr t q ds) d)
+  \where
+    \func at-kid (s : Maybe TreeNode) (q : Q s) (d : Bool) : Q (kid d s) \elim s, d
+      | nothing, _ => qn
+      | just (mkTreeNode v l r), false => ql q
+      | just (mkTreeNode v l r), true => qr q
+
+\func nodeAt-kid (t : Maybe TreeNode) (d : Bool) (w : Pos) : nodeAt t (d :: w) = kid d (nodeAt t w)
+  => \case nodeAt t w \as s \return (\case s \with { | nothing => nothing | just n => if d (TreeNode.right n) (TreeNode.left n) }) = kid d s \with {
+    | nothing => idp
+    | just n => idp
+  }
+
+\func valueAt-root (t : Maybe TreeNode) (w : Pos) : valueAt t w = rootValue (nodeAt t w)
+  => \case nodeAt t w \as s \return (\case s \with { | nothing => pos 0 | just n => toZ (TreeNode.val n) }) = rootValue s \with {
+    | nothing => idp
+    | just n => idp
+  }
+
+\func ok-at (t : Maybe TreeNode) (ok : Ok t) (w : Pos) : Ok (nodeAt t w) => at-position Ok (idp, idp) ok-left ok-right t ok w
+
+-- Positions of different depth differ.
+\func depth (w : Pos) : Nat => w.len
+
+\func pred (n : Nat) : Nat \elim n
+  | 0 => 0
+  | suc n => n
+
+\func no-loop {n : Nat} (p : n = suc n) : Empty => false/=true (inv (ltN-irrefl {n}) *> transport (\lam m => ltN n m = true) (inv p) (ltN-suc n))
+\func no-loop2 {n : Nat} (p : n = suc (suc n)) : Empty
+  => false/=true (inv (ltN-irrefl {n}) *> transport (\lam m => ltN n m = true) (inv p) (ltN-step {n} {suc n} (ltN-suc n)))
+
+\func step-inj {d e : Bool} {x y : Pos} (p : d :: x = e :: y) : \Sigma (d = e) (x = y) => (pmap (first false) p, pmap rest p)
+  \where {
+    \func first (b : Bool) (w : Pos) : Bool \elim w
+      | nil => b
+      | d :: _ => d
+    \func rest (w : Pos) : Pos \elim w
+      | nil => nil
+      | _ :: ds => ds
+  }
+
+-- Paths, one node at a time: each node is in the tree, is next to the one after it, and is none of
+-- those after it.
+
+-- `ChildPos` of Spec.ard, as a set.
+\func NextTo (a b : Pos) : \Set0 => \Sigma (d : Bool) (b = d :: a)
+
+\func Next (x : Pos) (xs : Array Pos) : \Set0 \elim xs
+  | nil => \Sigma
+  | y :: _ => Or (NextTo x y) (NextTo y x)
+
+\func Fresh (x : Pos) (xs : Array Pos) : \Type => \Pi (i : Fin xs.len) -> x = xs i -> Empty
+
+\func Path (root : Maybe TreeNode) (xs : Array Pos) : \Set0 \elim xs
+  | nil => \Sigma
+  | x :: xs => \Sigma (Has (nodeAt root x)) (Next x xs) (Fresh x xs) (Path root xs)
+
+\func toPath (root : Maybe TreeNode) (xs : Array Pos)
+  (has : \Pi (i : Fin xs.len) -> not (isNothing (nodeAt root (xs i))))
+  (next : \Pi (i j : Fin xs.len) -> suc i = {Nat} j -> Or (ChildPos (xs i) (xs j)) (ChildPos (xs j) (xs i)))
+  (once : \Pi (i j : Fin xs.len) -> xs i = xs j -> i = {Nat} j) : Path root xs \elim xs
+  | nil => ()
+  | x :: nil => (has 0, (), \lam i => \case i, () \with {}, ())
+  | x :: y :: xs => (has 0, next 0 1 idp, \lam i p => \case once 0 (suc i) p \with {},
+      toPath root (y :: xs) (\lam i => has (suc i)) (\lam i j p => next (suc i) (suc j) (pmap suc p)) (\lam i j p => pmap pred (once (suc i) (suc j) p)))
+
+\func fromPath (root : Maybe TreeNode) (xs : Array Pos) (n : leN 1 xs.len = true) (p : Path root xs) : IsPath root xs
+  => (n, has xs p, next xs p, once xs p)
+  \where {
+    \func has (xs : Array Pos) (p : Path root xs) (i : Fin xs.len) : not (isNothing (nodeAt root (xs i))) = true \elim xs, i
+      | x :: xs, 0 => p.1
+      | x :: xs, suc i => has xs p.4 i
+
+    \func next (xs : Array Pos) (p : Path root xs) (i j : Fin xs.len) (e : suc i = {Nat} j) : Or (ChildPos (xs i) (xs j)) (ChildPos (xs j) (xs i)) \elim xs, i, j
+      | x :: xs, i, 0 => absurd (suc/=0 e)
+      | x :: y :: xs, 0, 1 => p.2
+      | x :: y :: xs, 0, suc (suc j) => absurd (suc/=0 (inv (pmap pred e)))
+      | x :: xs, suc i, suc j => next xs p.4 i j (pmap pred e)
+
+    \func once (xs : Array Pos) (p : Path root xs) (i j : Fin xs.len) (e : xs i = xs j) : i = {Nat} j \elim xs, i, j
+      | x :: xs, 0, 0 => idp
+      | x :: xs, 0, suc j => absurd (p.3 j e)
+      | x :: xs, suc i, 0 => absurd (p.3 i (inv e))
+      | x :: xs, suc i, suc j => pmap suc (once xs p.4 i j e)
+  }
+
+-- 3. No path is better
+
+\func geZ-P (t : Maybe TreeNode) (h : Has t) : (rootValue t +Z G0 (kid false t) +Z G0 (kid true t) <=Z P t) = true \elim t
+  | nothing => absurd (false/=true h)
+  | just (mkTreeNode v l r) => leZ-refl (toZ v +Z G0 l +Z G0 r)
+
+-- A path is worth at most `m` if that is so for what is counted at every node as the highest.
+\func no-better (root : Maybe TreeNode) (ok : Ok root) (m : Int) (top : \Pi (w : Pos) -> Has (nodeAt root w) -> (P (nodeAt root w) <=Z m) = true)
+  (xs : Array Pos) (n : leN 1 xs.len = true) (p : Path root xs) : (pathSum root xs <=Z m) = true \elim xs
+  | nil => absurd (false/=true n)
+  | x :: xs => \let s => side x xs p \in
+      transport (\lam z => (z <=Z m) = true) (plusZ-0-l _) (up (pos 0) x s.1 xs (G0-pos (nodeAt root (s.1 :: x))) p s.2)
+  \where {
+  -- What is counted for the subtree at a position, and the value there.
+  \func C (w : Pos) : Int => G0 (nodeAt root w)
+  \func V (w : Pos) : Int => valueAt root w
+
+  \func C-child (x : Pos) (h : Has (nodeAt root x)) (d : Bool) : (V x +Z C (d :: x) <=Z C x) = true
+    => transport2 (\lam a s => (a +Z G0 s <=Z G0 (nodeAt root x)) = true) (inv (valueAt-root root x)) (inv (nodeAt-kid root d x))
+         (leZ-trans (gain-ge (nodeAt root x) (ok-at root ok x) h d) (G-G0 (nodeAt root x)))
+
+  \func C-both (x : Pos) (h : Has (nodeAt root x)) (d : Bool) : (C (d :: x) +Z V x +Z C (not d :: x) <=Z m) = true
+    => leZ-trans (leZ-of-eq (sides d)) (transport2 (\lam a s => (a +Z G0 s +Z C (true :: x) <=Z m) = true) (inv (valueAt-root root x)) (inv (nodeAt-kid root false x))
+         (transport (\lam s => (rootValue (nodeAt root x) +Z G0 (kid false (nodeAt root x)) +Z G0 s <=Z m) = true) (inv (nodeAt-kid root true x))
+           (leZ-trans (geZ-P (nodeAt root x) h) (top x h))))
+    \where
+      \func sides (d : Bool) : C (d :: x) +Z V x +Z C (not d :: x) = V x +Z C (false :: x) +Z C (true :: x) \elim d
+        | false => pmap (+Z C (true :: x)) (plusZ-comm (C (false :: x)) (V x))
+        | true => pmap (+Z C (false :: x)) (plusZ-comm (C (true :: x)) (V x)) *> plusZ-assoc (V x) _ _
+                  *> pmap (V x +Z) (plusZ-comm (C (true :: x)) (C (false :: x))) *> inv (plusZ-assoc (V x) _ _)
+
+  -- A path that does not go up from its first node cannot go up later either.
+  \func down (x : Pos) (xs : Array Pos) (p : Path root (x :: xs)) (d : Down x xs) : (pathSum root (x :: xs) <=Z C x) = true \elim xs
+    | nil => leZ-trans {V x +Z pos 0} {V x +Z C (true :: x)} {C x} (leZ-plus-l {pos 0} {C (true :: x)} (V x) (G0-pos (nodeAt root (true :: x)))) (C-child x p.1 true)
+    | y :: ys => leZ-trans {V x +Z pathSum root (y :: ys)} {V x +Z C y} {C x} (leZ-plus-l (V x) (down y ys p.4 (keep ys p d))) (transport (\lam z => (V x +Z C z <=Z C x) = true) (inv d.2) (C-child x p.1 d.1))
+    \where {
+      \func Down (x : Pos) (xs : Array Pos) : \Set0 \elim xs
+        | nil => \Sigma
+        | y :: _ => NextTo x y
+
+      \func keep {x y : Pos} (ys : Array Pos) (p : Path root (x :: y :: ys)) (d : NextTo x y) : Down y ys \elim ys
+        | nil => ()
+        | z :: zs => \case p.4.2 \with {
+          | inl c => c
+          | inr c => absurd (p.3 1 (step-inj (inv d.2 *> c.2)).2)
+        }
+    }
+
+  -- A path that comes to `x` from its child on side `d`, where what came before is worth at most
+  -- what is counted for that child.
+  \func up (a : Int) (x : Pos) (d : Bool) (xs : Array Pos) (ac : (a <=Z C (d :: x)) = true) (p : Path root (x :: xs)) (n : NotTo (d :: x) xs)
+    : (a +Z pathSum root (x :: xs) <=Z m) = true \elim xs
+    | nil => via a (pos 0) x d ac p.1 (G0-pos (nodeAt root (not d :: x)))
+    | y :: ys => \case p.2 \with {
+      | inl c =>
+        \have other : c.1 = not d => differs c.1 d (\lam q => n (inv (c.2 *> pmap (\lam b => b :: x) q)))
+        \in via a (pathSum root (y :: ys)) x d ac p.1 (transport (\lam z => (pathSum root (y :: ys) <=Z C z) = true) (c.2 *> pmap (\lam b => b :: x) other)
+                        (down y ys p.4 (down.keep ys p c)))
+      | inr c =>
+        leZ-trans {a +Z (V x +Z pathSum root (y :: ys))} {a +Z V x +Z pathSum root (y :: ys)} {m} (leZ-of-eq (inv (plusZ-assoc a (V x) (pathSum root (y :: ys)))))
+          (up (a +Z V x) y c.1 ys
+            (transport (\lam z => (a +Z V x <=Z C z) = true) c.2
+              (leZ-trans {a +Z V x} {C (d :: x) +Z V x} {C x} (leZ-plus-r (V x) ac)
+                (leZ-trans {C (d :: x) +Z V x} {V x +Z C (d :: x)} {C x} (leZ-of-eq (plusZ-comm (C (d :: x)) (V x))) (C-child x p.1 d))))
+            p.4 (notBack ys p c))
+    }
+    \where {
+      -- The path ends at `x`, or continues with `rest` into the other child.
+      \func via (a rest : Int) (x : Pos) (d : Bool) (ac : (a <=Z C (d :: x)) = true) (h : Has (nodeAt root x)) (r : (rest <=Z C (not d :: x)) = true)
+        : (a +Z (V x +Z rest) <=Z m) = true
+        => leZ-trans {a +Z (V x +Z rest)} {C (d :: x) +Z (V x +Z C (not d :: x))} {m} (leZ-plus ac (leZ-plus-l (V x) r))
+             (leZ-trans {C (d :: x) +Z (V x +Z C (not d :: x))} {C (d :: x) +Z V x +Z C (not d :: x)} {m}
+               (leZ-of-eq (inv (plusZ-assoc (C (d :: x)) (V x) (C (not d :: x))))) (C-both x h d))
+
+      \func NotTo (w : Pos) (xs : Array Pos) : \Set0 \elim xs
+        | nil => \Sigma
+        | y :: _ => w = y -> Empty
+
+      \func differs (b d : Bool) (p : b = d -> Empty) : b = not d \elim b, d
+        | false, false => absurd (p idp)
+        | false, true => idp
+        | true, false => idp
+        | true, true => absurd (p idp)
+
+      \func notBack {x y : Pos} (ys : Array Pos) (p : Path root (x :: y :: ys)) (c : NextTo y x) : NotTo (c.1 :: y) ys \elim ys
+        | nil => ()
+        | z :: _ => \lam q => p.3 1 (c.2 *> q)
+    }
+
+  -- A side from which the path does not continue.
+  \func side (x : Pos) (xs : Array Pos) (p : Path root (x :: xs)) : \Sigma (d : Bool) (up.NotTo (d :: x) xs) \elim xs
+    | nil => (true, ())
+    | y :: ys => \case p.2 \with {
+      | inl c => (not c.1, \lam q => flip c.1 (step-inj (q *> c.2)).1)
+      | inr c => (true, \lam q => no-loop2 (inv (pmap depth (pmap (true ::) (inv c.2) *> q))))
+    }
+  \func flip (b : Bool) (p : not b = b) : Empty \elim b
+    | false => false/=true (inv p)
+    | true => false/=true p
+}
+
+-- What `peak` returns is at least what it is given and what every node counts as the highest.
+\func Under (m : Int) (t : Maybe TreeNode) : \Set0 \elim t
+  | nothing => \Sigma
+  | just (mkTreeNode v l r) => \Sigma ((toZ v +Z G0 l +Z G0 r <=Z m) = true) (Under m l) (Under m r)
+
+\func under-mono {m m' : Int} (p : (m <=Z m') = true) (t : Maybe TreeNode) (u : Under m t) : Under m' t \elim t
+  | nothing => ()
+  | just (mkTreeNode v l r) => (leZ-trans u.1 p, under-mono p l u.2, under-mono p r u.3)
+
+\func under-top {m : Int} (t : Maybe TreeNode) (h : Has t) (u : Under m t) : (P t <=Z m) = true \elim t
+  | nothing => absurd (false/=true h)
+  | just (mkTreeNode v l r) => u.1
+
+\func peak-ge (t : Maybe TreeNode) (b : Int32) : (toZ b <=Z toZ (peak t b)) = true \elim t
+  | nothing => leZ-refl (toZ b)
+  | just (mkTreeNode v l r) => leZ-trans {toZ b} {toZ (peak l b)} (peak-ge l b)
+      (leZ-trans {toZ (peak l b)} {toZ (peak r (peak l b))} (peak-ge r (peak l b)) (imax-ge-l (peak r (peak l b)) (iadd (iadd v (gain0 l)) (gain0 r))))
+
+\func peak-under (t : Maybe TreeNode) (b : Int32) (ok : Ok t) : Under (toZ (peak t b)) t \elim t
+  | nothing => ()
+  | just (mkTreeNode v l r) =>
+      \let | top => imax-ge-l (peak r (peak l b)) (iadd (iadd v (gain0 l)) (gain0 r))
+           | right => leZ-trans {toZ (peak l b)} {toZ (peak r (peak l b))} (peak-ge r (peak l b)) top
+      \in (leZ-trans (leZ-of-eq (inv (P-node ok))) (imax-ge-r (peak r (peak l b)) (iadd (iadd v (gain0 l)) (gain0 r))),
+           under-mono right l (peak-under l b (ok-left ok)),
+           under-mono top r (peak-under r (peak l b) (ok-right ok)))
+
+-- What `peak` returns is what it is given or what some node counts as the highest.
+\func Peak (root : Maybe TreeNode) (m : Int) : \Set0 => \Sigma (w : Pos) (Has (nodeAt root w)) (P (nodeAt root w) = m)
+
+\func kid-at {root : Maybe TreeNode} {v : Int32} {l r : Maybe TreeNode} {w : Pos} (e : nodeAt root w = just (mkTreeNode v l r)) (d : Bool)
+  : nodeAt root (d :: w) = kid d (just (mkTreeNode v l r)) => nodeAt-kid root d w *> pmap (kid d) e
+
+\func peak-attained (root t : Maybe TreeNode) (w : Pos) (e : nodeAt root w = t) (ok : Ok t) (b : Int32)
+  : Or (peak t b = b) (Peak root (toZ (peak t b))) \elim t
+  | nothing => inl idp
+  | just (mkTreeNode v l r) => \case imax-cases (peak r (peak l b)) (iadd (iadd v (gain0 l)) (gain0 r)) \with {
+    | inr c => inr (w, transport Has (inv e) idp, pmap P e *> inv (P-node ok) *> pmap toZ (inv c.1))
+    | inl c => \case peak-attained root r (true :: w) (kid-at e true) (ok-right ok) (peak l b) \with {
+      | inr p => inr (p.1, p.2, p.3 *> pmap toZ (inv c.1))
+      | inl q => \case peak-attained root l (false :: w) (kid-at e false) (ok-left ok) b \with {
+        | inr p => inr (p.1, p.2, p.3 *> pmap toZ (inv (c.1 *> q)))
+        | inl q' => inl (c.1 *> q *> q')
+      }
+    }
+  }
+
+-- `peak` of a tree with a node, from the least `Int`, is what some node counts as the highest.
+\func peak-of-tree (root : Maybe TreeNode) (ok : Ok root) (h : Has root) : Peak root (toZ (peak root (neg32 2147483648))) \elim root
+  | nothing => absurd (false/=true h)
+  | just (mkTreeNode v l r) => \case peak-attained (just (mkTreeNode v l r)) (just (mkTreeNode v l r)) nil idp ok (neg32 2147483648) \with {
+    | inr p => p
+    | inl q => (nil, idp, leZ-antisym (peak-under (just (mkTreeNode v l r)) (neg32 2147483648) ok).1
+                            (leZ-trans {toZ (peak (just (mkTreeNode v l r)) (neg32 2147483648))} {toZ (neg32 2147483648)} (leZ-of-eq (pmap toZ q))
+                              (leZ-trans {toZ (neg32 2147483648)} {toZ (iadd (iadd v (gain0 l)) (gain0 r))} (toZ-ge-min (iadd (iadd v (gain0 l)) (gain0 r))) (leZ-of-eq (P-node ok)))))
+  }
+
+-- 4. Some path is as good
+
+-- The position `y` is `z` or below it.
+\func Below (y z : Pos) : \Set0 \elim y
+  | nil => nil = z
+  | d :: y => Or (d :: y = z) (Below y z)
+
+\func below-refl (z : Pos) : Below z z \elim z
+  | nil => idp
+  | d :: z => inl idp
+
+\func below-up (y : Pos) {d : Bool} {z : Pos} (b : Below y (d :: z)) : Below y z \elim y
+  | nil => absurd (suc/=0 (inv (pmap depth b)))
+  | e :: y => \case b \with {
+    | inl p => inr (transport (Below y) (step-inj p).2 (below-refl y))
+    | inr b => inr (below-up y b)
+  }
+
+\func below-depth (y z : Pos) (b : Below y z) : leN (depth z) (depth y) = true \elim y
+  | nil => transport (\lam z => leN (depth z) 0 = true) b idp
+  | d :: y => \case b \with {
+    | inl p => transport (\lam z => leN (depth z) (suc (depth y)) = true) p (leN-refl {depth y})
+    | inr b => leN-step {depth z} {depth y} (below-depth y z b)
+  }
+
+\func not-above {d : Bool} {x : Pos} (b : Below x (d :: x)) : Empty
+  => false/=true (inv (leN-elim {suc (depth x)} {depth x} (below-depth x (d :: x) b)) *> ltN-suc (depth x))
+
+-- Nothing is below both children of a node.
+\func below-both (y : Pos) {d e : Bool} {x : Pos} (p : Below y (d :: x)) (q : Below y (e :: x)) : d = e \elim y
+  | nil => absurd (suc/=0 (inv (pmap depth p)))
+  | f :: y => \case p, q \with {
+    | inl p, inl q => (step-inj (inv p *> q)).1
+    | inl p, inr q => absurd (not-above (transport (\lam z => Below z (e :: x)) (step-inj p).2 q))
+    | inr p, inl q => absurd (not-above (transport (\lam z => Below z (d :: x)) (step-inj q).2 p))
+    | inr p, inr q => below-both y p q
+  }
+
+\func AllBelow (xs : Array Pos) (z : Pos) : \Set0 => \Pi (i : Fin xs.len) -> Below (xs i) z
+\func NoneBelow (xs : Array Pos) (z : Pos) : \Set0 => \Pi (i : Fin xs.len) -> Below (xs i) z -> Empty
+
+\func none-cons {x : Pos} {xs : Array Pos} {z : Pos} (h : Below x z -> Empty) (t : NoneBelow xs z) : NoneBelow (x :: xs) z
+  => \lam i => \case \elim i \with {
+    | 0 => h
+    | suc i => t i
+  }
+
+\func all-cons {x : Pos} {xs : Array Pos} {z : Pos} (h : Below x z) (t : AllBelow xs z) : AllBelow (x :: xs) z
+  => \lam i => \case \elim i \with {
+    | 0 => h
+    | suc i => t i
+  }
+
+\func value-of {root : Maybe TreeNode} {v : Int32} {l r : Maybe TreeNode} {w : Pos} (e : nodeAt root w = just (mkTreeNode v l r))
+  : valueAt root w = toZ v => valueAt-root root w *> pmap rootValue e
+
+-- The `i`-th of `x` and then `xs`.
+\func place (x : Pos) (xs : Array Pos) (i : Fin (suc xs.len)) : Pos => \let ys : Array Pos => x :: xs \in ys i
+
+\func Has-at {root t : Maybe TreeNode} {w : Pos} (e : nodeAt root w = t) (h : Has t) : Has (nodeAt root w) => transport Has (inv e) h
+
+-- The best path from the position `w` down, without `w` itself.
+\func Descent (root t : Maybe TreeNode) (w : Pos) : \Set0
+  => \Sigma (xs : Array Pos) (Path root (w :: xs)) (AllBelow xs w) (pathSum root (w :: xs) = G t)
+
+\func descend (root t : Maybe TreeNode) (w : Pos) (e : nodeAt root w = t) (ok : Ok t) (h : Has t) : Descent root t w \elim t
+  | nothing => absurd (false/=true h)
+  | just (mkTreeNode v l r) => \case gain-attained ok \with {
+    | inl g => (nil, (Has-at {root} {just (mkTreeNode v l r)} {w} e idp, (), \lam i => \case i, () \with {}, ()), \lam i => \case i, () \with {}, plusZ-0-r (valueAt root w) *> value-of e *> inv g)
+    | inr (inl g) => step {root} {just (mkTreeNode v l r)} {l} {w} (Has-at {root} {just (mkTreeNode v l r)} {w} e idp) false (descend root l (false :: w) (kid-at e false) (ok-left ok) g.1) (pmap (+Z G l) (value-of e) *> inv g.2)
+    | inr (inr g) => step {root} {just (mkTreeNode v l r)} {r} {w} (Has-at {root} {just (mkTreeNode v l r)} {w} e idp) true (descend root r (true :: w) (kid-at e true) (ok-right ok) g.1) (pmap (+Z G r) (value-of e) *> inv g.2)
+  }
+  \where {
+    \func step {root t s : Maybe TreeNode} {w : Pos} (h : Has (nodeAt root w)) (d : Bool) (p : Descent root s (d :: w)) (g : valueAt root w +Z G s = G t)
+      : Descent root t w
+      => \have below => all-cons {d :: w} {p.1} {d :: w} (below-refl (d :: w)) p.3
+         \in ((d :: w) :: p.1,
+              (h, inl (d, idp), \lam i q => not-above {d} {w} (transport (\lam z => Below z (d :: w)) (inv q) (below i)), p.2),
+              \lam i => below-up (place (d :: w) p.1 i) (below i),
+              pmap (valueAt root w +Z) p.4 *> g)
+  }
+
+-- The best path from the position `w` down, walked up to `w` and then on along `rest`, which stays
+-- out of the subtree at `w`.
+\func Climb (root t : Maybe TreeNode) (rest : Array Pos) : \Set0
+  => \Sigma (xs : Array Pos) (leN 1 xs.len = true) (Path root xs) (pathSum root xs = G t +Z pathSum root rest)
+
+\func climb (root t : Maybe TreeNode) (w : Pos) (e : nodeAt root w = t) (ok : Ok t) (h : Has t)
+  (rest : Array Pos) (p : Path root (w :: rest)) (out : NoneBelow rest w) : Climb root t rest \elim t
+  | nothing => absurd (false/=true h)
+  | just (mkTreeNode v l r) => \case gain-attained ok \with {
+    | inl g => (w :: rest, leN-0 {rest.len}, p, pmap (+Z pathSum root rest) (value-of e *> inv g))
+    | inr (inl g) => step {root} {just (mkTreeNode v l r)} {l} {w} {rest} (climb root l (false :: w) (kid-at e false) (ok-left ok) g.1 (w :: rest) (extend p out false (Has-at {root} {l} {false :: w} (kid-at e false) g.1)) (out' out false))
+                          (pmap (+Z G l) (value-of e) *> inv g.2)
+    | inr (inr g) => step {root} {just (mkTreeNode v l r)} {r} {w} {rest} (climb root r (true :: w) (kid-at e true) (ok-right ok) g.1 (w :: rest) (extend p out true (Has-at {root} {r} {true :: w} (kid-at e true) g.1)) (out' out true))
+                          (pmap (+Z G r) (value-of e) *> inv g.2)
+  }
+  \where {
+    \func extend {root : Maybe TreeNode} {w : Pos} {rest : Array Pos} (p : Path root (w :: rest)) (out : NoneBelow rest w) (d : Bool) (h : Has (nodeAt root (d :: w)))
+      : Path root ((d :: w) :: w :: rest)
+      => (h, inr (d, idp), \lam i => \case \elim i \with {
+          | 0 => \lam q => no-loop (inv (pmap depth q))
+          | suc i => \lam q => out i (transport (\lam z => Below z w) q (inr (below-refl w)))
+        }, p)
+
+    \func out' {w : Pos} {rest : Array Pos} (out : NoneBelow rest w) (d : Bool) : NoneBelow (w :: rest) (d :: w)
+      => none-cons not-above (\lam i b => out i (below-up (rest i) b))
+
+    \func step {root t s : Maybe TreeNode} {w : Pos} {rest : Array Pos} (c : Climb root s (w :: rest)) (g : valueAt root w +Z G s = G t) : Climb root t rest
+      => (c.1, c.2, c.3, c.4 *> inv (plusZ-assoc (G s) (valueAt root w) (pathSum root rest))
+                          *> pmap (+Z pathSum root rest) (plusZ-comm (G s) (valueAt root w) *> g))
+  }
+
+-- The best path whose highest node is at `w`: down on the right side, then from below on the left.
+\func best-path (root t : Maybe TreeNode) (w : Pos) (e : nodeAt root w = t) (ok : Ok t) (h : Has t)
+  : \Sigma (xs : Array Pos) (IsPath root xs) (pathSum root xs = P t) \elim t
+  | nothing => absurd (false/=true h)
+  | just (mkTreeNode v l r) =>
+      \let | right => right-side (Has-at {root} {just (mkTreeNode v l r)} {w} e idp) (kid-at e true) (ok-right ok)
+           | here : pathSum root (w :: right.1) = toZ v +Z G0 r => pmap2 (+Z) (value-of e) right.4
+      \in \case counted l \with {
+        | inl z => (w :: right.1, fromPath root (w :: right.1) (leN-0 {right.1.len}) right.2,
+                    here *> pmap (+Z G0 r) (inv (pmap (toZ v +Z) z *> plusZ-0-r (toZ v))))
+        | inr c =>
+          \let up => climb root l (false :: w) (kid-at e false) (ok-left ok) c.1 (w :: right.1)
+                       (Has-at {root} {l} {false :: w} (kid-at e false) c.1, inr (false, idp), \lam i q => none-cons not-above right.3 i (transport (\lam z => Below z (false :: w)) q (below-refl (false :: w))), right.2)
+                       (none-cons not-above right.3)
+          \in (up.1, fromPath root up.1 up.2 up.3,
+               up.4 *> pmap2 (+Z) (inv c.2) here *> inv (plusZ-assoc (G0 l) (toZ v) (G0 r)) *> pmap (+Z G0 r) (plusZ-comm (G0 l) (toZ v)))
+      }
+  \where
+    \func right-side {root r : Maybe TreeNode} {w : Pos} (h : Has (nodeAt root w)) (e : nodeAt root (true :: w) = r) (ok : Ok r)
+      : \Sigma (xs : Array Pos) (Path root (w :: xs)) (NoneBelow xs (false :: w)) (pathSum root xs = G0 r)
+      => \case counted r \with {
+        | inl z => (nil, (h, (), \lam i => \case i, () \with {}, ()), \lam i => \case i, () \with {}, inv z)
+        | inr c => \let | down => descend root r (true :: w) e ok c.1
+                        | below => all-cons {true :: w} {down.1} {true :: w} (below-refl (true :: w)) down.3
+                   \in ((true :: w) :: down.1,
+                        (h, inl (true, idp), \lam i q => not-above {true} {w} (transport (\lam z => Below z (true :: w)) (inv q) (below i)), down.2),
+                        \lam i b => false/=true (below-both (place (true :: w) down.1 i) b (below i)),
+                        down.4 *> inv c.2)
+      }
+
+-- The statement
+
+\func has-node (t : Maybe TreeNode) (n : leN 1 (nodeCount t) = true) : Has t \elim t
+  | nothing => absurd (false/=true n)
+  | just _ => idp
+
+\func peak-answers (root : Maybe TreeNode) (input : Input root) : Answer root (peak root (neg32 2147483648))
+  => \let | ok : Ok root => (input.3, input.2)
+          | m : Int32 => peak root (neg32 2147483648)
+          | under => at-position (Under (toZ m)) () (\lam u => u.2) (\lam u => u.3) root (peak-under root (neg32 2147483648) ok)
+          | top => peak-of-tree root ok (has-node root input.1)
+          | path => best-path root (nodeAt root top.1) top.1 idp (ok-at root ok top.1) top.2
+     \in (\lam xs p => no-better root ok (toZ m) (\lam w h => under-top (nodeAt root w) h (under w)) xs p.1 (toPath root xs p.2 p.3 p.4),
+          (path.1, path.2, path.3 *> top.3))
+
+\func maxPathSum-tgoals : maxPathSum-termination-goals \cowith
+  | tpre17 _ => idp
+  | dec17 {root} _ => ltN-suc (nodeCount root)
+  | bounds17 {_} _ {_} post => transport (\lam n => ltN 0 n = true) (inv post.1) idp
+
+\func maxPathSum-correct : maxPathSum-goals \cowith
+  | ret18 {root} input post _ => transport (Answer root) (inv post.3) (peak-answers root input)
+
+\func maxPathSum-proof : maxPathSum-contract => maxPathSum-sound maxPathSum-correct maxPathSum-tgoals maxGain-proof
+
+\func maxPathSum-t : maxPathSum-terminates => maxPathSum-termination maxPathSum-tgoals maxGain-proof maxGain-t
+
+\func statement-proof : statement
+  => \lam root input => maxPathSum-total maxPathSum-correct maxPathSum-tgoals maxGain-proof maxGain-t root input

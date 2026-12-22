@@ -32,6 +32,7 @@ ArendBackendPipelinePhase       IR → one Arend module per Kotlin file   (ours)
 | `pipeline/` | the phase chain; files are written only if translation reported no errors |
 | `backend/ArendBackend.kt` | per-file modules: top-level `\func`s, a data type per value class, a `\module` per other class with its constructor `new` |
 | `backend/Effects.kt` | value classes, and the effect tier of each function |
+| `backend/Ownership.kt` | which functions change only arrays that nothing else refers to, and so are translated by [state passing](#state-passing) |
 | `backend/FunctionTranslator.kt` | the translation of function bodies (below), in heap or pure mode |
 | `backend/Models.kt` | the model table: what each library call means in kotlin-shared |
 | `backend/Contracts.kt` | specification files: which contracts they define; the views `-returns` and the statements `-contract` |
@@ -95,7 +96,7 @@ SUBSET.md 13.7):
 
 | Tier | What the function may change | Translation |
 |---|---|---|
-| 0 | nothing | `f : ... -> Result R`, a function of values: arrays are `Arr` values, and the code is in the `Result` monad of kotlin-shared's `Kt.Pure` |
+| 0 | nothing, or only arrays that nothing else refers to ([state passing](#state-passing)) | `f : ... -> Result R`, a function of values: arrays are `Arr` values, and the code is in the `Result` monad of kotlin-shared's `Kt.Pure` |
 | 1 | only arrays and objects it allocates | the same signature, with a body that runs on a private heap: `runLocal (thaw ... >>= ... freeze ...)` |
 | 2 | its caller's arrays or objects | `f : ... -> KM R`, a function of the heap, as before |
 
@@ -112,15 +113,47 @@ SUBSET.md 13.7):
   change a parameter's data, may return one of its arguments, or takes or returns an instance of a
   class that is not a value class. Otherwise it is of tier 1 if it changes what it allocates, works
   on heap objects or calls a tier 2 function, and of tier 0 if not. An allocated array that nothing
-  changes is a value. The tier is in each function's comment, e.g. `-- Solution.maxGain: tier 2 (may
-  change best)`.
+  changes is a value. Then the functions that can go by state passing (below) are made tier 0. The tier
+  is in each function's comment, e.g. `-- Solution.maxGain: tier 0, by state passing (may change best,
+  and returns the new value)`.
 - **Calls between tiers.** Heap code (tiers 1 and 2) calls a function of tier 0 or 1 through
   `liftR`, freezing each array argument into a value first and thawing an array result into a new
   heap array. This is exact: such a callee neither changes its arguments nor keeps them, and its array
   result is fresh. Code without a heap never calls tier 2, since then it would be of tier 1.
-- **In the samples.** 005, 009, 016, 017 and 030 are of tier 0; 004, 006 and 007 (they fill a new
-  array) and 019's `maxPathSum` (its helper changes the array it allocates) are of tier 1; 019's
-  `maxGain`, which changes its `best` argument, is of tier 2.
+- **In the samples.** 005, 009, 016, 017 and 030 change nothing, and 019 goes by state passing: all are
+  of tier 0. 004, 006 and 007 (they fill a new array) are of tier 1. None is of tier 2.
+
+### State passing
+
+As Aeneas does for Rust's `&mut`, a function that changes an array which nothing else can refer to is
+translated without a heap: it takes the array's value and returns the new one with its result.
+019's `maxGain(node, best): Int` becomes
+```arend
+\func maxGain (fuel : Nat) (this : Solution) (node : Maybe TreeNode) (best : Arr Int32) : Result (\Sigma Int32 (Arr Int32))
+```
+A write `a[i] = v` is `aSet a i v >>=R (\lam a' => ...)`, and the variable `a` is `a'` in the code that
+follows; join points and loops carry a changed array like any assigned variable. A `Unit` function
+returns only the arrays (`fill(xs, v)` gives `Result (Arr Int32)`).
+
+This is exact only if a changed array has one name. Rust's borrow checker guarantees that; for Kotlin
+`Ownership.kt` checks it, over the whole program:
+
+- each array a function changes is held by a parameter or by a `val` initialized with a new array. A `val`
+  that only renames such a variable (`val b = a`, or the compiler's own temporaries for `a[i] += 1`)
+  stands for the same variable;
+- such a variable is only read, written, asked about, passed on or returned (if local), never assigned to
+  a `var`, chosen by an `if` or compared;
+- a call that changes an array does not also pass it for another parameter;
+- a function that changes an array and has several array parameters is `private`, so that all its calls
+  are checked; anyone could call a public one with the same array twice;
+- the function needs no heap for anything else, is not called by a constructor, and has no nullable arrays;
+- its callers satisfy the same rules.
+
+Where one fails, the function stays on the heap (tier 2, or 1), and so do the functions it calls that change
+arrays. A function of tier 1 that calls no such function also stays as it is. This check is part of
+the translator, so it is trusted, like the rest of it. A function that throws loses the state it had
+reached; nothing can see that, since `try` is not translated, and translating it will need `rThrown` to
+carry the state. Arrays of arrays, collections and objects with `var`s are not passed as state yet.
 
 ## Specifications
 
@@ -176,6 +209,10 @@ The rest of what goes in a specification:
   function of tier 2 both also take the heap at entry and `f-post` the heap at exit:
   `f-post x heap result heap'`. Functions of tiers 0 and 1 have no heap. The receiver is not a
   parameter of either. A `Bool` expression stands for "is `true`".
+- **State passing.** The `result` of a function that returns arrays it changes is the tuple the
+  translation returns: `maxGain-post node best result`, with the returned `Int` in `result.1` and the
+  new `best` in `result.2`; only the array, if the function returns `Unit`. The arguments are the arrays'
+  values before the call.
 - **Vocabulary.** Arrays of tiers 0 and 1 are read with `alen` and `nth` (`Kt.Pure`), and value
   classes are their data types, matched on their constructors (`just (mkTreeNode v l r)`).
   kotlin-shared's `Kt.Spec` has the unbounded integers (`toZ`, `+Z`, `*Z`, `<=Z`, `sumBelow`, ...)
@@ -234,7 +271,9 @@ The rest of what goes in a specification:
   `for (i in lo until hi)`, `UpToAt` and `upto-*` for `lo..hi`, and the measure `downTo-left`
   with `downTo-start` (a loop `t - 1 downTo 0` starts with `t` values left) and `downTo-down` for
   `downTo 0`.
-  Loops of tier 2 are not supported yet.
+  Loops of tier 2 are not supported yet. A loop that changes an array by state passing has the array
+  among its variables. A write makes it `aset a i v` in the goals, as in tier 1, and adds the fact that the
+  index was in bounds.
 - **Tier 1: arrays as models.** A tier 1 function runs on a private heap, but its goals never
   mention it: each array the body allocates is a *model*, an `Arr` value (`Kt.Models`). `thaw xs`
   of an argument holds `xs`, `IntArray(n)` holds `aFill 0 n` and `IntArray(n) { v }` `aFill v n`; a
@@ -269,7 +308,10 @@ The rest of what goes in a specification:
   negative (`nonnegL`), `thaw` an argument with fewer than 2^31 elements (`tsizeL`), and `max()`
   an array that is not empty (`nonemptyL`). Each of these is then a fact on the path, under the
   name the contract's walk gives it. Calls to functions without contracts are not inlined here yet, and functions
-  of tier 2 are not supported yet.
+  of tier 2 are not supported yet. After a call that returns arrays it changed, the goals also have
+  the callee's postcondition (`rL-post`), since the code goes on with those arrays; `f-termination` then
+  takes the contracts of these callees, and of `f` itself if it is recursive, before their termination:
+  `maxGain-termination tgoals (maxGain-sound goals tgoals)`.
 - **Both.** For a function with both kinds of goals, a contract goal that the termination goals
   state too, with the same hypotheses (an invariant at the start, `thaw`'s size, a callee's
   precondition) or as the first half of a `tnextL`, is not repeated: the contract's proof takes it
@@ -366,8 +408,19 @@ specifications are on non-negative values.
 Values stay small: the bounds of the specification (at most 100 houses of 1000, 100000 lines of
 10000, 20000 bars of 100000) keep every sum and product below 2^31, so no operation wraps.
 
-004 and 019 have only their statements: 004 fills an array it allocates and 019's entry point
-allocates one too (tier 1), which neither goal generation nor `Kt.Loops` supports yet.
+**019 is proved** with contracts and generated goals. By state passing its code has no heap:
+`maxGain` returns the value of `best` with its result.
+
+- **The contract** of `maxGain` says what it computes in Kotlin's `Int`, by two functions of the tree:
+  it returns `gain node`, and `best[0]` becomes `peak node best[0]`. So its goals are a few equations,
+  and everything about paths is a fact about `gain` and `peak`, without code.
+- **No sum wraps**: the sum of a path that starts at a node and goes down is at most 1000 for each node
+  below it, which is at most 30,000,000. In integers, `gain` and `peak` then satisfy the equations one
+  expects (`G-node`, `P-node`), by kotlin-shared's `Kt.Integers`.
+- **No path is better** (`no-better`). A path goes up and then down, since it cannot turn back without
+  repeating a node. The part below its highest node is worth at most the `gain` of the children there.
+- **Some path is as good** (`best-path`): from the node where `peak` is attained, down the better
+  children on both sides. Its nodes are distinct because positions below different children differ.
 
 ## Usage
 

@@ -32,15 +32,20 @@ class CodeFunction(
     val receiverConstant: String?,
     /** The contract the file's specification gives this function, if any. */
     val contract: Contract? = null,
+    /** The array parameters whose new values the function returns with its result (state passing, [Ownership]). */
+    val changed: List<String> = emptyList(),
 ) {
     /** This function with the contract [c]. */
     fun withContract(c: Contract) =
-        CodeFunction(function, name, kotlinName, fileName, line, params, resultType, code, tier, receiverConstant, c)
+        CodeFunction(function, name, kotlinName, fileName, line, params, resultType, code, tier, receiverConstant, c, changed)
 
     /** The Kotlin name, with the Arend name of an overload: `Solution.isValidBST (isValidBST'2)`. */
     val displayName get() = if (name == Names.sanitize(kotlinName.substringAfterLast('.'))) kotlinName else "$kotlinName ($name)"
 
     val pure get() = tier < 2
+
+    /** With [changed] arrays, whether the result also has a value: a `Unit` function returns only the arrays. */
+    val returnsValue get() = ((resultType as? AExpr.Sigma)?.types?.size ?: 1) > changed.size
 
     /** `Solution.` for a member of `Solution`, nothing at top level. */
     val prefix get() = function.removeSuffix(name)
@@ -146,8 +151,13 @@ object Contracts {
         }
         val kotlinCall = "$receiver${f.kotlinName.substringAfterLast('.')}($kotlinArgs)"
         val args = args(f.viewParams)
+        val states = if (f.changed.isEmpty()) emptyList() else listOf(
+            "-- `result` is " + (if (f.returnsValue) "a pair or longer tuple: the value returned, then " else "") +
+                "the array${if (f.changed.size > 1) "s" else ""} ${f.changed.joinToString()} as the call leaves ${if (f.changed.size > 1) "them" else "it"}.",
+        )
         return if (f.pure) ARaw(listOf(
             "-- `$kotlinCall` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.",
+        ) + states + listOf(
             "\\func ${f.name}-returns-in (fuel : Nat)${binders(f.viewParams)} (result : $result) : \\Type =>",
             "  ${f.function} $call = rOk result",
             "",

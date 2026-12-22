@@ -320,17 +320,17 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         }
         val entry = file.fileEntry
         val lineOf = { e: IrElement -> if (e.startOffset < 0) null else entry.getLineNumber(e.startOffset) + 1 }
-        val resultRep = program.types.rep(f.returnType, signatureMode)
-        val resultType = resultRep.type
-        val tr = FunctionTranslator(program, resultRep, names, bodyMode, lineOf = lineOf)
+        val changed = program.returnedParams(f)
+        val resultType = StateResult.type(f, changed, program.types.rep(f.returnType, signatureMode).type, program.types)
+        val tr = FunctionTranslator(program, resultType, names, bodyMode, lineOf = lineOf)
         val frozenResult = if (tier == 1) program.types.arrayElement(f.returnType) else null
         if (frozenResult != null && f.returnType.isMarkedNullable()) throw Unsupported(f, "a nullable array result of a function that allocates arrays is not supported yet")
         // `pure {R}`: Arend does not propagate the expected result type through `>>=`, so a bare
         // `pure 0` would be typed at `Nat`.
         env = env.copy(returns = mapOf(f.symbol to { v, t, envAtReturn ->
-            tr.coerceK(v, t, f.returnType, envAtReturn) { cv, _ ->
+            tr.coerceK(v, t, f.returnType, envAtReturn) { cv, envAtEnd ->
                 if (frozenResult != null) Crossing.freeze(frozenResult, cv)
-                else AExpr.Prim(PrimOp.PURE, bodyMode.pure, listOf(AExpr.Implicit(resultType), cv))
+                else AExpr.Prim(PrimOp.PURE, bodyMode.pure, listOf(AExpr.Implicit(resultType), StateResult.value(f, changed, cv, envAtEnd)))
             }
         }))
         val body = when (val body = f.body) {
@@ -340,8 +340,11 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         }
         val statements = body
         val isUnit = f.returnType.classFqName?.asString() == "kotlin.Unit"
-        val bodyCode = tr.stmts(statements, env) { _ ->
-            if (isUnit) AExpr.Prim(PrimOp.PURE, bodyMode.pure, listOf(AExpr.unit))
+        val bodyCode = tr.stmts(statements, env) { envAtEnd ->
+            if (isUnit) {
+                val end = StateResult.value(f, changed, AExpr.unit, envAtEnd)
+                AExpr.Prim(PrimOp.PURE, bodyMode.pure, if (changed.isEmpty()) listOf(end) else listOf(AExpr.Implicit(resultType), end))
+            }
             else AExpr.Prim(PrimOp.FAIL, bodyMode.fail, listOf(Id("unreachable")))
         }
         val code = if (tier != 1) bodyCode else {
@@ -358,22 +361,25 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
         val prefix = owner?.let { "${Names.sanitize(it.name.asString())}." } ?: ""
         val info = CodeFunction(
             "$prefix$name", name, kotlinName, file.name, lineOf(f) ?: 0, codeParams, resultType, code, tier, receiverConstant,
+            changed = changed.map { env.vars.getValue(f.parameters[it].symbol).let(ArendPrinter::inline) },
         )
         return TranslatedFunction(func, info)
     }
 
     private fun describeTier(program: ProgramInfo, f: IrSimpleFunction): String {
         val effects = program.effects[f]
+        val changed = effects?.mutatedParams.orEmpty().sorted().map { i ->
+            val p = f.parameters[i]
+            if (p == f.dispatchReceiverParameter) "this" else p.name.asString()
+        }
         return when (effects?.tier) {
-            0 -> "tier 0 (changes nothing)"
-            1 -> "tier 1 (changes only arrays and objects it allocates)"
-            else -> {
-                val changed = effects?.mutatedParams.orEmpty().sorted().map { i ->
-                    val p = f.parameters[i]
-                    if (p == f.dispatchReceiverParameter) "this" else p.name.asString()
-                }
-                "tier 2 (" + (if (changed.isEmpty()) "works on heap objects" else "may change ${changed.joinToString()}") + ")"
+            0 -> when {
+                !effects.statePassing -> "tier 0 (changes nothing)"
+                changed.isEmpty() -> "tier 0, by state passing (changes only arrays it allocates)"
+                else -> "tier 0, by state passing (may change ${changed.joinToString()}, and returns the new value)"
             }
+            1 -> "tier 1 (changes only arrays and objects it allocates)"
+            else -> "tier 2 (" + (if (changed.isEmpty()) "works on heap objects" else "may change ${changed.joinToString()}") + ")"
         }
     }
 
@@ -455,7 +461,7 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
             params += name to program.types.rep(p.type).type
             env = env.withVar(p.symbol, Id(name))
         }
-        val tr = FunctionTranslator(program, program.types.rep(c.defaultType), names)
+        val tr = FunctionTranslator(program, program.types.rep(c.defaultType).type, names)
         val steps = c.declarations.filter { it is IrAnonymousInitializer || (it is IrProperty && it.backingField?.initializer != null) }
 
         fun init(i: Int, env1: Env): AExpr {

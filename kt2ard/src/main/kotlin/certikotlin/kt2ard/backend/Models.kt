@@ -90,7 +90,7 @@ object Models {
         put("kotlin.collections.max(kotlin.IntArray)", effect("arrMax"))
     }
 
-    /** [Mode.PURE]: arrays are `Arr` values that no code changes (Kt.Pure). */
+    /** [Mode.PURE]: arrays are `Arr` values (Kt.Pure). A write is not in the table: it changes what a variable stands for. */
     private val pure: Map<String, Model> = buildMap {
         put("$INT.div($INT,$INT)", effect("idivR"))
         put("$INT.rem($INT,$INT)", effect("imodR"))
@@ -104,6 +104,16 @@ object Models {
             put("$array.<init>($INT)", Model(true) { c -> AExpr.App(AExpr.id("aNew"), listOf(AExpr.Implicit(rep.type), rep.default, c.args[0])) })
         }
         put("kotlin.collections.max(kotlin.IntArray)", effect("aMax"))
+    }
+
+    /** `a[i] = v` on a primitive array. */
+    fun isArraySet(f: IrFunction): Boolean = signature(f) in arraySets
+
+    private val arraySets = primitiveArrays.map { (array, element, _) -> "$array.set($array,$INT,$element)" }.toSet()
+
+    /** Whether [f] reads, writes or asks about the primitive array that is its first argument, and does not keep it. */
+    fun isArrayOperation(f: IrFunction): Boolean = signature(f).let { s ->
+        s in arraySets || s in arrayIterators || s in indices || (s in pure && primitiveArrays.any { "(${it.first}" in s })
     }
 
     /** Whether a call of [f] is a plain function of values in both modes: total, and without effects. */

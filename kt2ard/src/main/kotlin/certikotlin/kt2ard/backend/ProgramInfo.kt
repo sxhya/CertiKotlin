@@ -98,8 +98,11 @@ class ProgramInfo(module: IrModuleFragment) {
 
     /** The effect of every user function. */
     val effects: Map<IrFunction, FunctionEffects> by lazy {
-        Effects.tiers(this, arendNames.keys.filterIsInstance<IrSimpleFunction>())
+        Ownership.statePassing(this, Effects.tiers(this, arendNames.keys.filterIsInstance<IrSimpleFunction>()))
     }
+
+    /** The parameters of [f] whose new values its translation returns with its result (state passing). */
+    fun returnedParams(f: IrFunction): List<Int> = effects[f]?.returnedParams.orEmpty()
 
     fun tierOf(f: IrFunction): Int = effects[f]?.tier ?: 2
 

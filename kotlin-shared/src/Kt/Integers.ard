@@ -1,0 +1,211 @@
+-- | The ordered group of the specifications' integers (`+Z`, `<=Z` of Kt.Spec), and Kotlin's `Int`
+-- addition and `maxOf` in terms of it. Kt.Ring has multiplication.
+--
+-- Everything about `+Z` and `<=Z` follows from two facts about differences of natural numbers,
+-- `plusZ-diff` and `leZ-diff`, since every integer is one (`diffZ`).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Spec
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Ring
+
+-- Differences of natural numbers
+
+\func partP (z : Int) : Nat \elim z
+  | pos n => n
+  | neg _ => 0
+
+\func partN (z : Int) : Nat \elim z
+  | pos _ => 0
+  | neg n => n
+
+\func diffZ (z : Int) : z = partP z Nat.- partN z \elim z
+  | pos n => idp
+  | neg (suc n) => idp
+
+\func plusZ-diff (a b c d : Nat) : (a Nat.- b) +Z (c Nat.- d) = (a Nat.+ c) Nat.- (b Nat.+ d) \elim a, b, c, d
+  | a, 0, c, 0 => idp
+  | a, 0, 0, suc d => pmap (\lam z => a Nat.- suc z) (inv (plus-0-l d))
+  | 0, suc b, c, 0 => pmap (Nat.- suc b) (inv (plus-0-l c))
+  | 0, suc b, 0, suc d => idp
+  | suc a, suc b, c, d => plusZ-diff a b c d *> inv (pmap2 (Nat.-) (plus-suc-l a c) (plus-suc-l b d))
+  | a, b, suc c, suc d => plusZ-diff a b c d
+
+\func leZ-diff (a b c d : Nat) : ((a Nat.- b) <=Z (c Nat.- d)) = leN (a Nat.+ d) (c Nat.+ b) \elim a, b, c, d
+  | a, 0, c, 0 => idp
+  | a, 0, 0, suc d => idp
+  | 0, suc b, c, 0 => inv (leN-0 {c Nat.+ suc b})
+  | 0, suc b, 0, suc d => inv (pmap2 leN (plus-0-l (suc d)) (plus-0-l (suc b)))
+  | suc a, suc b, c, d => leZ-diff a b c d *> inv (pmap (\lam z => leN z (suc (c Nat.+ b))) (plus-suc-l a d))
+  | a, b, suc c, suc d => leZ-diff a b c d *> inv (pmap (leN (suc (a Nat.+ d))) (plus-suc-l c b))
+
+-- The group
+
+\func plusZ-comm (x y : Int) : x +Z y = y +Z x
+  => pmap2 (+Z) (diffZ x) (diffZ y) *> plusZ-diff _ _ _ _
+     *> pmap2 (Nat.-) (plus-comm (partP x) (partP y)) (plus-comm (partN x) (partN y))
+     *> inv (plusZ-diff _ _ _ _) *> inv (pmap2 (+Z) (diffZ y) (diffZ x))
+
+\func plusZ-assoc (x y z : Int) : x +Z y +Z z = x +Z (y +Z z)
+  => pmap2 (+Z) (pmap2 (+Z) (diffZ x) (diffZ y) *> plusZ-diff _ _ _ _) (diffZ z) *> plusZ-diff _ _ _ _
+     *> pmap2 (Nat.-) (plus-assoc (partP x) (partP y) (partP z)) (plus-assoc (partN x) (partN y) (partN z))
+     *> inv (plusZ-diff _ _ _ _) *> inv (pmap2 (+Z) (diffZ x) (pmap2 (+Z) (diffZ y) (diffZ z) *> plusZ-diff _ _ _ _))
+
+\func plusZ-0-r (x : Int) : x +Z pos 0 = x \elim x
+  | pos n => idp
+  | neg (suc n) => idp
+
+\func plusZ-0-l (x : Int) : pos 0 +Z x = x => plusZ-comm (pos 0) x *> plusZ-0-r x
+
+-- The order
+
+\func leZ-refl (x : Int) : (x <=Z x) = true
+  => pmap2 (<=Z) (diffZ x) (diffZ x) *> leZ-diff _ _ _ _ *> leN-refl {partP x Nat.+ partN x}
+
+\func leZ-of-eq {x y : Int} (e : x = y) : (x <=Z y) = true => transport (\lam z => (x <=Z z) = true) e (leZ-refl x)
+
+\func leZ-trans {x y z : Int} (p : (x <=Z y) = true) (q : (y <=Z z) = true) : (x <=Z z) = true \elim x, y, z
+  | pos a, pos b, pos c => leN-trans {a} {b} {c} p q
+  | pos a, pos b, neg (suc c) => absurd (false/=true q)
+  | pos a, neg (suc b), _ => absurd (false/=true p)
+  | neg (suc a), pos b, pos c => idp
+  | neg (suc a), pos b, neg (suc c) => absurd (false/=true q)
+  | neg (suc a), neg (suc b), pos c => idp
+  | neg (suc a), neg (suc b), neg (suc c) => leN-trans {suc c} {suc b} {suc a} q p
+
+\func leZ-antisym {x y : Int} (p : (x <=Z y) = true) (q : (y <=Z x) = true) : x = y \elim x, y
+  | pos a, pos b => pmap pos (leN-antisym {a} {b} p q)
+  | pos a, neg (suc b) => absurd (false/=true p)
+  | neg (suc a), pos b => absurd (false/=true q)
+  | neg (suc a), neg (suc b) => pmap neg (leN-antisym {suc a} {suc b} q p)
+
+\func leZ-total (x y : Int) (p : (x <=Z y) = false) : (y <=Z x) = true \elim x, y
+  | pos a, pos b => leN-of-ltN (ltN-of-not-leN {a} {b} p)
+  | pos a, neg (suc b) => idp
+  | neg (suc a), pos b => absurd (false/=true (inv p))
+  | neg (suc a), neg (suc b) => leN-of-ltN (ltN-of-not-leN {suc b} {suc a} p)
+
+\func leZ-plus-r {x y : Int} (z : Int) (p : (x <=Z y) = true) : (x +Z z <=Z y +Z z) = true
+  => \let | xp => partP x | xn => partN x | yp => partP y | yn => partN y | zp => partP z | zn => partN z
+          | p' : leN (xp Nat.+ yn) (yp Nat.+ xn) = true => inv (pmap2 (<=Z) (diffZ x) (diffZ y) *> leZ-diff _ _ _ _) *> p
+          | swap (a b c d : Nat) : a Nat.+ b Nat.+ (c Nat.+ d) = a Nat.+ c Nat.+ (b Nat.+ d)
+              => plus-assoc a b (c Nat.+ d) *> pmap (a Nat.+) (inv (plus-assoc b c d) *> pmap (Nat.+ d) (plus-comm b c) *> plus-assoc c b d)
+                 *> inv (plus-assoc a c (b Nat.+ d))
+     \in pmap2 (<=Z) (pmap2 (+Z) (diffZ x) (diffZ z) *> plusZ-diff _ _ _ _) (pmap2 (+Z) (diffZ y) (diffZ z) *> plusZ-diff _ _ _ _)
+         *> leZ-diff _ _ _ _
+         *> pmap2 leN (swap xp zp yn zn) (swap yp zp xn zn *> pmap (yp Nat.+ xn Nat.+) idp)
+         *> leN-plus {xp Nat.+ yn} {yp Nat.+ xn} {zp Nat.+ zn} {zp Nat.+ zn} p' (leN-refl {zp Nat.+ zn})
+
+\func leZ-plus-l {x y : Int} (z : Int) (p : (x <=Z y) = true) : (z +Z x <=Z z +Z y) = true
+  => pmap2 (<=Z) (plusZ-comm z x) (plusZ-comm z y) *> leZ-plus-r z p
+
+\func leZ-plus {x y z w : Int} (p : (x <=Z y) = true) (q : (z <=Z w) = true) : (x +Z z <=Z y +Z w) = true
+  => leZ-trans (leZ-plus-r z p) (leZ-plus-l y q)
+
+-- Kotlin's `Int`
+
+-- | `x + y`, for a `y` that is not negative and a sum that is not too large, does not wrap.
+\func toZ-iadd {x y : Int32} {A B L : Nat} (yn : isNeg y = false)
+  (xA : (toZ x <=Z pos A) = true) (yB : leN y B = true) (AB : leN (A Nat.+ B) L = true) (small : ltN L 2147483648 = true)
+  : toZ (iadd x y) = toZ x +Z toZ y
+  => \case isNeg x \as s, idp : isNeg x = s \with {
+    | false, q =>
+      \let | tx : toZ x = pos x => toZ-small q
+           | sum : leN (x Nat.+ y) L = true
+               => leN-trans {x Nat.+ y} {A Nat.+ B} {L} (leN-plus {x} {A} {y} {B} (transport (\lam z => (z <=Z pos A) = true) tx xA) yB) AB
+           | e : iadd x y = {Nat} x Nat.+ y
+               => iadd-small {x} {y} (ltN-trans {x Nat.+ y} {2147483648} {4294967296} (leN-ltN-trans {x Nat.+ y} {L} {2147483648} sum small) idp)
+      \in toZ-small-val {iadd x y} {x Nat.+ y} {L} e sum small *> inv (pmap2 (+Z) tx (toZ-small yn))
+    | true, q => \let H => toZ-high q \in negative yn q H.1 H.2 *> inv (pmap2 (+Z) H.3 (toZ-small yn))
+  }
+  \where {
+    -- | With `a + (k + 1) = m = d + b`: `a - d` and `b - (k + 1)` are the same difference.
+    \func wrapped {m a b k d : Nat} (ak : a Nat.+ suc k = m) (db : d Nat.+ b = m) (lt : ltN a d = true) : suc k = natSub d a Nat.+ b
+      => plus-cancel-l a (ak *> inv db *> pmap (Nat.+ b) (inv (plus-natSub {d} {a} (leN-of-ltN lt))) *> plus-assoc a (natSub d a) b)
+
+    \func unwrapped {m a b k d : Nat} (ak : a Nat.+ suc k = m) (db : d Nat.+ b = m) (ge : leN d a = true) : b = natSub a d Nat.+ suc k
+      => plus-cancel-l d (db *> inv ak *> pmap (Nat.+ suc k) (inv (plus-natSub {a} {d} ge)) *> plus-assoc d (natSub a d) (suc k))
+
+    \func minus-sum-r (b e : Nat) : b Nat.- (e Nat.+ b) = neg e \elim b
+      | 0 => \case \elim e \with { | 0 => idp | suc e => idp }
+      | suc b => minus-sum-r b e
+
+    \func minus-sum-l (f c : Nat) : (f Nat.+ c) Nat.- c = pos f \elim c
+      | 0 => idp
+      | suc c => minus-sum-l f c
+
+    \func toZ-of-nat {r : Int32} {v : Nat} (e : r = {Nat} v) : toZ r = toZ-nat v => pmap toZ-nat e
+
+    \func negative {x y : Int32} (yn : isNeg y = false) (xn : isNeg x = true) (k : Nat) (xk : x Nat.+ suc k = 4294967296)
+      : toZ (iadd x y) = neg (suc k) +Z pos y
+      => ltN-cases 0 y
+           (\lam y0 =>
+             \let | d : Nat => ineg y
+                  | dn : d = natSub 4294967296 y => ineg-pos y0
+                  | db : d Nat.+ y = 4294967296 => pmap (Nat.+ y) dn *> natSub-plus {4294967296} {y} (leN-of-ltN (fin-lt y))
+             \in ltN-cases x (ineg y)
+                   (\lam lt =>
+                     \let | e : Nat => natSub (ineg y) x
+                          | ke : suc k = e Nat.+ y => wrapped {4294967296} {x} {y} {k} {d} xk db lt
+                          | k<= : leN (suc k) 2147483648 = true => le-of-sum {4294967296} {2147483648} {x} {k} xk xn
+                          | e<= : leN e 2147483648 = true
+                              => leN-trans {e} {suc k} {2147483648} (transport (\lam z => leN e z = true) (inv ke) (leN-plus-r {e} {y})) k<=
+                          | high : leN 2147483648 (natSub 4294967296 e) = true => natSub-mono-r {4294967296} {e} {2147483648} e<=
+                     \in toZ-of-nat (isub-wrap {x} {ineg y} lt) *> toZ-nat-high high
+                         *> pmap neg (natSub-natSub {4294967296} {e} (leN-trans {e} {2147483648} {4294967296} e<= idp))
+                         *> inv (pmap (y Nat.-) ke *> minus-sum-r y e))
+                   (\lam ge =>
+                     \let | f : Nat => natSub x (ineg y)
+                          | yf : y = {Nat} f Nat.+ suc k => unwrapped {4294967296} {x} {y} {k} {d} xk db ge
+                          | f< : ltN f 2147483648 = true
+                              => leN-ltN-trans {f} {y} {2147483648} (transport (\lam z => leN f z = true) (inv yf) (leN-plus-r {f} {suc k})) (small-lt yn)
+                     \in toZ-of-nat (isub-small {x} {ineg y} ge) *> toZ-nat-small f<
+                         *> inv (pmap (Nat.- suc k) yf *> minus-sum-l f (suc k))))
+           (\lam y0 =>
+             \let | yz : y = {Nat} 0 => leN-0-eq y0
+                  | i0 : ineg y = {Nat} 0 => pmap (\lam z => natSub 4294967296 z Nat.mod 4294967296) yz
+                  | e : isub x (ineg y) = {Nat} x
+                      => isub-small {x} {ineg y} (transport (\lam z => leN z x = true) (inv i0) (leN-0 {x})) *> pmap (natSub x) i0 *> natSub-0 {x}
+             \in toZ-of-nat e *> (toZ-high xn).3 *> unique xk (toZ-high xn).2 *> pmap (\lam z => neg (suc k) +Z pos z) (inv yz))
+      \where
+        \func unique {x k j m : Nat} (p : x Nat.+ suc k = m) (q : x Nat.+ suc j = m) : neg (suc j) = neg (suc k)
+          => pmap neg (plus-cancel-l x (q *> inv p))
+  }
+
+-- | `maxOf` is one of its arguments, and the other is not above it.
+\func imax-cases (x y : Int32) : Or (\Sigma (imax x y = x) ((toZ y <=Z toZ x) = true)) (\Sigma (imax x y = y) ((toZ x <=Z toZ y) = true))
+  => \case ilt x y \as c, idp : ilt x y = c \with {
+    | true, q => inr (transport (\lam c => if (not c) x y = y) (inv q) idp, leZ-total (toZ y) (toZ x) (not-true (inv (ilt-toZ x y) *> q)))
+    | false, q => inl (transport (\lam c => if (not c) x y = x) (inv q) idp, not-false (inv (ilt-toZ x y) *> q))
+  }
+
+\func imax-ge-l (x y : Int32) : (toZ x <=Z toZ (imax x y)) = true
+  => \case imax-cases x y \with {
+    | inl c => leZ-of-eq (pmap toZ (inv c.1))
+    | inr c => transport (\lam z => (toZ x <=Z toZ z) = true) (inv c.1) c.2
+  }
+
+\func imax-ge-r (x y : Int32) : (toZ y <=Z toZ (imax x y)) = true
+  => \case imax-cases x y \with {
+    | inl c => transport (\lam z => (toZ y <=Z toZ z) = true) (inv c.1) c.2
+    | inr c => leZ-of-eq (pmap toZ (inv c.1))
+  }
+
+-- | A value that is at least 0 is not negative.
+\func isNeg-of-geZ {x : Int32} (p : (pos 0 <=Z toZ x) = true) : isNeg x = false
+  => \case isNeg x \as s, idp : isNeg x = s \with {
+    | false, q => q
+    | true, q => absurd (false/=true (transport (\lam z => (pos 0 <=Z z) = true) (toZ-high q).3 p))
+  }
+
+\func geZ-of-isNeg {x : Int32} (p : isNeg x = false) : (pos 0 <=Z toZ x) = true
+  => transport (\lam z => (pos 0 <=Z z) = true) (inv (toZ-small p)) (leN-0 {x})
+
+-- | No `Int` is below `Int.MIN_VALUE`.
+\func toZ-ge-min (x : Int32) : (toZ (neg32 2147483648) <=Z toZ x) = true
+  => \case isNeg x \as s, idp : isNeg x = s \with {
+    | false, q => transport (\lam z => (neg 2147483648 <=Z z) = true) (inv (toZ-small q)) idp
+    | true, q => \let H => toZ-high q
+                 \in transport (\lam z => (neg 2147483648 <=Z z) = true) (inv H.3) (le-of-sum {4294967296} {2147483648} {x} {H.1} H.2 q)
+  }

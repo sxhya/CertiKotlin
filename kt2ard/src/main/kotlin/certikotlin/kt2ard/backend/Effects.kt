@@ -43,7 +43,7 @@ import org.jetbrains.kotlin.ir.visitors.acceptVoid
  * What a function does to data its caller can see, which decides how it is translated (kt2ard
  * README, "Effect tiers"):
  *
- * - tier 0: it changes nothing. It becomes a function of values to a `Result`.
+ * - tier 0: it changes nothing, or goes by [statePassing]. It becomes a function of values to a `Result`.
  * - tier 1: it changes only arrays and objects it allocates (or that functions it calls return
  *   freshly). It becomes a function of values to a `Result` whose body runs on a private heap.
  * - tier 2: it may change data its caller can see: [mutatedParams] are the parameters whose arrays
@@ -52,8 +52,16 @@ import org.jetbrains.kotlin.ir.visitors.acceptVoid
  *   function of the heap, `KM`.
  *
  * [resultOrigins] says where a returned array or object may come from (for tier 2 only).
+ *
+ * With [statePassing] ([Ownership]) nothing else refers to the arrays a function changes, so it is of
+ * tier 0 although it changes them: it returns the new values of the [mutatedParams] with its result.
  */
-class FunctionEffects(val tier: Int, val mutatedParams: Set<Int>, val resultOrigins: Set<Origin>)
+class FunctionEffects(
+    val tier: Int, val mutatedParams: Set<Int>, val resultOrigins: Set<Origin>, val statePassing: Boolean = false,
+) {
+    /** The parameters whose new values the translated function returns, in order. */
+    val returnedParams: List<Int> get() = if (statePassing) mutatedParams.sorted() else emptyList()
+}
 
 /** Where an array or object may come from. */
 sealed interface Origin {
@@ -217,8 +225,7 @@ object Effects {
 
         private fun call(e: IrCall) {
             val callee = e.symbol.owner
-            val sig = Models.signature(callee)
-            if (sig.matches(ARRAY_SET)) {
+            if (Models.isArraySet(callee)) {
                 mutated += origin(e.arguments[0]!!)
                 return
             }
@@ -274,8 +281,4 @@ object Effects {
 
         private fun isObject(t: IrType): Boolean = program.types.userClass(t)?.let { !program.isValueClass(it) } == true
     }
-
-    private val ARRAY_SET = Regex("""^kotlin\.(Int|Char|Boolean)Array\.set\(""")
-
-    private fun String.matches(r: Regex) = r.containsMatchIn(this)
 }

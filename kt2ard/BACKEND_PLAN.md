@@ -320,13 +320,12 @@ Proposals for the translator and the proofs, after goal generation for loops and
 1. **Match a smart cast once.** After a null check such as `if (node == null) return 0`, the
    translator casts `node` again at every use, and each cast is a step in the generated proofs.
    Have it match once on `node` after the null check and use the payload from then on.
-2. **State passing for fresh arrays, as Aeneas does.** If every caller passes a tier 2 function an
-   array that it allocated itself and that no other argument can alias, translate the function by
-   state passing instead of on the heap: `maxGain : … -> Arr Int32 -> Result (\Sigma Int32 (Arr Int32))`.
-   019's `best` is exactly this case (`maxPathSum` allocates it and passes it only to `maxGain`),
-   and the alias analysis of `Effects.kt` already knows that it is a fresh local. 019 would then
-   have no heap code at all, and would be within the goal generator's reach once that handles
-   writes to array values.
+2. **State passing, as Aeneas does.** Done for primitive arrays with one owner (kt2ard README,
+   "State passing"): 019 has no heap code any more, and is proved. Next, in this order: arrays of
+   arrays, whose rows must also be shown distinct (012, 024, 025), and an assumption about the input
+   where the array comes from outside; collections and `StringBuilder` (018, 022). Tier 1 functions
+   that fill their own arrays (004, 006, 007) could move to it too, which would replace the array
+   models of `Kt.Models`, but their proofs are against today's goals.
 3. **A Hoare/WP layer over `KM`.** Triples with exceptional postconditions, like seL4's `validE`
    or Lean's `Std.Do`, with specification lemmas for `arrGet`, `arrSet` and `alloc`, to extend the
    goal generator to tiers 1 and 2 in general (tier 1 arrays have goals today, through the array

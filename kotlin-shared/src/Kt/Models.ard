@@ -22,10 +22,6 @@
 -- | `n` elements, each `v`: what `IntArray(n)` and `IntArray(n) { v }` hold.
 \func aFill {A : \Type} (v : A) (n : Nat) : Arr A => arr v n leaf
 
--- | `xs` with element `i` set to `v`.
-\func aset {A : \Type} (xs : Arr A) (i : Nat) (v : A) : Arr A \elim xs
-  | arr d n es => arr d n (tset es (suc i) v)
-
 \func alen-aset {A : \Type} (xs : Arr A) (i : Nat) (v : A) : alen (aset xs i v) = alen xs \elim xs
   | arr d n es => idp
 

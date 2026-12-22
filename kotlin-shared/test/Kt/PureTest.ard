@@ -21,6 +21,13 @@
 \func new-default : (aNew {Int32} 0 4 >>=R (\lam a => aGet a 3)) = rOk 0 => idp
 \func new-negative : isThrown (aNew {Int32} 0 (neg32 1)) 9 = true => idp
 
+-- Writing: a new value, and the old one is unchanged.
+\func set-same : (aSet xs 1 9 >>=R (\lam a => aGet a 1)) = rOk 9 => idp
+\func set-other : (aSet xs 1 9 >>=R (\lam a => aGet a 2)) = rOk 7 => idp
+\func set-size : (aSet xs 1 9 >>=R (\lam a => pureR (aSize a))) = rOk 3 => idp
+\func set-out : isThrown (aSet xs 3 9) 1 = true => idp
+\func set-negative : isThrown (aSet xs (neg32 1) 9) 1 = true => idp
+
 -- A private heap: the copy changes, the value does not.
 \func changed : Result (Arr Int32) =>
   runLocal (thaw cInt kInt xs >>= \lam r => arrSet cInt r 0 9 >>= \lam _ => freeze cInt 0 r)

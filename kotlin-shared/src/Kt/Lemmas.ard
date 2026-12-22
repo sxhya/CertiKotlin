@@ -369,6 +369,19 @@
   (q : ltN i (alen xs) = true) (e : (aGet xs i >>=R k) = o) : k (nth xs i) = o
   => transport (\lam c => (aGetIf xs i c >>=R k) = o) q e
 
+-- | A run that goes on after an array write wrote in bounds, and goes on with the changed array.
+\func aSetR-step {A B : \Type} {xs : Arr A} {i : Int32} {v : A} {k : Arr A -> Result B} {r : B}
+  (e : (aSet xs i v >>=R k) = rOk r) : \Sigma (ltN i (alen xs) = true) (k (aset xs i v) = rOk r)
+  => \case ltN i (alen xs) \as b, idp : ltN i (alen xs) = b \with {
+    | true, q => (q, transport (\lam c => (aSetIf xs i v c >>=R k) = rOk r) q e)
+    | false, q => absurd (notOkR (transport (\lam c => (aSetIf xs i v c >>=R k) = rOk r) q e) idp)
+  }
+
+-- | An array write whose index is in bounds goes on with the changed array.
+\func aSetR-total {A B : \Type} {xs : Arr A} {i : Int32} {v : A} {k : Arr A -> Result B} {o : Result B}
+  (q : ltN i (alen xs) = true) (e : (aSet xs i v >>=R k) = o) : k (aset xs i v) = o
+  => transport (\lam c => (aSetIf xs i v c >>=R k) = o) q e
+
 -- | For measures of trees: each part is below the whole, `suc (a + b)`.
 \func ltN-plus-l (a b : Nat) : ltN a (suc (a Nat.+ b)) = true \elim b
   | 0 => ltN-suc a

@@ -59,6 +59,35 @@
   \Sigma (\Pi (xs : Array (Array Bool)) -> IsPath root xs -> pathSum root xs <=Z toZ result)
          (\Sigma (xs : Array (Array Bool)) (IsPath root xs) (pathSum root xs = toZ result))
 
+-- Contracts of the functions, for kt2ard's goals (SolutionGoals). `gain` and `peak` say what `maxGain`
+-- computes, in Kotlin's `Int`: that they are sums of paths, and do not wrap, is up to the proof.
+
+-- The larger of 0 and the best sum of a path that starts at the root of `t` and goes down.
+\func gain0 (t : Maybe TreeNode) : Int32 => imax 0 (gain t)
+
+-- The best sum of a path that starts at the root of `t` and goes down (0 without a node).
+\func gain (t : Maybe TreeNode) : Int32 \elim t
+  | nothing => 0
+  | just (mkTreeNode v l r) => iadd v (imax (gain0 l) (gain0 r))
+
+-- The largest of `b` and, for every node of `t`, the best sum of a path whose highest node it is.
+\func peak (t : Maybe TreeNode) (b : Int32) : Int32 \elim t
+  | nothing => b
+  | just (mkTreeNode v l r) => imax (peak r (peak l b)) (iadd (iadd v (gain0 l)) (gain0 r))
+
+\func maxGain-pre (node : Maybe TreeNode) (best : Arr Int32) : \Type => ltN 0 (alen best)
+
+\func maxGain-post (node : Maybe TreeNode) (best : Arr Int32) (result : \Sigma Int32 (Arr Int32)) : \Type =>
+  \Sigma (alen result.2 = alen best) (result.1 = gain node) (nth result.2 0 = peak node (nth best 0))
+
+\func maxGain-measure (node : Maybe TreeNode) (best : Arr Int32) : Nat => nodeCount node
+
+\func maxPathSum-pre (root : Maybe TreeNode) : \Type => Input root
+
+\func maxPathSum-post (root : Maybe TreeNode) (result : Int32) : \Type => Answer root result
+
+\func maxPathSum-measure (root : Maybe TreeNode) : Nat => suc (nodeCount root)
+
 -- The statement: on every input that problem.md allows, `maxPathSum` returns an answer. It recurses
 -- as deep as the tree, so on the JVM it needs a stack that deep (SUBSET.md 13.8).
 \func statement : \Type =>

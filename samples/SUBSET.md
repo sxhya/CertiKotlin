@@ -358,22 +358,25 @@ A function's **effect tier** is what it changes that its caller can see:
 
 | Tier | The function may change | How a checker can treat it |
 |---|---|---|
-| 0 | nothing | a function of values |
+| 0 | nothing, or only arrays that nothing else can refer to | a function of values, which returns the new values of its caller's arrays that it changes |
 | 1 | only arrays and objects it allocates, which it may return | a function of values, whose body uses a private heap |
-| 2 | its caller's arrays or objects | a function of the heap, with frame conditions |
+| 2 | its caller's arrays or objects, which something else may refer to | a function of the heap, with frame conditions |
 
 Arrays and instances of classes that are not value classes are the data a function can change. An
 array that is allocated and never changed is a value. A function is of tier 2 if it may change data
 reachable from a parameter, may return one of its arguments, or takes or returns an instance of a
-class that is not a value class. The tiers are inferred, not declared: kt2ard computes them by an
+class that is not a value class. A function whose changes are all to arrays with
+one name is of tier 0 instead: it takes their values and returns the new ones (kt2ard README, "State
+passing", has the rules). The tiers are inferred, not declared: kt2ard computes them by an
 analysis of which arrays and objects each local may hold (kt2ard README, "Effect tiers"). The rule is
 what makes specifications of tier 0 and 1 functions statements about values, with no heap.
 
 **Corpus:** `TreeNode` is declared with `val` fields (section 1), which made `018`'s `deserialize`
 build each node with its children instead of assigning them after construction. `Solution` and
 `Codec` have no fields, so they are value classes too. Of the translatable problems, `005`, `009`,
-`016`, `017` and `030` are of tier 0; `004`, `006`, `007` and `019`'s `maxPathSum` are of tier 1;
-`019`'s `maxGain`, which changes its `best` argument, is of tier 2. Among the others, `012`, `024`
+`016`, `017` and `030` change nothing (tier 0); `019`'s `maxGain` changes its `best` argument, an array
+that only `maxPathSum` holds, so both are of tier 0 by state passing; `004`, `006` and `007` are of tier
+1. Among the others, `012`, `024`
 and `025` change their input grid or board in place (tier 2), and `013` builds a mutable, cyclic
 graph of `Node`s.
 
