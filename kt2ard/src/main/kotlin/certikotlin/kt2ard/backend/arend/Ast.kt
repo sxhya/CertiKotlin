@@ -89,6 +89,13 @@ enum class PrimOp {
     NOT_NULL,
     /** `getField codec ref index`, a field read in heap code. */
     GET_FIELD,
+    /** `loop {S} {R} fuel init (\lam s again => body)`, `loopR`: a `while` loop. */
+    LOOP,
+    /**
+     * `forProgression {S} {R} fuel first more last step init (\lam i s again => body) (\lam s => exit)`,
+     * `forProgressionR`: a `for` loop over an `Int` progression.
+     */
+    FOR,
 }
 
 /** A declaration in a generated module. */

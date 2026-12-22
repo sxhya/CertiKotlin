@@ -64,14 +64,71 @@ sealed interface GoalResult {
  * Each step of a generated proof is bound to a name (`\let e => ifR-true returns c \in`), so that
  * Arend reads its type off the code rather than guessing the code from where the step is used.
  *
+ * Loops of tier 0 code are proved by invariants, which the user gives by implementing the record
+ * `f-invariants` (a field `loopL` per loop, and `loopL-measure` with a measure): the goals take it
+ * as `invs`. The invariant holds at the start (`enterL`) and of each state an iteration goes on
+ * with (`nextL`), and the iteration's walk starts from it; for termination the measure fits at the
+ * start, given the invariant (`fitL`), and each way of going on keeps the invariant and lowers the
+ * measure, one goal for both (`tnextL`). The generated proof applies `loopR-sound`/`forR-sound` (`-total` for termination),
+ * with the walk through an iteration as the lemma's premise. Array reads add the fact that the
+ * index is in bounds, or, for termination, ask for it (`boundsL`).
+ *
  * Supported so far: conditions, local values, join points, field reads of `Int` and nullable
- * references, smart casts, `!!`, calls to functions with contracts (other than mutual recursion)
- * and to non-recursive functions without. Loops, writes, other library calls, calls between tiers
- * and tier 1 bodies make generation skip the function, which then keeps only its contract.
- * Termination goals are for tier 0 only, and do not inline callees.
+ * references, smart casts, `!!`, array reads and loops in tier 0, calls to functions with contracts
+ * (other than mutual recursion) and to non-recursive functions without. Loops on a heap, writes,
+ * other library calls, calls between tiers and tier 1 bodies make generation skip the function,
+ * which then keeps only its contract. Termination goals are for tier 0 only, and do not inline
+ * callees.
  */
 class Goals(functions: List<CodeFunction>) {
     private val byName = functions.associateBy { it.function }
+
+    /**
+     * A loop of [function], whose invariant (and measure) is the field [field] of `f-invariants`: a
+     * predicate on the parameters of the specification, the locals the loop reads ([env], with their
+     * types), the value of a `for` loop and whether there is one, and the loop's variables ([state]).
+     * [binders] are the names the field's type gives them.
+     */
+    private class LoopSig(
+        val field: String,
+        val line: String,
+        val isFor: Boolean,
+        val env: List<String>,
+        val envTypes: List<AExpr>,
+        val stateTypes: List<AExpr>,
+        val binders: List<Pair<String, AExpr>>,
+    )
+
+    /** The loops met so far, by their code, so that each gets one field whichever path reaches it. */
+    private val loopSigs = java.util.IdentityHashMap<AExpr, LoopSig>()
+    private val loopsOf = mutableMapOf<String, MutableList<LoopSig>>()
+    private val invariantsEmitted = mutableSetOf<String>()
+
+    private fun hasLoops(f: CodeFunction) = all(f.code).any { it is Prim && (it.op == PrimOp.LOOP || it.op == PrimOp.FOR) }
+
+    /** `invs` and its binder, for a function with loops. */
+    private fun invsBinder(f: CodeFunction) = if (hasLoops(f)) " (invs : ${f.name}-invariants)" else ""
+    private fun invsArg(f: CodeFunction) = if (hasLoops(f)) " invs" else ""
+
+    /** `f-invariants`, the first time a walk of [f] completes: one predicate per loop, and a measure if [f] has one. */
+    private fun invariants(f: CodeFunction): List<ARaw> {
+        if (!hasLoops(f) || !invariantsEmitted.add(f.function)) return emptyList()
+        val loops = loopsOf[f.function].orEmpty()
+        val withMeasure = f.contract?.hasMeasure == true
+        val lines = mutableListOf<String>()
+        lines += "-- The loop invariants of ${f.displayName}: implement this record in the proof and pass it to"
+        lines += "-- `${f.name}-sound`" + (if (withMeasure) " and `${f.name}-termination`" else "") + ". `loopL` is the invariant of the loop at line L, a"
+        lines += "-- predicate on the parameters, the locals the loop reads, the value of a `for` loop and whether"
+        lines += "-- there is one (`more`), and the loop's variables" + (if (withMeasure) "; `loopL-measure` must go down with each iteration." else ".")
+        lines += "\\record ${f.name}-invariants"
+        for (l in loops) {
+            val pis = l.binders.joinToString(" ") { (n, t) -> "($n : ${ArendPrinter.inline(t)})" }
+            val pi = if (pis.isEmpty()) "" else "\\Pi $pis -> "
+            lines += "  | ${l.field} : $pi\\Type"
+            if (withMeasure) lines += "  | ${l.field}-measure : ${pi}Nat"
+        }
+        return listOf(ARaw(lines))
+    }
 
     /**
      * Functions proved not to change the heap, with their `-frame` lemmas. A function is a
@@ -104,6 +161,35 @@ class Goals(functions: List<CodeFunction>) {
         return proofs
     }
 
+    /** The functions whose contract goals, and whose termination goals, were generated. */
+    private val soundDone = mutableMapOf<String, List<CodeFunction>>()
+    private val terminationDone = mutableMapOf<String, List<CodeFunction>>()
+
+    /**
+     * `f-total`, for a function of tier 0 with both goal records: on arguments satisfying the
+     * precondition it returns, with a result satisfying the postcondition. That is the shape of a
+     * specification's `statement`, so a proof of one can be a single application.
+     */
+    fun total(f: CodeFunction): ARaw? {
+        val contracts = soundDone[f.function] ?: return null
+        val terminations = terminationDone[f.function] ?: return null
+        val specArgs = specArgs(f)
+        val view = f.viewParams.joinToString("") { " ${it.name}" }
+        val pre = if (f.contract!!.hasPre) " pre" else ""
+        val invs = invsArg(f)
+        val measure = "${f.name}-measure$specArgs"
+        val lines = mutableListOf<String>()
+        lines += "-- ${f.displayName} returns, and its result satisfies the postcondition: `${f.name}-termination` and"
+        lines += "-- `${f.name}-sound` together, with fuel just above the measure."
+        lines += "\\func ${f.name}-total${invsBinder(f)} (goals : ${f.name}-goals$invs) (tgoals : ${f.name}-termination-goals$invs)" +
+            contracts.joinToString("") { " (${it.name}-c : ${it.name}-contract)" } + terminations.joinToString("") { " (${it.name}-t : ${it.name}-terminates)" }
+        for (b in Contracts.terminationBinders(f).dropLast(1)) lines += "  $b"
+        lines += "  : \\Sigma (result : ${ArendPrinter.inline(f.resultType)}) (${f.ref("returns")}$view result) (${f.name}-post$specArgs result)"
+        lines += "  => \\let t => ${f.name}-termination$invs tgoals${terminations.joinToString("") { " ${it.name}-t" }}$view$pre (suc ($measure)) (ltN-suc ($measure))"
+        lines += "     \\in (t.1, (suc ($measure), t.2), ${f.name}-sound$invs goals${contracts.joinToString("") { " ${it.name}-c" }}$view$pre (suc ($measure), t.2))"
+        return ARaw(lines)
+    }
+
     fun generate(f: CodeFunction): GoalResult = try {
         if (f.tier == 1) throw GoalsUnsupported("its body runs on a private heap (tier 1), which goal generation does not support yet")
         sound(f)
@@ -134,12 +220,13 @@ class Goals(functions: List<CodeFunction>) {
         for (g in callees) calleeParams[g.function] = "${g.name}-t"
         val walker = Walker(f, Mode.TOTAL, emptySet(), calleeParams)
         val proof = walker.run()
+        terminationDone[f.function] = callees
         val goalLines = mutableListOf<String>()
         goalLines += "-- Termination goals of ${f.displayName} (${f.fileName}:${f.line}): `${f.name}-termination` proves"
         goalLines += "-- `${f.name}-terminates` from them. Each call needs a smaller measure (`decL`) and the callee's"
         goalLines += "-- precondition (`tpreL`); a smart cast (`castL`) or `!!` (`nullL`) that the path does not show to"
         goalLines += "-- succeed needs a reason, and so does a path that throws (`throwL`)."
-        goalLines += "\\record ${f.name}-termination-goals"
+        goalLines += "\\record ${f.name}-termination-goals${invsBinder(f)}"
         for (g in walker.goals) renderGoal(g, goalLines)
 
         val calleeBinders = callees.joinToString("") { " (${calleeParams.getValue(it.function)} : ${it.name}-terminates)" }
@@ -147,7 +234,7 @@ class Goals(functions: List<CodeFunction>) {
         val pre = if (f.contract!!.hasPre) " (pre : ${f.name}-pre$specArgs)" else ""
         val fuelLines = mutableListOf<String>()
         fuelLines += "-- Termination of ${f.displayName} for a given amount of fuel, by induction on it: every run returns."
-        fuelLines += "\\func ${f.name}-terminates-fuel (goals : ${f.name}-termination-goals)$calleeBinders${fuelBinders(f, allParams = false)}$pre"
+        fuelLines += "\\func ${f.name}-terminates-fuel${invsBinder(f)} (goals : ${f.name}-termination-goals${invsArg(f)})$calleeBinders${fuelBinders(f, allParams = false)}$pre"
         fuelLines += "  (enough : ltN (${f.name}-measure$specArgs) fuel = true)"
         fuelLines += "  {o : Result ${ArendPrinter.inline(App(Id("x"), listOf(f.resultType))).removePrefix("x ")}} (returns : ${f.function} ${callArgs(f, allParams = false)} = o) : isOkR o = true \\elim fuel"
         fuelLines += "  | 0 => absurd (false/=true enough)"
@@ -156,14 +243,14 @@ class Goals(functions: List<CodeFunction>) {
 
         val lines = mutableListOf<String>()
         lines += "-- Termination of ${f.displayName}, from its goals" + (if (callees.isEmpty()) "." else " and the termination of the functions it calls.")
-        lines += "-- `${f.name}-termination goals${callees.joinToString("") { " " + calleeParams.getValue(it.function) }}` is a proof of `${f.name}-terminates`."
-        lines += "\\func ${f.name}-termination (goals : ${f.name}-termination-goals)$calleeBinders"
+        lines += "-- `${f.name}-termination${invsArg(f)} goals${callees.joinToString("") { " " + calleeParams.getValue(it.function) }}` is a proof of `${f.name}-terminates`."
+        lines += "\\func ${f.name}-termination${invsBinder(f)} (goals : ${f.name}-termination-goals${invsArg(f)})$calleeBinders"
         for (b in Contracts.terminationBinders(f)) lines += "  $b"
         lines += "  : ${Contracts.terminationResult(f)}"
-        val args = (listOf("goals") + calleeParams.values + "fuel" + f.viewParams.map { it.name } +
+        val args = (listOfNotNull("invs".takeIf { hasLoops(f) }, "goals") + calleeParams.values + "fuel" + f.viewParams.map { it.name } +
             listOfNotNull("pre".takeIf { f.contract!!.hasPre }) + "enough").joinToString(" ")
         lines += "  => okR-of (${f.name}-terminates-fuel $args idp)"
-        return GoalResult.Generated(listOf(ARaw(goalLines), ARaw(fuelLines), ARaw(lines)), callees)
+        return GoalResult.Generated(invariants(f) + listOf(ARaw(goalLines), ARaw(fuelLines), ARaw(lines)), callees)
     }
 
     // The walks
@@ -217,12 +304,13 @@ class Goals(functions: List<CodeFunction>) {
         }
         val walker = Walker(f, Mode.SOUND, frames.keys, calleeParams)
         val proof = walker.run()
+        if (f.pure) soundDone[f.function] = callees
         val goalLines = mutableListOf<String>()
         goalLines += "-- Proof goals of ${f.displayName} (${f.fileName}:${f.line}): `${f.name}-sound` proves its contract from"
         goalLines += "-- them. One per path to a return (`retL`, L = line of the return) and per call to a function with a"
         goalLines += "-- precondition (`preL`). `cL` is a condition at line L, `x!` the value of a smart cast or `!!` of"
         goalLines += "-- `x`, `rL` the result of the call at line L and `rL-post` what its contract says about it."
-        goalLines += "\\record ${f.name}-goals"
+        goalLines += "\\record ${f.name}-goals${invsBinder(f)}"
         for (g in walker.goals) renderGoal(g, goalLines)
 
         val calleeBinders = callees.joinToString("") { " (${calleeParams.getValue(it.function)} : ${it.name}-contract)" }
@@ -230,7 +318,7 @@ class Goals(functions: List<CodeFunction>) {
         val pre = if (f.contract!!.hasPre) " (pre : ${f.name}-pre${specArgs(f)}$heap)" else ""
         val fuelLines = mutableListOf<String>()
         fuelLines += "-- The contract of ${f.displayName} for a given amount of fuel, by induction on it."
-        fuelLines += "\\func ${f.name}-sound-fuel (goals : ${f.name}-goals)$calleeBinders${fuelBinders(f, allParams = false)}$pre"
+        fuelLines += "\\func ${f.name}-sound-fuel${invsBinder(f)} (goals : ${f.name}-goals${invsArg(f)})$calleeBinders${fuelBinders(f, allParams = false)}$pre"
         if (f.pure) {
             fuelLines += "  {result : ${ArendPrinter.inline(f.resultType)}}"
             fuelLines += "  (returns : ${f.function} ${callArgs(f, allParams = false)} = rOk result)"
@@ -247,14 +335,14 @@ class Goals(functions: List<CodeFunction>) {
 
         val soundLines = mutableListOf<String>()
         soundLines += "-- The contract of ${f.displayName}, from its goals" + (if (callees.isEmpty()) "." else " and the contracts of the functions it calls.")
-        soundLines += "-- `${f.name}-sound goals${callees.joinToString("") { " " + calleeParams.getValue(it.function) }}` is a proof of `${f.name}-contract`."
-        soundLines += "\\func ${f.name}-sound (goals : ${f.name}-goals)$calleeBinders"
+        soundLines += "-- `${f.name}-sound${invsArg(f)} goals${callees.joinToString("") { " " + calleeParams.getValue(it.function) }}` is a proof of `${f.name}-contract`."
+        soundLines += "\\func ${f.name}-sound${invsBinder(f)} (goals : ${f.name}-goals${invsArg(f)})$calleeBinders"
         for (b in Contracts.contractBinders(f)) soundLines += "  $b"
         soundLines += "  : ${Contracts.post(f)}"
-        val args = (listOf("goals") + calleeParams.values + "returns.1" + f.viewParams.map { it.name } +
+        val args = (listOfNotNull("invs".takeIf { hasLoops(f) }, "goals") + calleeParams.values + "returns.1" + f.viewParams.map { it.name } +
             listOfNotNull("heap".takeIf { !f.pure }, "pre".takeIf { f.contract!!.hasPre }) + "returns.2").joinToString(" ")
         soundLines += "  => ${f.name}-sound-fuel $args"
-        return GoalResult.Generated(listOf(ARaw(goalLines), ARaw(fuelLines), ARaw(soundLines)), callees)
+        return GoalResult.Generated(invariants(f) + listOf(ARaw(goalLines), ARaw(fuelLines), ARaw(soundLines)), callees)
     }
 
     /** `(fuel : Nat)` and the parameters: all of them, or those of the view. */
@@ -318,6 +406,10 @@ class Goals(functions: List<CodeFunction>) {
         val line: Int?,
         /** Set while walking the code of an inlined callee. */
         val ret: Return? = null,
+        /** The loops this code is inside, by the code's name for their `again`. */
+        val loops: Map<String, LoopCtx> = emptyMap(),
+        /** Facts already proved on this path for termination (array bounds), with their proofs. */
+        val known: Map<AExpr, AExpr> = emptyMap(),
     ) {
         fun fresh(base: String): Pair<String, State> {
             var n = base
@@ -327,8 +419,22 @@ class Goals(functions: List<CodeFunction>) {
         }
     }
 
+    /**
+     * A loop that the walk is inside: [sig], the name of the induction hypothesis [ih] that the loop's
+     * lemma gives each iteration, the invariant's fixed arguments [fixed], and for a `for` loop the
+     * current value [index] and the progression's [last] and [step]; [current] is the state the
+     * iteration started from.
+     */
+    private class LoopCtx(
+        val sig: LoopSig, val ih: String, val fixed: List<AExpr>,
+        val index: AExpr?, val last: AExpr?, val step: AExpr?, val current: List<AExpr>,
+    )
+
     private sealed interface Proof {
         data class Term(val e: AExpr) : Proof
+
+        /** `head (\lam params => body) ...`: a lemma applied to proofs of its premises, given as lambdas. */
+        data class Apply(val head: AExpr, val lams: List<LamProof>) : Proof
         data class CaseBool(val cond: AExpr, val fact: String, val onTrue: Proof, val onFalse: Proof) : Proof
         data class CaseTuple(val scrutinee: AExpr, val names: List<String>, val body: Proof) : Proof
         data class Let(val name: String, val value: AExpr, val body: Proof) : Proof
@@ -349,6 +455,9 @@ class Goals(functions: List<CodeFunction>) {
         ) : Proof
     }
 
+    /** `\lam params => body`, where [destructure] (names, variable) unpacks a tuple first: `\let (a, b) => s \in`. */
+    private data class LamProof(val params: List<String>, val destructure: Pair<List<String>, String>?, val body: Proof)
+
     private inner class Walker(
         val f: CodeFunction,
         val mode: Mode,
@@ -358,6 +467,9 @@ class Goals(functions: List<CodeFunction>) {
         val goals = mutableListOf<Goal>()
         private val goalNames = mutableSetOf<String>()
         private val pure = f.pure
+
+        /** `invs`, which a recursive call passes on, for a function with loops. */
+        val invsIds: List<AExpr> = if (hasLoops(f)) listOf(Id("invs")) else emptyList()
 
         /** The heap, as an argument of specifications: none for a function of values. */
         private fun heapArgs(h: AExpr): List<AExpr> = if (pure) emptyList() else listOf(h)
@@ -372,7 +484,7 @@ class Goals(functions: List<CodeFunction>) {
                     listOf(Binder("pre", App(Id("${f.name}-pre"), f.specParams.map { Id(it.name) } + heapArgs(Id("heap"))), false))
                 } else emptyList())
             val used = f.params.map { it.name }.toSet() + calleeParams.values +
-                setOf("heap", "pre", "goals", "fuel", "result", "heap'", "returns", "cond!", "m!", "enough")
+                setOf("heap", "pre", "goals", "invs", "fuel", "result", "heap'", "returns", "cond!", "m!", "enough")
             val vars = f.params.associate { p ->
                 p.name to (if (mode != Mode.FRAME && p.isReceiver && f.receiverConstant != null) Id(f.receiverConstant) else Id(p.name))
             }
@@ -410,10 +522,15 @@ class Goals(functions: List<CodeFunction>) {
                 PrimOp.IF -> branch(code.args[0], code.args[1], code.args[2], st)
                 PrimOp.PURE -> leaf(code.args.last(), st)
                 PrimOp.FAIL, PrimOp.THROW, PrimOp.NO_FUEL -> fail(st)
+                PrimOp.LOOP, PrimOp.FOR -> loop(code, st)
                 else -> throw GoalsUnsupported("`${code.name}` is not supported yet")
             }
             is AExpr.Jump -> jump(code.join, code.args, st)
-            is App -> throw GoalsUnsupported("`${ArendPrinter.inline(code.head)}` is not supported yet")
+            is App -> {
+                val loop = (code.head as? Id)?.let { st.loops[it.text] }
+                    ?: throw GoalsUnsupported("`${ArendPrinter.inline(code.head)}` is not supported yet")
+                again(loop, code, st)
+            }
             is Id -> throw GoalsUnsupported("`${code.text}` is not supported yet")
             else -> throw GoalsUnsupported("${code::class.simpleName} is not supported yet")
         }
@@ -441,6 +558,7 @@ class Goals(functions: List<CodeFunction>) {
                 m is Prim && m.op == PrimOp.GET_FIELD && !pure -> read(m.args, code, st)
                 m is Prim && (m.op == PrimOp.SMART_CAST || m.op == PrimOp.NOT_NULL) -> cast(m, m.args.single(), code, st)
                 m is Prim && m.op == PrimOp.PURE -> walk(code.k, st.copy(vars = st.vars + (code.x to subst(m.args.last(), st))))
+                m is App && m.head == Id("aGet") && m.args.size == 2 && pure -> arrayRead(m.args[0], m.args[1], code, st)
                 m is AExpr.Call -> call(m, code, st)
                 m is Prim -> throw GoalsUnsupported("`${m.name}` is not supported yet")
                 else -> throw GoalsUnsupported("`${ArendPrinter.inline((m as? App)?.head ?: m)}` is not supported yet")
@@ -511,7 +629,7 @@ class Goals(functions: List<CodeFunction>) {
                 val viewValues = g.viewArgs(argValues)
                 if (name == f.function) {
                     // The induction hypothesis.
-                    App(Id("${f.name}-sound-fuel"), listOf(Id("goals")) + calleeParams.values.map(::Id) + fuel + viewValues +
+                    App(Id("${f.name}-sound-fuel"), invsIds + Id("goals") + calleeParams.values.map(::Id) + fuel + viewValues +
                         heapArgs(st.heap) + listOfNotNull(preProof) + call)
                 } else {
                     App(Id(calleeParams.getValue(name)), viewValues + heapArgs(st.heap) + listOfNotNull(preProof) +
@@ -672,7 +790,7 @@ class Goals(functions: List<CodeFunction>) {
             val viewValues = g.viewArgs(argValues)
             val run = if (g.function == f.function) {
                 App(Id("okR-of"), listOf(App(Id("${f.name}-terminates-fuel"),
-                    listOf(Id("goals")) + calleeParams.values.map(::Id) + fuel + viewValues + listOfNotNull(pre) + enough + Id("idp"))))
+                    invsIds + Id("goals") + calleeParams.values.map(::Id) + fuel + viewValues + listOfNotNull(pre) + enough + Id("idp"))))
             } else {
                 App(Id(calleeParams.getValue(g.function)), viewValues + listOfNotNull(pre) + fuel + enough)
             }
@@ -684,6 +802,224 @@ class Goals(functions: List<CodeFunction>) {
                 e = App(Id("bindR-ok"), listOf(Id(callName), st.e)),
             ))
             return Proof.CaseTuple(run, listOf(r, callName), rest)
+        }
+
+        /**
+         * A `while` or `for` loop, by its invariant `invs.loopL` (L = the loop's line), with
+         * `loopR-sound`/`forR-sound` for a contract and `loopR-total`/`forR-total` for termination.
+         * The invariant holds at the start (`enterL`) and of each state an iteration goes on with
+         * (`nextL`); an iteration starts from it, and so does the code after a `for` loop. Code after a
+         * `while` loop is reached by a jump from inside the iteration. For termination the loop's
+         * measure is below the function's at the start (`fitL`), so that the fuel suffices, and goes
+         * down with each iteration (`downL`).
+         */
+        private fun loop(code: Prim, st0: State): Proof {
+            if (!pure) throw GoalsUnsupported("loops in heap code are not supported yet")
+            if (mode == Mode.FRAME) throw GoalsUnsupported("loops are not supported in frame lemmas yet")
+            if (st0.ret != null) throw GoalsUnsupported("a loop in an inlined callee is not supported yet")
+            val isFor = code.op == PrimOp.FOR
+            val a = code.args
+            val stateType = (a[0] as? Implicit)?.arg ?: throw GoalsUnsupported("a loop without its state type")
+            val body = a[if (isFor) 8 else 4] as? AExpr.Lam ?: throw GoalsUnsupported("a loop body that is not a lambda")
+            val exit = if (isFor) a[9] as? AExpr.Lam ?: throw GoalsUnsupported("a loop exit that is not a lambda") else null
+            val sig = signature(code, isFor, stateType, body, st0)
+            val n = sig.stateTypes.size
+            val line = sig.line
+            val fixed = f.specParams.map { Id(it.name) } + sig.env.map { subst(Id(it), st0) }
+            val first = if (isFor) subst(a[3], st0) else null
+            val more = if (isFor) subst(a[4], st0) else null
+            val last = if (isFor) subst(a[5], st0) else null
+            val stepValue = if (isFor) subst(a[6], st0) else null
+            val init = components(subst(a[if (isFor) 7 else 3], st0), n)
+            fun inv(index: List<AExpr>, state: List<AExpr>) = App(Id("invs.${sig.field}"), fixed + index + state)
+            fun measure(index: List<AExpr>, state: List<AExpr>) = App(Id("invs.${sig.field}-measure"), fixed + index + state)
+            val entry = if (isFor) listOf(first!!, more!!) else emptyList()
+            var st = st0
+
+            // The motives: the invariant, and the measure, of the packed state.
+            val motive: (List<AExpr>, List<AExpr>) -> AExpr = { idx, state -> inv(idx, state) }
+            // The motives' variables are bound in the motives only, so they need not be fresh for the rest.
+            fun lam(f: (List<AExpr>, List<AExpr>) -> AExpr): AExpr {
+                val (sv, s1) = st.fresh("s")
+                if (!isFor) return AExpr.Lam(listOf(sv), f(emptyList(), components(Id(sv), n)))
+                val (iv, s2) = s1.fresh("i")
+                val (mv, _) = s2.fresh("more")
+                return AExpr.Lam(listOf(iv, mv, sv), f(listOf(Id(iv), Id(mv)), components(Id(sv), n)))
+            }
+            val invMotive = lam(motive)
+            val total = mode == Mode.TOTAL
+            var enter = goal((if (total) "tenter" else "enter") + line, st, inv(entry, init))
+            var entered: Pair<String, AExpr>? = null
+            val head = if (total) {
+                // The measure at the start fits, given the invariant there.
+                val (started, s1) = st.fresh("start$line"); st = s1
+                entered = started to enter
+                enter = Id(started)
+                val measureMotive = lam { idx, state -> measure(idx, state) }
+                val fMeasure = App(Id("${f.name}-measure"), f.specParams.map { Id(it.name) })
+                val start = measure(entry, init)
+                val fit = goal("fit$line", st.copy(ctx = st.ctx + Binder(started, inv(entry, init), false)),
+                    Eq(App(Id("ltN"), listOf(start, fMeasure)), TRUE))
+                val enough = App(Id("ltN-below"), listOf(Implicit(start), Implicit(fMeasure), Implicit(Id("fuel")), fit, Id("enough")))
+                App(Id(if (isFor) "forR-total" else "loopR-total"), listOf(st.e, invMotive, measureMotive, enter, enough))
+            } else {
+                val post = f.specParams.map { Id(it.name) }.let { if (it.isEmpty()) Id("${f.name}-post") else App(Id("${f.name}-post"), it) }
+                App(Id(if (isFor) "forR-sound" else "loopR-sound"), listOf(st.e, invMotive, post, enter))
+            }
+
+            /** The lambda for an iteration (with [again]) or for the code after a `for` loop. */
+            fun premise(codeParams: List<String>, inner: AExpr, again: String?, more: AExpr): LamProof {
+                var s = st
+                val names = mutableListOf<String>()
+                var vars = s.vars
+                var types = s.types
+                var ctx = s.ctx
+                var index: AExpr? = null
+                if (isFor) {
+                    val (iv, s1) = s.fresh(kotlinName(body.params[0])); s = s1
+                    names += iv
+                    index = Id(iv)
+                    if (codeParams.size == 3) {
+                        vars = vars + (codeParams[0] to Id(iv))
+                        types = types + (codeParams[0] to Id("Int32"))
+                    }
+                    ctx = ctx + Binder(iv, Id("Int32"), true)
+                }
+                val stateParam = codeParams[if (isFor && codeParams.size == 3) 1 else 0]
+                val comps = sig.binders.takeLast(n).map { (name, _) -> val (c, s1) = s.fresh(name); s = s1; c }
+                val sVar = when (n) {
+                    0 -> "_"
+                    1 -> comps[0]
+                    else -> { val (sv, s1) = s.fresh("s"); s = s1; sv }
+                }
+                names += sVar
+                when (n) {
+                    0 -> {}
+                    1 -> { vars = vars + (stateParam to Id(comps[0])); types = types + (stateParam to sig.stateTypes[0]) }
+                    else -> vars = vars + (stateParam to AExpr.Tuple(comps.map(::Id)))
+                }
+                ctx = ctx + comps.zip(sig.stateTypes).map { (c, t) -> Binder(c, t, true) }
+                val state = comps.map(::Id)
+                val idx = if (isFor) listOf(index!!, more) else emptyList()
+                var againName: String? = null
+                if (again != null) { val (ag, s1) = s.fresh("again"); s = s1; againName = ag; names += ag }
+                val (o, s2) = s.fresh("o"); s = s2
+                if (total) names += "{$o}"
+                val (invName, s3) = s.fresh("inv$line"); s = s3
+                names += invName
+                ctx = ctx + Binder(invName, inv(idx, state), false)
+                var loops = s.loops
+                if (again != null) {
+                    val (ih, s4) = s.fresh("ih$line"); s = s4
+                    names += ih
+                    loops = loops + (again to LoopCtx(sig, ih, fixed, index, last, stepValue, state))
+                }
+                val (run, s5) = s.fresh("run"); s = s5
+                names += run
+                val inside = s.copy(vars = vars, types = types, ctx = ctx, loops = loops, e = Id(run))
+                return LamProof(names, if (n >= 2) comps to sVar else null, walk(inner, inside))
+            }
+            val lams = mutableListOf(premise(body.params, body.body, body.params.last(), TRUE))
+            if (exit != null) lams += premise(exit.params, exit.body, null, FALSE)
+            val apply = Proof.Apply(head, lams)
+            return entered?.let { (name, value) -> Proof.Let(name, value, apply) } ?: apply
+        }
+
+        /** `again s'`: the iteration goes on from `s'`, which satisfies the invariant (`nextL`) and has a smaller measure (`downL`). */
+        private fun again(loop: LoopCtx, code: App, st: State): Proof {
+            val arg = subst(code.args.singleOrNull() ?: throw GoalsUnsupported("a loop's `again` with ${code.args.size} arguments"), st)
+            val sig = loop.sig
+            val state = components(arg, sig.stateTypes.size)
+            val next = if (sig.isFor) {
+                listOf(App(Id("iadd"), listOf(loop.index!!, loop.step!!)), App(Id("not"), listOf(App(Id("ieq"), listOf(loop.index, loop.last!!)))))
+            } else emptyList()
+            val invNext = App(Id("invs.${sig.field}"), loop.fixed + next + state)
+            if (mode != Mode.TOTAL) return Proof.Term(App(Id(loop.ih), listOf(arg, goal("next${sig.line}", st, invNext), st.e)))
+            // For termination, one goal per way of going on: the invariant, and a smaller measure.
+            val now = if (sig.isFor) listOf(loop.index!!, TRUE) else emptyList()
+            val m = { idx: List<AExpr>, s: List<AExpr> -> App(Id("invs.${sig.field}-measure"), loop.fixed + idx + s) }
+            val down = Eq(App(Id("ltN"), listOf(m(next, state), m(now, loop.current))), TRUE)
+            val both = goal("tnext${sig.line}", st, AExpr.Sigma(listOf(invNext, down)))
+            val (name, _) = st.fresh("next${sig.line}")
+            return Proof.Let(name, both, Proof.Term(App(Id(loop.ih), listOf(arg, AExpr.Proj(Id(name), 1), AExpr.Proj(Id(name), 2), st.e))))
+        }
+
+        /**
+         * `aGet xs i >>=R \lam x => k`: a run that returns read in bounds (`bL`, a fact); for termination,
+         * the index must be in bounds (`boundsL`, a goal). Either way the walk goes on with `nth xs i`.
+         */
+        private fun arrayRead(array: AExpr, index: AExpr, code: AExpr.Bind, st: State): Proof {
+            val xs = subst(array, st)
+            val i = subst(index, st)
+            val inBounds = Eq(App(Id("ltN"), listOf(i, App(Id("alen"), listOf(xs)))), TRUE)
+            val element = App(Id("nth"), listOf(xs, i))
+            val elementType = typeOf(array, st)?.let { t -> if (t is App && t.head == Id("Arr") && t.args.size == 1) t.args[0] else null }
+            fun next(st1: State) = walk(code.k, st1.copy(
+                vars = st1.vars + (code.x to element),
+                types = if (elementType != null) st1.types + (code.x to elementType) else st1.types,
+            ))
+            val line = st.line?.toString() ?: ""
+            if (mode == Mode.TOTAL) {
+                val q = st.known[inBounds] ?: goal("bounds$line", st, inBounds)
+                return next(st.copy(e = App(Id("aGetR-total"), listOf(q, st.e)), known = st.known + (inBounds to q)))
+            }
+            val (fact, st1) = st.fresh("b$line")
+            val (e, st2) = st1.fresh("e")
+            // A read of the same element again teaches nothing new.
+            val again = st.ctx.any { !it.implicit && it.type == inBounds }
+            return Proof.CaseTuple(App(Id("aGetR-step"), listOf(st.e)), listOf(fact, e),
+                next(st2.copy(ctx = if (again) st2.ctx else st2.ctx + Binder(fact, inBounds, false), e = Id(e))))
+        }
+
+        /**
+         * The field of `f-invariants` for the loop [code], made the first time a walk meets it. Its
+         * environment is the code variables the loop reads that are not parameters, by their names in
+         * the code; its state, the loop's variables by their Kotlin names.
+         */
+        private fun signature(code: Prim, isFor: Boolean, stateType: AExpr, body: AExpr.Lam, st: State): LoopSig {
+            // What the loop reads after it starts: not its initial state, value and `more`.
+            val reads = if (isFor) listOf(code.args[5], code.args[6], code.args[8], code.args[9]) else listOf(code.args[4])
+            loopSigs[code]?.let { return it }
+            val stateTypes = if (stateType is AExpr.Sigma) stateType.types else listOf(stateType)
+            val n = stateTypes.size
+            val stateParam = body.params[if (isFor) 1 else 0]
+            val stateNames = when (n) {
+                0 -> emptyList()
+                1 -> listOf(kotlinName(stateParam))
+                else -> {
+                    val out = arrayOfNulls<String>(n)
+                    var e: AExpr = body.body
+                    while (true) {
+                        while (e is AExpr.At) e = e.e
+                        val v = (e as? AExpr.Let)?.value as? AExpr.Proj ?: break
+                        if (!e.strict || v.tuple != Id(stateParam) || v.index !in 1..n) break
+                        out[v.index - 1] = kotlinName(e.name)
+                        e = e.body
+                    }
+                    out.mapIndexed { i, x -> x ?: "s${i + 1}" }
+                }
+            }
+            val params = f.params.map { it.name }.toSet()
+            val env = freeVars(AExpr.Tuple(reads)).filter { it in st.vars && it != "fuel" && it !in params }
+            val envTypes = env.map { st.types[it] ?: throw GoalsUnsupported("a loop reads $it, whose type is unknown") }
+            val taken = mutableSetOf<String>()
+            fun unique(name: String): String {
+                var x = name
+                while (!taken.add(x)) x = "$x'"
+                return x
+            }
+            val binders = f.specParams.map { unique(it.name) to it.type } + env.zip(envTypes).map { (x, t) -> unique(x) to t } +
+                (if (isFor) listOf(unique(kotlinName(body.params[0])) to Id("Int32"), unique("more") to Id("Bool")) else emptyList()) +
+                stateNames.zip(stateTypes).map { (x, t) -> unique(x) to t }
+            val line = st.line?.toString() ?: ""
+            val existing = loopsOf.getOrPut(f.function) { mutableListOf() }
+            var field = "loop$line"
+            var k = 1
+            while (existing.any { it.field == field }) field = "loop$line'${k++}"
+            val sig = LoopSig(field, field.removePrefix("loop"), isFor, env, envTypes, stateTypes, binders)
+            loopSigs[code] = sig
+            existing += sig
+            return sig
         }
 
         /** Records a goal for the current path and returns its use in the proof. */
@@ -713,13 +1049,44 @@ class Goals(functions: List<CodeFunction>) {
         is App -> App(subst(e.head, st), e.args.map { subst(it, st) })
         is Implicit -> Implicit(subst(e.arg, st))
         is AExpr.Tuple -> AExpr.Tuple(e.items.map { subst(it, st) })
-        is AExpr.Proj -> AExpr.Proj(subst(e.tuple, st), e.index)
+        is AExpr.Proj -> subst(e.tuple, st).let { t -> if (t is AExpr.Tuple && e.index in 1..t.items.size) t.items[e.index - 1] else AExpr.Proj(t, e.index) }
         is AExpr.At -> subst(e.e, st)
         is AExpr.Sigma -> e
         is Prim -> Prim(e.op, e.name, e.args.map { subst(it, st) })
         is AExpr.Call -> AExpr.Call(e.function, subst(e.fuel, st), e.args.map { subst(it, st) }, e.constructor)
         is Eq -> Eq(subst(e.lhs, st), subst(e.rhs, st))
         else -> throw GoalsUnsupported("a ${e::class.simpleName} inside a value")
+    }
+
+    /** The [n] components of a loop's state [s]: none, `s` itself, or its projections. */
+    private fun components(s: AExpr, n: Int): List<AExpr> = when {
+        n == 0 -> emptyList()
+        n == 1 -> listOf(s)
+        s is AExpr.Tuple && s.items.size == n -> s.items
+        else -> (1..n).map { AExpr.Proj(s, it) }
+    }
+
+    /** A code variable's Kotlin name: without the version suffix that each assignment adds (`lo'2`). */
+    private fun kotlinName(x: String) = x.replace(VERSION, "")
+
+    /** The variables [e] reads that it does not bind, in order of first use. */
+    private fun freeVars(e: AExpr): List<String> {
+        val out = LinkedHashSet<String>()
+        fun go(e: AExpr, bound: Set<String>) {
+            when (e) {
+                is Id -> if (e.text !in bound) out += e.text
+                is AExpr.Lam -> go(e.body, bound + e.params)
+                is AExpr.Let -> {
+                    e.type?.let { go(it, bound) }
+                    go(e.value, bound + e.params.map { it.first })
+                    go(e.body, bound + e.name)
+                }
+                is AExpr.Bind -> { go(e.m, bound); go(e.k, bound + e.x) }
+                else -> for (c in children(e)) go(c, bound)
+            }
+        }
+        go(e, emptySet())
+        return out.toList()
     }
 
     /**
@@ -832,6 +1199,15 @@ class Goals(functions: List<CodeFunction>) {
         val pad = "  ".repeat(indent)
         when (p) {
             is Proof.Term -> out += pad + ArendPrinter.inline(p.e)
+            is Proof.Apply -> {
+                out += pad + ArendPrinter.inline(p.head)
+                for (l in p.lams) {
+                    out += "$pad  (\\lam ${l.params.joinToString(" ")} =>"
+                    l.destructure?.let { (names, s) -> out += "$pad    \\let (${names.joinToString(", ")}) => $s \\in" }
+                    render(l.body, indent + 2, out)
+                    out += "$pad  )"
+                }
+            }
             is Proof.CaseBool -> {
                 val c = ArendPrinter.inline(p.cond)
                 out += "$pad\\case $c \\as cond!, idp : $c = cond! \\with {"
@@ -875,6 +1251,7 @@ class Goals(functions: List<CodeFunction>) {
         private val TRUE = Id("true")
         private val FALSE = Id("false")
         private val NAME_SEPARATORS = Regex("[\\s(){},.]+")
+        private val VERSION = Regex("'\\d+$")
 
         private fun children(e: AExpr): List<AExpr> = when (e) {
             is App -> listOf(e.head) + e.args

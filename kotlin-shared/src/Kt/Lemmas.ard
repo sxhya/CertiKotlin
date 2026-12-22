@@ -296,6 +296,79 @@
   | 0, suc _ => idp
   | suc a, suc b => ltN-step {a} {b} p
 
+-- Loops and array reads
+--
+-- A loop is proved with an invariant, as Rattle does. Partial correctness (`loopR-sound`,
+-- `forR-sound`): a run of the loop that returns `r` satisfies `Q` if the invariant holds at the
+-- start and each iteration that returns `r` satisfies `Q` given that every state it goes on with
+-- (by calling `again`) satisfies the invariant; for a `for` loop the invariant also takes the next
+-- value and whether there is one, and the code after the loop starts from the invariant without a
+-- next value. A run always returns the same `r` as the loop: code is in continuation-passing style,
+-- so the code after the loop is part of it. Termination (`loopR-total`, `forR-total`) adds a measure
+-- that each iteration makes smaller, and needs more fuel than the measure at the start. kt2ard
+-- generates the goals these lemmas leave (Goals.kt); the user gives the invariants.
+
+\func loopR-sound {S R : \Type} {body : S -> (S -> Result R) -> Result R} {fuel : Nat} {s : S} {r : R}
+  (run : loopR fuel s body = rOk r) (I : S -> \Type) (Q : R -> \Type) (start : I s)
+  (step : \Pi (s : S) (again : S -> Result R) -> I s
+    -> (\Pi (s' : S) -> I s' -> again s' = rOk r -> Q r)
+    -> body s again = rOk r -> Q r)
+  : Q r \elim fuel
+  | 0 => absurd (notOkR run idp)
+  | suc f => step s (\lam s' => loopR f s' body) start (\lam s' i' run' => loopR-sound run' I Q i' step) run
+
+\func forR-sound {S R : \Type} {body : Int32 -> S -> (S -> Result R) -> Result R} {exit : S -> Result R}
+  {fuel : Nat} {i : Int32} {more : Bool} {last step : Int32} {s : S} {r : R}
+  (run : forProgressionR fuel i more last step s body exit = rOk r)
+  (I : Int32 -> Bool -> S -> \Type) (Q : R -> \Type) (start : I i more s)
+  (iteration : \Pi (i : Int32) (s : S) (again : S -> Result R) -> I i true s
+    -> (\Pi (s' : S) -> I (iadd i step) (not (ieq i last)) s' -> again s' = rOk r -> Q r)
+    -> body i s again = rOk r -> Q r)
+  (done : \Pi (i : Int32) (s : S) -> I i false s -> exit s = rOk r -> Q r)
+  : Q r \elim fuel, more
+  | 0, _ => absurd (notOkR run idp)
+  | suc f, false => done i s start run
+  | suc f, true => iteration i s (\lam s' => forProgressionR f (iadd i step) (not (ieq i last)) last step s' body exit) start
+      (\lam s' i' run' => forR-sound run' I Q i' iteration done) run
+
+\func loopR-total {S R : \Type} {body : S -> (S -> Result R) -> Result R} {fuel : Nat} {s : S} {o : Result R}
+  (run : loopR fuel s body = o) (I : S -> \Type) (m : S -> Nat) (start : I s) (enough : ltN (m s) fuel = true)
+  (step : \Pi (s : S) (again : S -> Result R) {o' : Result R} -> I s
+    -> (\Pi (s' : S) {o'' : Result R} -> I s' -> ltN (m s') (m s) = true -> again s' = o'' -> isOkR o'' = true)
+    -> body s again = o' -> isOkR o' = true)
+  : isOkR o = true \elim fuel
+  | 0 => absurd (false/=true enough)
+  | suc f => step s (\lam s' => loopR f s' body) start (\lam s' i' d run' => loopR-total run' I m i' (ltN-below d enough) step) run
+
+\func forR-total {S R : \Type} {body : Int32 -> S -> (S -> Result R) -> Result R} {exit : S -> Result R}
+  {fuel : Nat} {i : Int32} {more : Bool} {last step : Int32} {s : S} {o : Result R}
+  (run : forProgressionR fuel i more last step s body exit = o)
+  (I : Int32 -> Bool -> S -> \Type) (m : Int32 -> Bool -> S -> Nat) (start : I i more s) (enough : ltN (m i more s) fuel = true)
+  (iteration : \Pi (i : Int32) (s : S) (again : S -> Result R) {o' : Result R} -> I i true s
+    -> (\Pi (s' : S) {o'' : Result R} -> I (iadd i step) (not (ieq i last)) s'
+         -> ltN (m (iadd i step) (not (ieq i last)) s') (m i true s) = true -> again s' = o'' -> isOkR o'' = true)
+    -> body i s again = o' -> isOkR o' = true)
+  (done : \Pi (i : Int32) (s : S) {o' : Result R} -> I i false s -> exit s = o' -> isOkR o' = true)
+  : isOkR o = true \elim fuel, more
+  | 0, _ => absurd (false/=true enough)
+  | suc f, false => done i s start run
+  | suc f, true => iteration i s (\lam s' => forProgressionR f (iadd i step) (not (ieq i last)) last step s' body exit) start
+      (\lam s' i' d run' => forR-total run' I m i' (ltN-below d enough) iteration done) run
+
+-- | A normal run of an array read and what follows: the index was in bounds, and the run goes on
+-- with the element.
+\func aGetR-step {A B : \Type} {xs : Arr A} {i : Int32} {k : A -> Result B} {r : B}
+  (e : (aGet xs i >>=R k) = rOk r) : \Sigma (ltN i (alen xs) = true) (k (nth xs i) = rOk r)
+  => \case ltN i (alen xs) \as b, idp : ltN i (alen xs) = b \with {
+    | true, q => (q, transport (\lam c => (aGetIf xs i c >>=R k) = rOk r) q e)
+    | false, q => absurd (notOkR (transport (\lam c => (aGetIf xs i c >>=R k) = rOk r) q e) idp)
+  }
+
+-- | An array read whose index is in bounds goes on with the element.
+\func aGetR-total {A B : \Type} {xs : Arr A} {i : Int32} {k : A -> Result B} {o : Result B}
+  (q : ltN i (alen xs) = true) (e : (aGet xs i >>=R k) = o) : k (nth xs i) = o
+  => transport (\lam c => (aGetIf xs i c >>=R k) = o) q e
+
 -- | For measures of trees: each part is below the whole, `suc (a + b)`.
 \func ltN-plus-l (a b : Nat) : ltN a (suc (a Nat.+ b)) = true \elim b
   | 0 => ltN-suc a

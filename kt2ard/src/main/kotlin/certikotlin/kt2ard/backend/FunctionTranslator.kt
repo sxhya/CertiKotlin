@@ -342,10 +342,10 @@ class FunctionTranslator(
             val body = expr(loop.condition, loopEnv) { c, env1 ->
                 ifThenElse(c, optionalExpr(loop.body, env1) { env2 -> continueCode(env2) }, exit(AExpr.unit, env1))
             }
-            App(Id(mode.loop), listOf(
+            at(loop, Prim(PrimOp.LOOP, mode.loop, listOf(
                 Implicit(stateType(state)), Implicit(resultRep.type), Id(fuel), pack(state, env),
                 Lam(listOf(param, again), unpackCode(body)),
-            ))
+            )))
         }
     }
 
@@ -405,11 +405,11 @@ class FunctionTranslator(
                 Bind(read(Id(i)), x, rest(loopEnv.withVar(loop.loopVar.symbol, Id(x))), mode.bind)
             }
             val (exitParam, exitEnv, exitUnpack) = unpack(state, env1)
-            App(Id(mode.forProgression), listOf(
+            at(loop.block, Prim(PrimOp.FOR, mode.forProgression, listOf(
                 Implicit(stateType(state)), Implicit(resultRep.type), Id(fuel), first, more, last, step, pack(state, env1),
                 Lam(listOf(i, param, again), unpackCode(bodyCode)),
                 Lam(listOf(exitParam), exitUnpack(exit(AExpr.unit, exitEnv))),
-            ))
+            )))
         }
     }
 

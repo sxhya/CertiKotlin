@@ -576,6 +576,114 @@ class Kt2ArdTest {
     }
 
     @Test
+    fun `loops get invariants, and their goals prove the contract and termination`() {
+        val arend = arendCli()
+        val source = kotlinFile(
+            "src/Loops.kt",
+            """
+            package demo.loops
+
+            fun once(): Int {
+                var b = true
+                var n = 0
+                while (b) {
+                    b = false
+                    n = 7
+                }
+                return n
+            }
+
+            fun hasZero(xs: IntArray): Boolean {
+                for (x in xs) {
+                    if (x == 0) return true
+                }
+                return false
+            }
+            """,
+        )
+        val spec = kotlinFile(
+            "src/LoopsSpec.ard",
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Pure
+            \import demo.loops.Loops
+
+            \func once-post (result : Int32) : \Type => result = 7
+            \func once-measure : Nat => 2
+
+            \func hasZero-post (xs : Arr Int32) (result : Bool) : \Type =>
+              result = true -> \Sigma (i : Nat) (ltN i (alen xs) = true) (ieq (nth xs i) 0 = true)
+            """,
+        )
+        val (result, messages) = compile(source, spec)
+        val text = assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n")).modules.single { it.name == "demo.loops.LoopsGoals" }.text
+        for (expected in listOf(
+            // One invariant per loop, named after its line, over the loop's variables by their Kotlin names.
+            "\\record once-invariants\n  | loop6 : \\Pi (b : Bool) (n : Int32) -> \\Type\n  | loop6-measure : \\Pi (b : Bool) (n : Int32) -> Nat",
+            "\\record once-goals (invs : once-invariants)\n  | enter6 : invs.loop6 true 0\n" +
+                "  | next6 : \\Pi {b : Bool} {n : Int32} (inv6 : invs.loop6 b n)\n      (c6 : b = true)\n      -> invs.loop6 false 7",
+            // For termination: the measure at the start fits, given the invariant there; each way of going on
+            // keeps the invariant and lowers the measure.
+            "  | fit6 : \\Pi (start6 : invs.loop6 true 0)\n      -> ltN (invs.loop6-measure true 0) once-measure = true",
+            "  | tnext6 : \\Pi {b : Bool} {n : Int32} (inv6 : invs.loop6 b n)\n      (c6 : b = true)\n" +
+                "      -> \\Sigma (invs.loop6 false 7) (ltN (invs.loop6-measure false 7) (invs.loop6-measure b n) = true)",
+            // Both together have the shape of a statement.
+            "\\func once-total (invs : once-invariants) (goals : once-goals invs) (tgoals : once-termination-goals invs)\n" +
+                "  : \\Sigma (result : Int32) (once-returns result) (once-post result)",
+            // A `for` loop's invariant also takes the value and whether there is one; the size is a local it reads.
+            "\\record hasZero-invariants\n  | loop14 : \\Pi (xs : Arr Int32) (size' : Int32) (index : Int32) (more : Bool) -> \\Type",
+            // A run that returns read in bounds.
+            "      (b14 : ltN index (alen xs) = true)\n      (c15 : ieq (nth xs index) 0 = true)\n      -> hasZero-post xs true",
+            "\\func once-sound (invs : once-invariants) (goals : once-goals invs)",
+        )) {
+            assertTrue(expected in text, "missing `$expected` in:\n$text")
+        }
+        out.resolve("demo/loops/Proof.ard").writeText(
+            """
+            \import Kt.Base
+            \import Kt.Int32
+            \import Kt.Pure
+            \import Kt.Lemmas
+            \import demo.loops.Loops
+            \import demo.loops.LoopsSpec
+            \import demo.loops.LoopsGoals
+
+            -- `n` is 7 once the loop is over; the loop goes round at most once.
+            \func once-invs : once-invariants \cowith
+              | loop6 b n => b = false -> n = 7
+              | loop6-measure b _ => if b 1 0
+
+            \func once-proof-goals : once-goals once-invs \cowith
+              | enter6 => \lam p => absurd (false/=true (inv p))
+              | next6 {b} {n} _ _ => \lam _ => idp
+              | ret10 {b} {n} inv6 c6 => inv6 c6
+
+            \func once-tgoals : once-termination-goals once-invs \cowith
+              | tenter6 => \lam p => absurd (false/=true (inv p))
+              | fit6 _ => idp
+              | tnext6 {b} {n} _ c6 => (\lam _ => idp, transport (\lam x => ltN 0 (if x 1 0) = true) (inv c6) idp)
+
+            -- `once()` returns 7.
+            \func once-is-7 : \Sigma (r : Int32) (once-returns r) (r = 7) => once-total once-invs once-proof-goals once-tgoals
+
+            -- Partial correctness needs no invariant here: the facts on the path suffice.
+            \func hasZero-invs : hasZero-invariants \cowith
+              | loop14 _ _ _ _ => \Sigma
+
+            \func hasZero-proof-goals : hasZero-goals hasZero-invs \cowith
+              | enter14 {xs} => ()
+              | ret15 {xs} {index} _ b14 c15 => \lam _ => (index, b14, c15)
+              | next14 {xs} {index} _ _ _ => ()
+              | ret17 {xs} {index} _ => \lam p => absurd (false/=true p)
+
+            \func hasZero-proof : hasZero-contract => hasZero-sound hasZero-invs hasZero-proof-goals
+            """.trimIndent(),
+        )
+        assertArendAccepts(arend)
+    }
+
+    @Test
     fun `generated proofs check when a returned value uses the same smart cast twice`() {
         val arend = arendCli()
         val source = kotlinFile(

@@ -256,7 +256,10 @@ class ArendBackend(private val messageCollector: MessageCollector, private val s
             if (f.contract!!.hasMeasure) {
                 decls += Contracts.terminates(f)
                 when (val r = goals.generateTermination(f)) {
-                    is GoalResult.Generated -> decls += r.decls
+                    is GoalResult.Generated -> {
+                        decls += r.decls
+                        goals.total(f)?.let { decls += it }
+                    }
                     is GoalResult.Skipped -> {
                         messageCollector.report(
                             CompilerMessageSeverity.WARNING,

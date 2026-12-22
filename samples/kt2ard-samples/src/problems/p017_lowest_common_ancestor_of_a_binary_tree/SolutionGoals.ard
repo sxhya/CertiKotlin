@@ -1004,3 +1004,12 @@
   (fuel : Nat) (enough : ltN (lowestCommonAncestor-measure root p q) fuel = true)
   : \Sigma (result : Maybe TreeNode) (Solution.lowestCommonAncestor-returns-in fuel root p q result)
   => okR-of (lowestCommonAncestor-terminates-fuel goals fuel root p q pre enough idp)
+
+-- Solution.lowestCommonAncestor returns, and its result satisfies the postcondition: `lowestCommonAncestor-termination` and
+-- `lowestCommonAncestor-sound` together, with fuel just above the measure.
+\func lowestCommonAncestor-total (goals : lowestCommonAncestor-goals) (tgoals : lowestCommonAncestor-termination-goals)
+  (root : Maybe TreeNode) (p : Maybe TreeNode) (q : Maybe TreeNode)
+  (pre : lowestCommonAncestor-pre root p q)
+  : \Sigma (result : Maybe TreeNode) (Solution.lowestCommonAncestor-returns root p q result) (lowestCommonAncestor-post root p q result)
+  => \let t => lowestCommonAncestor-termination tgoals root p q pre (suc (lowestCommonAncestor-measure root p q)) (ltN-suc (lowestCommonAncestor-measure root p q))
+     \in (t.1, (suc (lowestCommonAncestor-measure root p q), t.2), lowestCommonAncestor-sound goals root p q pre (suc (lowestCommonAncestor-measure root p q), t.2))

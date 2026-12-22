@@ -211,9 +211,23 @@ The rest of what goes in a specification:
   with contracts. Functions of tier 2 that only read the heap get `f-frame : f ... heap = ok r h' ->
   h' = heap` in the code module, so that goals after calling them still talk about the same `heap`,
   and the user never proves frame conditions; functions of tier 0 have no heap to frame. Supported
-  so far: conditions, locals, join points, field reads, smart casts, `!!`, and calls to functions
-  of the same kind (with or without a heap), mutual recursion excepted. A function with loops,
-  writes or other library calls, or of tier 1, gets a warning and keeps only its contract.
+  so far: conditions, locals, join points, field reads, smart casts, `!!`, array reads, loops (in
+  tier 0, below), and calls to functions of the same kind (with or without a heap), mutual recursion
+  excepted. A function with writes or other library calls, or of tier 1, gets a warning and keeps
+  only its contract.
+- **Loops.** As in Rattle, a loop is proved with an invariant, and the walk through it is generated.
+  A function of tier 0 with loops gets a record `f-invariants`, which the proof implements, with a
+  field per loop: `loopL` (L = the loop's line), a predicate on the parameters, the locals the loop
+  reads (by their names in the code, such as `size'`), for a `for` loop its value and whether there
+  is one (`i`, `more`), and the loop's variables by their Kotlin names; with a measure, also
+  `loopL-measure`, a natural number of the same. `f-goals` and `f-termination-goals` take that
+  implementation, `invs`, as a parameter. A loop's goals are `enterL`, its invariant at the start,
+  and `nextL`, the invariant of each state an iteration goes on with. An iteration starts from the
+  invariant (`invL`) and the facts on the path to the loop, and so does the code after a `for` loop,
+  with no value left; a return inside the loop or after it is a `retL` goal as before. An array read
+  (`aGet`) adds the fact that its index is in bounds, `bL : ltN i (alen xs) = true`. `f-sound`
+  applies `loopR-sound` or `forR-sound` (`Kt.Lemmas`) to the generated walk through an iteration.
+  Loops on a heap (tiers 1 and 2) are not supported yet.
 - **Termination.** For a function `f` of tier 0 with a contract and `f-measure`, `SolutionGoals`
   also holds `f-terminates`: from arguments satisfying `f-pre`, `f` returns with more fuel than its
   measure, so the measure bounds the depth of its stack. Its goals are the record
@@ -223,8 +237,17 @@ The rest of what goes in a specification:
   `!!` that a condition on the path does not show to succeed gets a goal `castL` or `nullL`, and a
   path that throws a goal `throwL` (it is impossible). The proof steps through every run of the code,
   `returns : <code> = o`, down to `isOkR o = true`, with the same lemmas as the contract's and
-  `okR-leaf`, `okR-of`, `bindR-ok` and `ltN-below`. Calls to functions without contracts are not
-  inlined here yet, and functions of tiers 1 and 2 are not supported yet.
+  `okR-leaf`, `okR-of`, `bindR-ok` and `ltN-below`. A loop needs its invariant at the start
+  (`tenterL`) and, given it, its measure below `f-measure` there (`fitL`), so that the fuel suffices;
+  each state an iteration goes on with must satisfy the invariant and have a smaller measure, one
+  goal for both (`tnextL`, a `\Sigma`). The proof applies `loopR-total` or `forR-total`. An array
+  read needs its index in bounds (`boundsL`). Calls to functions without contracts are not inlined
+  here yet, and functions of tiers 1 and 2 are not supported yet.
+- **Both.** A function of tier 0 with both kinds of goals also gets `f-total invs goals tgoals ...`
+  (`invs` only with loops; then the contracts and the termination of its callees): on arguments
+  satisfying `f-pre` it returns a result satisfying `f-post`, `\Sigma (result : R) (f-returns x
+  result) (f-post x result)`. That is the shape of every sample's `statement`, so with `f-pre` its
+  `Input` and `f-post` its `Answer`, the statement is that application.
 - **Proofs.** They live outside the generated code, in the Arend library
   [`samples/proofs`](../samples/proofs), one module `<package>.Proof` per problem. It depends on
   kotlin-shared and on [`samples/kt2ard-samples`](../samples/kt2ard-samples), the generated code,
@@ -286,8 +309,8 @@ statements from those (`samples/proofs/src/problems/p016_validate_binary_search_
   excludes. The rest follow from lemmas about nodes and values: which subtree a node is in is
   decidable by looking for its value, and with unique values no value is in both subtrees.
 
-**005, 009 and 030 are proved** without contracts or generated goals, since goal generation does
-not support loops yet: each `statement` is proved directly, as total correctness, with kotlin-shared's
+**005, 009 and 030 are proved** without contracts or generated goals, written before goal generation
+supported loops (above): each `statement` is proved directly, as total correctness, with kotlin-shared's
 `Kt.Loops` and `Kt.Arith`. A proof walks forward through the generated code (`returns-if`,
 `returns-aGet`, ...) and proves each loop by induction with an invariant and a measure
 (`loopR-returns`, `forR-returns`). The code a lemma is about is read off the goal; where Arend checks

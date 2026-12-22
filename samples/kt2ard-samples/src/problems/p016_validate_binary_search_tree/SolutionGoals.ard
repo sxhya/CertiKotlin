@@ -90,6 +90,15 @@
   : \Sigma (result : Bool) (Solution.isValidBST-returns-in fuel root result)
   => okR-of (isValidBST-terminates-fuel goals isValidBST'2-t fuel root pre enough idp)
 
+-- Solution.isValidBST returns, and its result satisfies the postcondition: `isValidBST-termination` and
+-- `isValidBST-sound` together, with fuel just above the measure.
+\func isValidBST-total (goals : isValidBST-goals) (tgoals : isValidBST-termination-goals) (isValidBST'2-c : isValidBST'2-contract) (isValidBST'2-t : isValidBST'2-terminates)
+  (root : Maybe TreeNode)
+  (pre : isValidBST-pre root)
+  : \Sigma (result : Bool) (Solution.isValidBST-returns root result) (isValidBST-post root result)
+  => \let t => isValidBST-termination tgoals isValidBST'2-t root pre (suc (isValidBST-measure root)) (ltN-suc (isValidBST-measure root))
+     \in (t.1, (suc (isValidBST-measure root), t.2), isValidBST-sound goals isValidBST'2-c root pre (suc (isValidBST-measure root), t.2))
+
 -- Contract of Solution.isValidBST (isValidBST'2) (Solution.kt:19) from `isValidBST'2-post` in Spec.ard: a normal return
 -- satisfies the postcondition.
 \func isValidBST'2-contract : \Type =>
@@ -614,3 +623,11 @@
   (fuel : Nat) (enough : ltN (isValidBST'2-measure node left' right') fuel = true)
   : \Sigma (result : Bool) (Solution.isValidBST'2-returns-in fuel node left' right' result)
   => okR-of (isValidBST'2-terminates-fuel goals fuel node left' right' enough idp)
+
+-- Solution.isValidBST (isValidBST'2) returns, and its result satisfies the postcondition: `isValidBST'2-termination` and
+-- `isValidBST'2-sound` together, with fuel just above the measure.
+\func isValidBST'2-total (goals : isValidBST'2-goals) (tgoals : isValidBST'2-termination-goals)
+  (node : Maybe TreeNode) (left' : Maybe Int32) (right' : Maybe Int32)
+  : \Sigma (result : Bool) (Solution.isValidBST'2-returns node left' right' result) (isValidBST'2-post node left' right' result)
+  => \let t => isValidBST'2-termination tgoals node left' right' (suc (isValidBST'2-measure node left' right')) (ltN-suc (isValidBST'2-measure node left' right'))
+     \in (t.1, (suc (isValidBST'2-measure node left' right'), t.2), isValidBST'2-sound goals node left' right' (suc (isValidBST'2-measure node left' right'), t.2))
