@@ -1,0 +1,382 @@
+-- | Proof of 021's statement: `permuteUnique` returns every permutation once (Spec.ard).
+--
+-- 1. The first loop counts: `count[x]` is how often `x` is in `nums` (`count-ok`). At most 8 keys get into the
+--    table, so none of its buckets becomes a tree and the order of its keys is modelled.
+-- 2. `backtrack()` appends to `res` all lists that have each `x` as often as `count[x]` says (`Uses`), each
+--    after `permut` and each once, and leaves `permut` and `count` as they were (`backtrack-ok`, by
+--    induction on fuel). The loop over the keys has found those that start with a key it has passed (`Part`).
+--    `rest` is one such list; it says how many numbers are left to place.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Arrays
+\import Kt.Ring
+\import Kt.Loops
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import problems.p021_permutations_ii.Solution
+\import problems.p021_permutations_ii.Spec
+
+\func Numbers : \Set0 => Array Int32
+
+\func Counts : \Set0 => KMap Int32 Int32
+
+-- | `count[x]`, or 0
+\func left (m : Counts) (x : Int32) : Nat => mapGetOr intKey m x 0
+
+\func Uses (m : Counts) (q : Numbers) : \Set0 => \Pi (x : Int32) -> occurrences x q = left m x
+
+-- | `qs` are all lists that use up the counts, each once.
+\func All (m : Counts) (qs : Array Numbers) : \Type =>
+  \Sigma (\Pi (q : Numbers) -> InList q qs -> Uses m q)
+         (\Pi (q : Numbers) -> Uses m q -> InList q qs)
+         (Distinct qs)
+
+-- | The list starts with a number that is not in `xs`.
+\data Outside (xs q : Numbers) \elim q
+  | y :: _ => outside (InList y xs -> Empty)
+
+-- | `qs` are those that start with none of the keys `xs` that are still to come.
+\func Part (m : Counts) (xs : Numbers) (qs : Array Numbers) : \Type =>
+  \Sigma (\Pi (q : Numbers) -> InList q qs -> \Sigma (Uses m q) (Outside xs q))
+         (\Pi (q : Numbers) -> Uses m q -> Outside xs q -> InList q qs)
+         (Distinct qs)
+
+-- | `rs` are what can follow `x`.
+\func Follow (m : Counts) (x : Int32) (rs : Array Numbers) : \Type =>
+  \Sigma (\Pi (q : Numbers) -> InList q rs -> Uses m (x :: q))
+         (\Pi (q : Numbers) -> Uses m (x :: q) -> InList q rs)
+         (Distinct rs)
+
+\func first-there (x : Int32) (q : Numbers) : occurrences x (x :: q) = suc (occurrences x q)
+  => pmap (Nat.`+ occurrences x q) (if-then {Nat} {_} {1} {0} (eqN-refl {x})) *> plus-suc-l 0 _ *> pmap suc (plus-0-l _)
+
+\func occurrences-le (x : Int32) (q : Numbers) : leN (occurrences x q) q.len = true \elim q
+  | nil => idp
+  | y :: q => at-most-one (ieq x y) (occurrences-le x q)
+
+\func at-most-one (b : Bool) {a n : Nat} (p : leN a n = true) : leN (if b 1 0 Nat.+ a) (suc n) = true \elim b
+  | true => transport (\lam z => leN z (suc n) = true) (inv (plus-suc-l 0 a *> pmap suc (plus-0-l a))) p
+  | false => transport (\lam z => leN z (suc n) = true) (inv (plus-0-l a)) (leN-trans {a} {n} {suc n} p (leN-of-ltN (ltN-suc n)))
+
+-- | A number with a count is a key.
+\func left-key {m : Counts} {x : Int32} {c : Nat} (e : left m x = suc c) : \Sigma (v : Int32) (mapGet intKey m x = just v)
+  => \case mapGet intKey m x \as o, idp : mapGet intKey m x = o \with {
+       | nothing, q => absurd (zero/=suc (inv (pmap value q) *> e))
+       | just v, q => (v, q)
+     }
+  \where {
+    \func value (o : Maybe Int32) : Nat => maybe {Int32} {Int32} 0 (\lam v => v) o
+    \func zero/=suc {c : Nat} (e : 0 = suc c) : Empty => \case e \with {}
+  }
+
+\func left-value {m : Counts} {x v : Int32} (e : mapGet intKey m x = just v) : left m x = v => pmap left-key.value e
+
+\func part-start {m : Counts} {ks : Numbers} (K : \Pi (x v : Int32) -> mapGet intKey m x = just v -> InList x ks) : Part m ks nil
+  => (\lam q i => \case i \with {}, \lam q u o => absurd (none K q u o), distinct-nil)
+  \where
+    \func none {m : Counts} {ks : Numbers} (K : \Pi (x v : Int32) -> mapGet intKey m x = just v -> InList x ks) (q : Numbers) (u : Uses m q) (o : Outside ks q) : Empty \elim q, o
+      | y :: q, outside n => \let k => left-key {m} {y} (inv (u y) *> first-there y q) \in n (K y k.1 k.2)
+
+\func part-all {m : Counts} {qs : Array Numbers} (y : Int32) (rest : Numbers) (r : Uses m (y :: rest)) (p : Part m nil qs) : All m qs
+  => (\lam q i => (p.1 q i).1, \lam q u => p.2 q u (starts {m} {y} {rest} {r} q u), p.3)
+  \where
+    \func starts {m : Counts} {y : Int32} {rest : Numbers} {r : Uses m (y :: rest)} (q : Numbers) (u : Uses m q) : Outside nil q \elim q
+      | nil => \case u y *> inv (r y) *> first-there y rest \with {}
+      | z :: q => outside (\lam i => \case i \with {})
+
+-- | The key `x` has no count left.
+\func part-skip {m : Counts} {x : Int32} {xs : Numbers} {qs : Array Numbers} (z : left m x = 0) (n : InList x xs -> Empty) (p : Part m (x :: xs) qs) : Part m xs qs
+  => (\lam q i => \let r => p.1 q i \in (r.1, fewer q r.2), \lam q u o => p.2 q u (other z q u o), p.3)
+  \where {
+    \func fewer {x : Int32} {xs : Numbers} (q : Numbers) (o : Outside (x :: xs) q) : Outside xs q \elim q, o
+      | y :: q, outside n => outside (\lam i => n (in-tail i))
+
+    \func other {m : Counts} {x : Int32} {xs : Numbers} (z : left m x = 0) (q : Numbers) (u : Uses m q) (o : Outside xs q) : Outside (x :: xs) q \elim q, o
+      | y :: q, outside n => outside (\lam i => \case i \with {
+        | in-head e => \case inv z *> pmap (left m) e *> inv (u y) *> first-there y q \with {}
+        | in-tail i => n i
+      })
+  }
+
+\func after (x : Int32) (q : Numbers) : Numbers => x :: q
+
+-- | The lists that start with `x` come next.
+\func part-next {m : Counts} {x : Int32} {xs : Numbers} {qs rs : Array Numbers} (n : InList x xs -> Empty) (p : Part m (x :: xs) qs) (f : Follow m x rs)
+  : Part m xs (listAddAll qs (listMap (after x) rs))
+  => (\lam q i => \case inList-cases qs (listMap (after x) rs) i \with {
+        | inl i => \let r => p.1 q i \in (r.1, part-skip.fewer q r.2)
+        | inr i => \let r => map-inList (after x) rs i
+                   \in transport (\lam z => \Sigma (Uses m z) (Outside xs z)) r.3 (f.1 r.1 r.2, outside n)
+      },
+      found {m} {x} {xs} {qs} {rs} p f,
+      distinct-addAll qs (listMap (after x) rs) p.3
+        (distinct-map {Numbers} {Numbers} (after x) (\lam a b e => pmap (\lam (z : Numbers) => listTail z) e) rs f.3)
+        (\lam q i i' => \let r => map-inList (after x) rs i' \in not-x (transport (Outside (x :: xs)) (inv r.3) (p.1 q i).2)))
+  \where {
+    \func not-x {x : Int32} {xs q : Numbers} (o : Outside (x :: xs) (x :: q)) : Empty \elim o
+      | outside n => n (in-head idp)
+
+    \func found {m : Counts} {x : Int32} {xs : Numbers} {qs rs : Array Numbers} (p : Part m (x :: xs) qs) (f : Follow m x rs) (q : Numbers) (u : Uses m q) (o : Outside xs q)
+      : InList q (listAddAll qs (listMap (after x) rs)) \elim q, o
+      | y :: q, outside k => \case ieq x y \as b, idp : ieq x y = b \with {
+        | true, e => \let e' : x = y => fin-eqN e
+                     \in inList-right qs _ (transport (\lam z => InList (after z q) (listMap (after x) rs)) e'
+                          (inList-map (after x) rs (f.2 q (transport (\lam z => Uses m (z :: q)) (inv e') u))))
+        | false, e => inList-left qs _ (p.2 (y :: q) u (outside (\lam i => \case i \with {
+            | in-head e' => false/=true (inv e *> pmap (ieq x) (inv e') *> eqN-refl {x})
+            | in-tail i => k i
+          })))
+      }
+  }
+
+-- | `count[n] = count[n]!! - 1`
+\func lower (m : Counts) (x v : Int32) : Counts => mapPut intKey m x (isub v 1)
+
+\func lower-left {m : Counts} {x v : Int32} (e : mapGet intKey m x = just v) (v0 : ltN 0 v = true) (y : Int32)
+  : left m y = if (ieq y x) 1 0 Nat.+ left (lower m x v) y
+  => \case ieq y x \as b, idp : ieq y x = b \return left m y = if b 1 0 Nat.+ left (lower m x v) y \with {
+       | true, q => \let e' : y = x => fin-eqN q
+                    \in pmap (left m) e' *> left-value e *> inv (plus-comm 1 (natSub v 1) *> natSub-plus {v} {1} (ltN-to-leN v0))
+                         *> pmap (1 Nat.+) (inv (pmap (left (lower m x v)) e' *> left-value {lower m x v} {x} {isub v 1} (mapGet-put-same intKey intKey-lawful m x (isub v 1)) *> isub-small {v} {1} (ltN-to-leN v0)))
+       | false, q => inv (plus-0-l _ *> pmap left-key.value (mapGet-put-other intKey intKey-lawful m x (isub v 1) y (eqN-sym {x} {y} *> q)))
+     }
+
+\func follow-all {m : Counts} {x v : Int32} {rs : Array Numbers} (e : mapGet intKey m x = just v) (v0 : ltN 0 v = true) (a : All (lower m x v) rs) : Follow m x rs
+  => (\lam q i y => pmap (if (ieq y x) 1 0 Nat.+) (a.1 q i y) *> inv (lower-left e v0 y),
+      \lam q u => a.2 q (tail-uses e v0 q u),
+      a.3)
+
+\func tail-uses {m : Counts} {x v : Int32} (e : mapGet intKey m x = just v) (v0 : ltN 0 v = true) (q : Numbers) (u : Uses m (x :: q)) : Uses (lower m x v) q
+  => \lam y => plus-cancel-l (if (ieq y x) 1 0) (u y *> lower-left e v0 y)
+
+-- | The list without one `x`.
+\func take-out (x : Int32) (q : Numbers) {c : Nat} (e : occurrences x q = suc c)
+  : \Sigma (q' : Numbers) (q.len = {Nat} suc q'.len) (\Pi (y : Int32) -> occurrences y q = occurrences y (x :: q')) \elim q
+  | nil => \case e \with {}
+  | z :: q => \case ieq x z \as b, idp : ieq x z = b \with {
+    | true, p => (q, idp, \lam y => pmap (\lam z => occurrences y (z :: q)) (inv (fin-eqN p)))
+    | false, p => \let r => take-out x q {c} (inv (pmap (Nat.`+ occurrences x q) (if-else {Nat} {_} {1} {0} p) *> plus-0-l _) *> e)
+                  \in (z :: r.1, pmap suc r.2, \lam y => pmap (if (ieq y z) 1 0 Nat.+) (r.3 y) *> swap (if (ieq y z) 1 0) (if (ieq y x) 1 0) (occurrences y r.1))
+  }
+
+\func swap (a b c : Nat) : a Nat.+ (b Nat.+ c) = b Nat.+ (a Nat.+ c)
+  => inv (plus-assoc a b c) *> pmap (Nat.`+ c) (plus-comm a b) *> plus-assoc b a c
+
+-- 2. The code
+
+\func found-lists (permut : Numbers) (qs : Array Numbers) : Array Numbers => listMap (listAddAll permut) qs
+
+\func State : \Type => \Sigma Numbers Counts (Array Numbers)
+\func Answers : \Type => \Sigma Numbers (Array Numbers) Counts
+
+-- | What `backtrack()` returns.
+\func Done (permut : Numbers) (res : Array Numbers) (m : Counts) (r : Answers) : \Type
+  => \Sigma (qs : Array Numbers) (All m qs) (r = (permut, listAddAll res (found-lists permut qs), m))
+
+-- | What the loop has done before the keys `xs`.
+\func Before (permut : Numbers) (res : Array Numbers) (m : Counts) (ks xs : Numbers) (s : State) : \Type
+  => \Sigma (qs : Array Numbers) (Part m xs qs) (Distinct xs) (\Pi (x : Int32) -> InList x xs -> InList x ks)
+            (s = (permut, m, listAddAll res (found-lists permut qs)))
+
+\func appended (permut : Numbers) (res : Array Numbers) (x : Int32) (qs rs : Array Numbers)
+  : listAddAll (listAddAll res (found-lists permut qs)) (found-lists (listAdd permut x) rs) = listAddAll res (found-lists permut (listAddAll qs (listMap (after x) rs)))
+  => listAddAll-assoc res (found-lists permut qs) _
+       *> pmap (listAddAll res) (pmap (listAddAll (found-lists permut qs)) moved *> inv (listMap-addAll (listAddAll permut) qs (listMap (after x) rs)))
+  \where
+    \func moved {permut : Numbers} {x : Int32} {rs : Array Numbers} : found-lists (listAdd permut x) rs = found-lists permut (listMap (after x) rs)
+      => listMap-ext {Numbers} {Numbers} (\lam q => pmap (\lam (l : Numbers) => listAddAll l q) (listAdd-append permut x) *> listAddAll-assoc permut (x :: nil) q) rs
+           *> inv (listMap-map {Numbers} {Numbers} {Numbers} (after x) (listAddAll permut) rs)
+
+\func all-none {m : Counts} (u : Uses m nil) : All m (nil :: nil)
+  => (\lam q i => \case i \with { | in-head e => transport (Uses m) e u | in-tail () },
+      \lam q v => in-head (inv (only {m} {u} q v)),
+      distinct-cons (\lam i => \case i \with {}) distinct-nil)
+  \where
+    \func only {m : Counts} {u : Uses m nil} (q : Numbers) (v : Uses m q) : q = nil \elim q
+      | nil => idp
+      | y :: q => \case u y *> inv (v y) *> first-there y q \with {}
+
+\sfunc backtrack-ok (fuel : Nat) (nums : Arr Int32) (n8 : leN (alen nums) 8 = true) (permut : Numbers) (res : Array Numbers) (m : Counts) (rest : Numbers)
+  (t : treeless m = true) (u : UniqueKeys intKey m = true) (r : Uses m rest) (len : permut.len Nat.+ rest.len = alen nums) (enough : ltN rest.len fuel = true)
+  : Returns {Answers} (Done permut res m) (Solution.backtrack fuel permut nums res m) \elim fuel
+  | 0 => absurd (false/=true (inv (ltN-0-right {rest.len}) *> enough))
+  | suc f =>
+      \let | size : aSize nums = {Nat} alen nums => aSize-small {Int32} {nums} (leN-ltN-trans {alen nums} {8} {4294967296} n8 idp)
+           | permut-8 : leN permut.len 8 = true => leN-trans {permut.len} {alen nums} {8} (transport (\lam z => leN permut.len z = true) len (leN-plus-r {permut.len} {rest.len})) n8
+           | size' : listSize permut = {Nat} permut.len => listSize-small {Int32} {permut} (leN-ltN-trans {permut.len} {8} {4294967296} permut-8 idp)
+      \in returns-if
+        (\lam full => returns-pure {Answers} {Done permut res m} {(permut, listAdd res permut, m)}
+           (nil :: nil, all-none (transport (Uses m) (empty rest (plus-cancel-l permut.len (len *> inv size *> inv (eqN-eq full) *> size'))) r),
+            pmap (\lam (l : Array Numbers) => (permut, l, m)) (listAdd-append res permut *> pmap (\lam (l : Numbers) => listAddAll res (l :: nil)) (inv (listAddAll-nil permut)))))
+        (\lam more =>
+           \let | K => keys-listed intKey intKey-lawful m t u
+                | some => nonempty rest (\lam e => false/=true (inv more *> pmap2 eqN size' size *> pmap (eqN permut.len) (inv len *> pmap (permut.len Nat.+) e) *> eqN-refl {permut.len}))
+           \in returns-bind K.2
+             (forElementsR-returns {State} {Answers} {Int32} (Before permut res m K.1) (Done permut res m)
+               (\lam x xs s again I next =>
+                 \let | qs => I.1 | p : Part m (x :: xs) qs => I.2 | d => cons-distinct I.3
+                      | res' : Array Numbers => listAddAll res (found-lists permut qs)
+                      | go (qs' : Array Numbers) (p' : Part m xs qs') (s' : State) (e : s' = (permut, m, listAddAll res (found-lists permut qs'))) : Returns {Answers} (Done permut res m) (again s')
+                          => next s' (qs', p', d.2, \lam y i => I.4 y (in-tail i), e)
+                      | k => K.4 x (I.4 x (in-head idp))
+                      | v : Int32 => k.1
+                      | get : mapGet intKey m x = just v => k.2
+                      | v-w : occurrences x rest = {Nat} v => r x *> left-value get
+                      | v-8 : leN v 8 = true => leN-trans {v} {rest.len} {8} (transport (\lam (z : Nat) => leN z rest.len = true) v-w (occurrences-le x rest))
+                                                  (leN-trans {rest.len} {alen nums} {8} (transport (\lam z => leN rest.len z = true) (plus-comm rest.len permut.len *> len) (leN-plus-r {rest.len} {permut.len})) n8)
+                      | vn : isNeg v = false => small-of-le {v} {8} v-8 idp
+                 \in transport (\lam (s : State) => Returns {Answers} (Done permut res m) (loop-body f nums (mapMods m) x s again)) (inv I.5)
+                      (returns-if-true (eqN-refl {mapMods m}) (returns-bind (pmap notNullR get) (returns-if
+                        (\lam gt =>
+                          \let | v0 : ltN 0 v = true => inv (ilt-small {0} {v} idp vn) *> gt
+                               | arg : isub v 1 = {Nat} natSub v 1 => isub-small {v} {1} (ltN-to-leN v0)
+                               | m1 : Counts => lower m x v
+                               | has : mapHas intKey m x = true => pmap (\lam o => not (isNothing o)) get
+                               | out => take-out x rest {natSub v 1} (v-w *> inv (natSub-plus {v} {1} (ltN-to-leN v0)))
+                               | call : Returns {Answers} (Done (listAdd permut x) res' m1) (Solution.backtrack f (listAdd permut x) nums res' m1)
+                                   => backtrack-ok f nums n8 (listAdd permut x) res' m1 out.1
+                                        (treeless-put-old intKey m x (isub v 1) has t) (unique-put intKey intKey-lawful m x (isub v 1) u)
+                                        (tail-uses get v0 out.1 (\lam y => inv (out.3 y) *> r y))
+                                        (pmap (Nat.`+ DArray.len {out.1}) (listAdd-len permut x) *> plus-suc-l permut.len (DArray.len {out.1}) *> inv (pmap (permut.len Nat.+) out.2) *> len)
+                                        (transport (\lam z => ltN z (suc f) = true) out.2 enough)
+                          \in returns-bind (pmap notNullR get) (returns-then call (\lam a q =>
+                                \let | a1 : a.1 = listAdd permut x => pmap (\lam (a : Answers) => a.1) q.3
+                                     | a2 : a.2 = listAddAll res' (found-lists (listAdd permut x) q.1) => pmap (\lam (a : Answers) => a.2) q.3
+                                     | a3 : a.3 = m1 => pmap (\lam (a : Answers) => a.3) q.3
+                                     | s' : State => (listInit a.1, mapPut intKey a.3 x (iadd (isub v 1) 1), a.2)
+                                     | back : iadd (isub v 1) 1 = v => fin-eqN (transport (\lam z => eqN z v = true) (inv (up v0 v-8 arg)) (eqN-refl {v}))
+                                \in returns-bind (pmap (\lam (z : Counts) => notNullR (mapGet intKey z x)) a3 *> pmap notNullR (mapGet-put-same intKey intKey-lawful m x (isub v 1)))
+                                      (returns-bind {_} {_} {_} {_} {\lam _ => again s'} (pmap (\lam (l : Numbers) => listLast l) a1 *> listLast-add permut x)
+                                        (go (listAddAll qs (listMap (after x) q.1)) (part-next d.1 p (follow-all get v0 q.2)) s'
+                                          (triple {s'} (pmap (\lam (l : Numbers) => listInit l) a1 *> listInit-add permut x)
+                                                  (pmap2 (\lam (z : Counts) (w : Int32) => mapPut intKey z x w) a3 back *> mapPut-back intKey intKey-lawful m x v (isub v 1) get)
+                                                  (a2 *> appended permut res x qs q.1)))))))
+                        (\lam le => go qs (part-skip (left-value get *> leN-0-eq (inv (ilt-small {0} {v} idp vn) *> le)) d.1 p) (permut, m, res') idp)))))
+               (\lam s I => returns-pure {Answers} {Done permut res m} {(s.1, s.3, s.2)}
+                  (I.1, part-all some.1 some.2 (transport (Uses m) some.3 r) I.2, pmap (\lam (s : State) => (s.1, s.3, s.2)) I.5))
+               K.1 (permut, m, res)
+               (nil, part-start K.5, K.3, \lam x i => i, pmap (\lam (l : Array Numbers) => (permut, m, l)) (inv (listAddAll-nil res)))))
+  \where {
+    -- | The body of the loop, as Solution.ard has it.
+    \func loop-body (fuel : Nat) (nums : Arr Int32) (mods : Nat) (n : Int32) (s : State) (again : State -> Result Answers) : Result Answers
+      => unchangedR mods (mapMods s.2)
+           (notNullR (mapGet intKey s.2 n) >>=R (\lam a => if (igt a 0)
+             (notNullR (mapGet intKey s.2 n) >>=R (\lam b =>
+              Solution.backtrack fuel (listAdd s.1 n) nums s.3 (mapPut intKey s.2 n (isub b 1)) >>=R (\lam r =>
+              notNullR (mapGet intKey r.3 n) >>=R (\lam c =>
+              listLast r.1 >>=R (\lam _ => again (listInit r.1, mapPut intKey r.3 n (iadd c 1), r.2))))))
+             (again s)))
+
+    \func cons-distinct {x : Int32} {xs : Numbers} (d : Distinct (x :: xs)) : \Sigma (InList x xs -> Empty) (Distinct xs) \elim d
+      | distinct-cons n d => (n, d)
+
+    \func triple {s : State} {a : Numbers} {b : Counts} {c : Array Numbers} (p : s.1 = a) (q : s.2 = b) (r : s.3 = c) : s = (a, b, c)
+      => pmap2 (\lam x (yz : \Sigma Counts (Array Numbers)) => (x, yz.1, yz.2)) p (pmap2 (\lam y z => (y, z)) q r)
+
+    \func leN-0-eq {v : Nat} (p : ltN 0 v = false) : v = 0 \elim v
+      | 0 => idp
+      | suc v => absurd (false/=true (inv p *> ltN-0-suc v))
+
+    \func ltN-0-suc (v : Nat) : ltN 0 (suc v) = true => leN-ltN-trans {0} {v} {suc v} (leN-0 {v}) (ltN-suc v)
+
+    -- | The count is taken down and up again.
+    \func up {v : Int32} (v0 : ltN 0 v = true) (v8 : leN v 8 = true) (arg : isub v 1 = {Nat} natSub v 1) : iadd (isub v 1) 1 = {Nat} v
+      => iadd-small {isub v 1} {1} (transport (\lam (z : Nat) => ltN (z Nat.+ 1) 4294967296 = true) (inv arg)
+             (transport (\lam z => ltN z 4294967296 = true) (inv (natSub-plus {v} {1} (ltN-to-leN v0))) (leN-ltN-trans {v} {8} {4294967296} v8 idp)))
+           *> pmap (Nat.`+ 1) arg *> natSub-plus {v} {1} (ltN-to-leN v0)
+
+    \func empty (q : Numbers) (e : q.len = {Nat} 0) : q = nil \elim q
+      | nil => idp
+      | y :: q => \case e \with {}
+
+    \func nonempty (q : Numbers) (n : q.len = {Nat} 0 -> Empty) : \Sigma (y : Int32) (q' : Numbers) (q = y :: q') \elim q
+      | nil => absurd (n idp)
+      | y :: q => (y, q, idp)
+  }
+
+-- | The first `n` numbers.
+\func taken (nums : Arr Int32) (n : Nat) : Numbers \elim n
+  | 0 => nil
+  | suc n => nth nums n :: taken nums n
+
+\func taken-len (nums : Arr Int32) (n : Nat) : DArray.len {taken nums n} = {Nat} n \elim n
+  | 0 => idp
+  | suc n => pmap suc (taken-len nums n)
+
+\func taken-occurrences (nums : Arr Int32) (x : Int32) (n : Nat) : occurrences x (taken nums n) = occurrences-in x nums n \elim n
+  | 0 => idp
+  | suc n => pmap (if (ieq x (nth nums n)) 1 0 Nat.+) (taken-occurrences nums x n)
+
+\func occurrences-in-le (x : Int32) (nums : Arr Int32) (n : Nat) : leN (occurrences-in x nums n) n = true \elim n
+  | 0 => idp
+  | suc n => at-most-one (ieq x (nth nums n)) (occurrences-in-le x nums n)
+
+-- | `count` after the first `n` numbers.
+\func Counted (nums : Arr Int32) (n : Nat) (m : Counts) : \Type
+  => \Sigma (treeless m = true) (UniqueKeys intKey m = true) (leN (DArray.len {mapEntries m}) n = true) (\Pi (x : Int32) -> left m x = occurrences-in x nums n)
+
+\func counted-next {nums : Arr Int32} {n : Nat} {m : Counts} (n8 : ltN n 8 = true) (C : Counted nums n m)
+  : Counted nums (suc n) (mapPut intKey m (nth nums n) (iadd (mapGetOr intKey m (nth nums n) 0) 1))
+  => \let | k : Int32 => nth nums n
+          | v : Int32 => mapGetOr intKey m k 0
+          | v-n : leN v n = true => transport (\lam z => leN z n = true) (inv (C.4 k)) (occurrences-in-le k nums n)
+          | arg : iadd v 1 = {Nat} suc v => iadd-small {v} {1} (leN-ltN-trans {suc v} {suc n} {4294967296} v-n (leN-ltN-trans {suc n} {8} {4294967296} (ltN-to-leN n8) idp))
+     \in (treeless-put intKey m k (iadd v 1) C.1 (leN-ltN-trans {DArray.len {mapEntries m}} {n} {8} C.3 n8),
+          unique-put intKey intKey-lawful m k (iadd v 1) C.2,
+          leN-trans {DArray.len {mapEntries (mapPut intKey m k (iadd v 1))}} {suc (DArray.len {mapEntries m})} {suc n} (mapPut-len intKey m k (iadd v 1)) C.3,
+          \lam x => pmap left-key.value (mapGet-put intKey intKey-lawful m k (iadd v 1) x) *> counts x (ieq x k) idp arg C)
+  \where
+    \func counts {nums : Arr Int32} {n : Nat} {m : Counts} (x : Int32) (b : Bool) (q : ieq x (nth nums n) = b)
+      (arg : iadd (mapGetOr intKey m (nth nums n) 0) 1 = {Nat} suc (mapGetOr intKey m (nth nums n) 0)) (C : Counted nums n m)
+      : left-key.value (if (ieq (nth nums n) x) (just (iadd (mapGetOr intKey m (nth nums n) 0) 1)) (mapGet intKey m x)) = if (ieq x (nth nums n)) 1 0 Nat.+ occurrences-in x nums n \elim b
+      | true => pmap left-key.value (if-then {_} {_} {just (iadd (mapGetOr intKey m (nth nums n) 0) 1)} {mapGet intKey m x} (eqN-sym {nth nums n} {x} *> q)) *> arg
+                  *> pmap suc (pmap (left m) (inv (fin-eqN q)) *> C.4 x)
+                  *> inv (pmap (Nat.`+ occurrences-in x nums n) (if-then {Nat} {_} {1} {0} q) *> plus-suc-l 0 _ *> pmap suc (plus-0-l _))
+      | false => pmap left-key.value (if-else {_} {_} {just (iadd (mapGetOr intKey m (nth nums n) 0) 1)} {mapGet intKey m x} (eqN-sym {nth nums n} {x} *> q)) *> C.4 x
+                  *> inv (pmap (Nat.`+ occurrences-in x nums n) (if-else {Nat} {_} {1} {0} q) *> plus-0-l _)
+
+-- | The answer is all lists that use up the counts of `nums`.
+\func Listed (nums : Arr Int32) (result : Array Numbers) : \Type
+  => \Sigma (qs : Array Numbers) (\Sigma (m : Counts) (Counted nums (alen nums) m) (All m qs)) (result = found-lists nil qs)
+
+\sfunc code-ok (nums : Arr Int32) (n8 : leN (alen nums) 8 = true) : Returns {Array Numbers} (Listed nums) (Solution.permuteUnique (suc (suc (alen nums))) mkSolution nums)
+  => \let | size : aSize nums = {Nat} alen nums => aSize-small {Int32} {nums} (leN-ltN-trans {alen nums} {8} {4294967296} n8 idp)
+          | hi : isNeg (aSize nums) = false => small-of-le {aSize nums} {8} (transport (\lam (z : Nat) => leN z 8 = true) (inv size) n8) idp
+     \in forR-returns {Counts} {Array Numbers}
+           (\lam i more m => \Sigma (UntilAt 0 (aSize nums) i more = true) (Counted nums i m))
+           (Listed nums) (\lam i more => until-left (aSize nums) i more) {isub (aSize nums) 1} {1}
+           (\lam i m again I next =>
+             \let i-n : ltN i (alen nums) = true => transport (\lam (z : Nat) => ltN i z = true) size (and-true {leN 0 i} I.1).2
+             \in returns-aGet {_} {_} {Listed nums} {nums} {i} {\lam n => again (mapPut intKey m n (iadd (mapGetOr intKey m n 0) 1))} i-n (next (mapPut intKey m (nth nums i) (iadd (mapGetOr intKey m (nth nums i) 0) 1))
+                  (until-next {0} {aSize nums} hi I.1,
+                   transport (\lam (z : Nat) => Counted nums z (mapPut intKey m (nth nums i) (iadd (mapGetOr intKey m (nth nums i) 0) 1))) (inv (until-value {0} {aSize nums} hi I.1))
+                     (counted-next (ltN-leN-trans {i} {alen nums} {8} i-n n8) I.2))))
+           (\lam i m I => until-down {0} {aSize nums} hi I.1)
+           (\lam i m I =>
+             \let | end : i = {Nat} alen nums => eqN-eq (and-true {leN 0 i} I.1).2 *> natMax-0-l *> size
+                  | C => transport (\lam (z : Nat) => Counted nums z m) end I.2
+                  | rest => taken nums (alen nums)
+             \in returns-then (backtrack-ok (suc (alen nums)) nums n8 nil nil m rest C.1 C.2 (\lam x => taken-occurrences nums x (alen nums) *> inv (C.4 x))
+                                 (plus-0-l _ *> taken-len nums (alen nums)) (transport (\lam z => ltN z (suc (alen nums)) = true) (inv (taken-len nums (alen nums))) (ltN-suc (alen nums))))
+                   (\lam r q => returns-pure {Array Numbers} {Listed nums} {r.2} (q.1, (m, C, q.2), pmap (\lam (r : Answers) => r.2) q.3)))
+           (suc (alen nums)) 0 (ilt 0 (aSize nums)) hashMap
+           (until-start {0} {aSize nums} idp hi, (idp, idp, idp, \lam x => idp))
+           (leN-ltN-trans {until-left (aSize nums) 0 (ilt 0 (aSize nums))} {alen nums} {suc (alen nums)}
+              (if-cases {Nat} {\lam z => leN z (alen nums) = true} (ilt 0 (aSize nums)) {natSub (aSize nums) 0} {0}
+                 (\lam _ => transport (\lam (z : Nat) => leN (natSub (aSize nums) 0) z = true) size (natSub-le {aSize nums} {0})) (\lam _ => leN-0 {alen nums}))
+              (ltN-suc (alen nums)))
+
+\func statement-proof : statement
+  => \lam nums I =>
+      \let | r => code-ok nums I.2 | qs => r.3.1 | C => r.3.2.2 | A : All r.3.2.1 qs => r.3.2.3
+           | e : r.1 = found-lists nil qs => r.3.3
+      \in (found-lists nil qs, (suc (suc (alen nums)), r.2 *> pmap rOk e),
+           (\lam i => \let q => map-inList {Numbers} {Numbers} (listAddAll nil) qs (index-inList (found-lists nil qs) i)
+                      \in transport (IsPermutation nums) q.3 (\lam x => A.1 q.1 q.2 x *> C.4 x),
+            \lam p P => inList-index (inList-map {Numbers} {Numbers} (listAddAll nil) qs (A.2 p (\lam x => P x *> inv (C.4 x)))),
+            distinct-index {Numbers} {Numbers} (listAddAll nil) (=) qs A.3 (\lam x y s => inv s) (\lam x y _ _ s => s)))

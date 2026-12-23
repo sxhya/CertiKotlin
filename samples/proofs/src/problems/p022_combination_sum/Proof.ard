@@ -1,0 +1,406 @@
+-- | Proof of 022's statement: `combinationSum` returns every combination once (Spec.ard).
+--
+-- The code picks candidates by index and never goes back to a smaller one, so what it finds are the ascending
+-- lists of indices whose candidates have the sum `target` (`Valid`):
+--
+-- 1. `dfs(target, idx, list, res)` appends to `res` the numbers of all valid index lists from `idx` on, each
+--    after `list` and each list once, and leaves `list` as it was (`dfs-ok`, by induction on fuel). Its loop has
+--    found those that start below `i` (`Part`).
+-- 2. Each combination is the numbers of one ascending index list: sorting its indices gives one
+--    (`sorted-indices`), and two with the same frequencies are the same (`ascending-unique`), since the
+--    candidates are distinct.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Arrays
+\import Kt.Integers
+\import Kt.Ring
+\import Kt.Loops
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import problems.p022_combination_sum.Solution
+\import problems.p022_combination_sum.Spec
+
+\func Indices : \Set0 => Array Nat
+
+-- | An ascending list of indices from `lo` on, below `n`.
+\func From (n lo : Nat) (is : Indices) : Bool \elim is
+  | nil => true
+  | i :: is => leN lo i and (ltN i n and From n i is)
+
+\func sum (c : Arr Int32) (is : Indices) : Nat \elim is
+  | nil => 0
+  | i :: is => nth c i Nat.+ sum c is
+
+\func numbers (c : Arr Int32) (is : Indices) : Array Int32 => listMap (\lam i => nth c i) is
+
+\func Valid (c : Arr Int32) (lo t : Nat) (is : Indices) : \Set0 => \Sigma (From (alen c) lo is = true) (sum c is = t)
+
+-- | `iss` are the valid lists from `lo` on, each once.
+\func Enum (c : Arr Int32) (lo t : Nat) (iss : Array Indices) : \Type =>
+  \Sigma (\Pi (is : Indices) -> InList is iss -> Valid c lo t is)
+         (\Pi (is : Indices) -> Valid c lo t is -> InList is iss)
+         (Distinct iss)
+
+\func Starts-below (hi : Nat) (is : Indices) : Bool \elim is
+  | nil => false
+  | i :: _ => ltN i hi
+
+-- | `iss` are those that start below `hi`.
+\func Part (c : Arr Int32) (lo hi t : Nat) (iss : Array Indices) : \Type =>
+  \Sigma (\Pi (is : Indices) -> InList is iss -> \Sigma (Valid c lo t is) (Starts-below hi is = true))
+         (\Pi (is : Indices) -> Valid c lo t is -> Starts-below hi is = true -> InList is iss)
+         (Distinct iss)
+
+-- | `jss` are what can follow the index `i`.
+\func Follow (c : Arr Int32) (i t : Nat) (jss : Array Indices) : \Type =>
+  \Sigma (\Pi (js : Indices) -> InList js jss -> \Sigma (From (alen c) i js = true) (nth c i Nat.+ sum c js = t))
+         (\Pi (js : Indices) -> From (alen c) i js = true -> nth c i Nat.+ sum c js = t -> InList js jss)
+         (Distinct jss)
+
+\func after (i : Nat) (js : Indices) : Indices => i :: js
+
+\func enum-zero {c : Arr Int32} {lo : Nat} (V : \Pi (i : Nat) -> ltN i (alen c) = true -> ltN 0 (nth c i) = true) : Enum c lo 0 (nil :: nil)
+  => (\lam is m => \case m \with {
+        | in-head e => transport (Valid c lo 0) e (idp, idp)
+        | in-tail ()
+      },
+      \lam is v => only-nil V is v,
+      distinct-cons (\case __ \with {}) distinct-nil)
+  \where
+    \func only-nil {c : Arr Int32} {lo : Nat} (V : \Pi (i : Nat) -> ltN i (alen c) = true -> ltN 0 (nth c i) = true) (is : Indices) (v : Valid c lo 0 is) : InList is ((nil : Indices) :: nil) \elim is
+      | nil => in-head idp
+      | i :: is => \let i-n => (and-true (and-true v.1).2).1
+                   \in absurd (false/=true (inv (ltN-0-right {0}) *> transport (\lam z => ltN 0 z = true) v.2 (ltN-leN-trans {0} {nth c i} {nth c i Nat.+ sum c is} (V i i-n) (leN-plus-r {nth c i} {sum c is}))))
+
+\func positive-starts {c : Arr Int32} {lo t : Nat} (t0 : ltN 0 t = true) (is : Indices) (v : Valid c lo t is) : Starts-below (alen c) is = true \elim is
+  | nil => absurd (false/=true (inv (ltN-0-right {0}) *> transport (\lam z => ltN 0 z = true) (inv v.2) t0))
+  | i :: is => (and-true (and-true v.1).2).1
+
+\func enum-none {c : Arr Int32} {lo t : Nat} (t0 : ltN 0 t = true) (n-lo : leN (alen c) lo = true) : Enum c lo t nil
+  => (\lam is m => \case m \with {}, \lam is v => absurd (none {c} {lo} {t} {t0} {n-lo} is v), distinct-nil)
+  \where
+    \func none {c : Arr Int32} {lo t : Nat} {t0 : ltN 0 t = true} {n-lo : leN (alen c) lo = true} (is : Indices) (v : Valid c lo t is) : Empty \elim is
+      | nil => false/=true (inv (ltN-0-right {0}) *> transport (\lam z => ltN 0 z = true) (inv v.2) t0)
+      | i :: is => \let a => and-true v.1 \in false/=true (inv (ltN-irrefl {i}) *> ltN-leN-trans {i} {alen c} {i} (and-true a.2).1 (leN-trans {alen c} {lo} {i} n-lo a.1))
+
+\func part-none {c : Arr Int32} {lo t : Nat} : Part c lo lo t nil
+  => (\lam is m => \case m \with {}, \lam is v s => absurd (none is v s), distinct-nil)
+  \where
+    \func none {c : Arr Int32} {lo t : Nat} (is : Indices) (v : Valid c lo t is) (s : Starts-below lo is = true) : Empty \elim is
+      | nil => false/=true s
+      | i :: is => false/=true (inv (leN-elim {lo} {i} (and-true v.1).1) *> s)
+
+\func part-all {c : Arr Int32} {lo t : Nat} (t0 : ltN 0 t = true) {iss : Array Indices} (p : Part c lo (alen c) t iss) : Enum c lo t iss
+  => (\lam is m => (p.1 is m).1, \lam is v => p.2 is v (positive-starts t0 is v), p.3)
+
+-- | The lists that start with `i` come next.
+\func part-next {c : Arr Int32} {lo i t : Nat} {iss jss : Array Indices} (lo-i : leN lo i = true) (i-n : ltN i (alen c) = true)
+  (p : Part c lo i t iss) (f : Follow c i t jss) : Part c lo (suc i) t (listAddAll iss (listMap (after i) jss))
+  => (\lam is m => \case inList-cases iss (listMap (after i) jss) m \with {
+        | inl m => ((p.1 is m).1, further is (p.1 is m).2)
+        | inr m => \let | r => map-inList (after i) jss m | g => f.1 r.1 r.2
+                   \in transport (\lam z => \Sigma (Valid c lo t z) (Starts-below (suc i) z = true)) r.3 ((true-and lo-i (true-and i-n g.1), g.2), ltN-suc i)
+      },
+      found {c} {lo} {i} {t} {iss} {jss} {p} {f},
+      distinct-addAll iss (listMap (after i) jss) p.3
+        (distinct-map {Indices} {Indices} (after i) (\lam x y e => pmap (\lam (z : Indices) => listTail z) e) jss f.3)
+        (\lam is m m' => \let r => map-inList (after i) jss m'
+                        \in false/=true (inv (ltN-irrefl {i}) *> transport (\lam z => Starts-below i z = true) (inv r.3) (p.1 is m).2)))
+  \where {
+    \func further {i : Nat} (is : Indices) (s : Starts-below i is = true) : Starts-below (suc i) is = true \elim is
+      | nil => absurd (false/=true s)
+      | j :: _ => ltN-step {j} {i} s
+
+    \func found {c : Arr Int32} {lo i t : Nat} {iss jss : Array Indices} {p : Part c lo i t iss} {f : Follow c i t jss}
+      (is : Indices) (v : Valid c lo t is) (s : Starts-below (suc i) is = true) : InList is (listAddAll iss (listMap (after i) jss)) \elim is
+      | nil => absurd (false/=true s)
+      | j :: js => \case ltN-suc-cases {j} {i} s \with {
+        | inl q => inList-left iss _ (p.2 (j :: js) v q)
+        | inr e => inList-right iss _ (transport (\lam z => InList (after z js) (listMap (after i) jss)) (inv e)
+                     (inList-map (after i) jss (f.2 js (transport (\lam z => From (alen c) z js = true) e (and-true (and-true v.1).2).2)
+                        (transport (\lam z => nth c z Nat.+ sum c js = t) e v.2))))
+      }
+  }
+
+\func follow-enum {c : Arr Int32} {i t : Nat} {jss : Array Indices} (le : leN (nth c i) t = true) (e : Enum c i (natSub t (nth c i)) jss) : Follow c i t jss
+  => (\lam js m => \let v => e.1 js m \in (v.1, pmap (nth c i Nat.+) v.2 *> plus-natSub {t} {nth c i} le),
+      \lam js a s => e.2 js (a, inv (natSub-plus-r (sum c js) (nth c i)) *> pmap (\lam z => natSub z (nth c i)) (plus-comm (sum c js) (nth c i) *> s)) ,
+      e.3)
+
+\func follow-none {c : Arr Int32} {i t : Nat} (lt : ltN t (nth c i) = true) : Follow c i t nil
+  => (\lam js m => \case m \with {},
+      \lam js a s => absurd (false/=true (inv (leN-elim {nth c i} {t} (transport (\lam z => leN (nth c i) z = true) s (leN-plus-r {nth c i} {sum c js}))) *> lt)),
+      distinct-nil)
+
+-- 1. The code
+
+-- | What `dfs` appends to `res`.
+\func found-lists (c : Arr Int32) (list : Array Int32) (iss : Array Indices) : Array (Array Int32) => listMap (\lam is => listAddAll list (numbers c is)) iss
+
+\func negative-nonzero {t : Int32} (q : isNeg t = true) : ieq t 0 = false
+  => eqN-sym {t} {0} *> eqN-ltN {0} {t} (ltN-leN-trans {0} {2147483648} {t} idp q)
+
+-- | With a negative target there is nothing to find.
+\func dfs-negative (f : Nat) (c : Arr Int32) (t i : Int32) (list : Array Int32) (res : Array (Array Int32)) (q : isNeg t = true)
+  : Returns {\Sigma (Array Int32) (Array (Array Int32))} (\lam r => r = (list, res)) (Solution.dfs (suc f) mkSolution c t i list res)
+  => returns-if-false (negative-nonzero q)
+       (returns-if (\lam _ => returns-pure idp)
+         (\lam _ => returns-if-true (transport (\lam s => iltSign s false (ltN t 0) = true) (inv q) idp) (returns-pure idp)))
+
+\func last-index (xs : Array Int32) (x : Int32) (b : leN xs.len 40 = true) : isub (listSize (listAdd xs x)) 1 = {Nat} xs.len
+  => \let size : listSize (listAdd xs x) = {Nat} suc xs.len
+            => listSize-small {Int32} {listAdd xs x} (transport (\lam z => ltN z 4294967296 = true) (inv (listAdd-len xs x)) (leN-ltN-trans {suc xs.len} {41} {4294967296} b idp)) *> listAdd-len xs x
+     \in isub-small {listSize (listAdd xs x)} {1} (transport (\lam (z : Nat) => leN 1 z = true) (inv size) (leN-0 {xs.len})) *> natSub-1 {listSize (listAdd xs x)} *> pmap natPred size
+
+\func size-30 {c : Arr Int32} (n30 : leN (alen c) 30 = true) : \Sigma (aSize c = {Nat} alen c) (isNeg (aSize c) = false)
+  => \let size : aSize c = {Nat} alen c => aSize-small {Int32} {c} (leN-ltN-trans {alen c} {30} {4294967296} n30 idp)
+     \in (size, small-of-le {aSize c} {30} (transport (\lam (z : Nat) => leN z 30 = true) (inv size) n30) idp)
+
+\func over {c : Arr Int32} {idx : Int32} (n30 : leN (alen c) 30 = true) (idx-n : isNeg idx = false) (ge : ige idx (aSize c) = true) : leN (alen c) idx = true
+  => \let s => size-30 {c} n30 \in transport (\lam (z : Nat) => leN z idx = true) s.1 (inv (ile-small {aSize c} {idx} s.2 idx-n) *> ge)
+
+\func under {c : Arr Int32} {idx : Int32} (n30 : leN (alen c) 30 = true) (idx-n : isNeg idx = false) (lt : ige idx (aSize c) = false) : ltN idx (alen c) = true
+  => \let s => size-30 {c} n30 \in transport (\lam (z : Nat) => ltN idx z = true) s.1 (not-false (inv (ile-small {aSize c} {idx} s.2 idx-n) *> lt))
+  \where
+    \func not-false {b : Bool} (p : not b = false) : b = true \elim b
+      | true => idp
+      | false => inv p
+
+\func pair-eq {A B : \Type} {s : \Sigma A B} {a : A} {b : B} (p : s.1 = a) (q : s.2 = b) : s = (a, b)
+  => pmap2 (\lam x y => (x, y)) p q
+
+-- | What the iteration `i` has added.
+\func appended (c : Arr Int32) (list : Array Int32) (res : Array (Array Int32)) (i : Nat) (iss jss : Array Indices)
+  {list' : Array Int32} {res' : Array (Array Int32)} (p : list' = list) (q : res' = listAddAll res (found-lists c list iss))
+  : listAddAll res' (found-lists c (listAdd list' (nth c i)) jss) = listAddAll res (found-lists c list (listAddAll iss (listMap (after i) jss)))
+  => pmap2 listAddAll q (pmap (\lam (l : Array Int32) => found-lists c (listAdd l (nth c i)) jss) p)
+       *> listAddAll-assoc res (found-lists c list iss) _
+       *> pmap (listAddAll res) (pmap (listAddAll (found-lists c list iss)) moved *> inv (listMap-addAll (\lam is => listAddAll list (numbers c is)) iss (listMap (after i) jss)))
+  \where
+    \func moved {c : Arr Int32} {list : Array Int32} {i : Nat} {jss : Array Indices} : found-lists c (listAdd list (nth c i)) jss = found-lists c list (listMap (after i) jss)
+      => listMap-ext {Indices} {Array Int32} (\lam is => pmap (\lam (l : Array Int32) => listAddAll l (numbers c is)) (listAdd-append list (nth c i)) *> listAddAll-assoc list (nth c i :: nil) (numbers c is)) jss
+           *> inv (listMap-map {Indices} {Indices} {Array Int32} (after i) (\lam is => listAddAll list (numbers c is)) jss)
+
+-- | What `dfs` returns from `idx` on.
+\func Found (c : Arr Int32) (idx t : Nat) (list : Array Int32) (res : Array (Array Int32)) (r : \Sigma (Array Int32) (Array (Array Int32))) : \Type
+  => \Sigma (iss : Array Indices) (Enum c idx t iss) (r = (list, listAddAll res (found-lists c list iss)))
+
+-- | What the recursive call for the candidate `i` returns.
+\func Called (c : Arr Int32) (i t : Nat) (list : Array Int32) (res : Array (Array Int32)) (r : \Sigma (Array Int32) (Array (Array Int32))) : \Type
+  => \Sigma (jss : Array Indices) (Follow c i t jss) (r = (listAdd list (nth c i), listAddAll res (found-lists c (listAdd list (nth c i)) jss)))
+
+\sfunc dfs-ok (fuel : Nat) (c : Arr Int32) (n30 : leN (alen c) 30 = true) (V : \Pi (i : Nat) -> ltN i (alen c) = true -> ltN 0 (nth c i) = true)
+  (V40 : \Pi (i : Nat) -> ltN i (alen c) = true -> leN (nth c i) 40 = true)
+  (t idx : Int32) (list : Array Int32) (res : Array (Array Int32))
+  (idx-30 : leN idx 30 = true) (t40 : leN t 40 = true) (len : leN (list.len Nat.+ t) 40 = true) (enough : ltN (t Nat.+ alen c) fuel = true)
+  : Returns {\Sigma (Array Int32) (Array (Array Int32))} (Found c idx t list res)
+      (Solution.dfs fuel mkSolution c t idx list res) \elim fuel
+  | 0 => absurd (false/=true (inv (ltN-0-right {t Nat.+ alen c}) *> enough))
+  | suc f =>
+      \let | size : aSize c = {Nat} alen c => aSize-small {Int32} {c} (leN-ltN-trans {alen c} {30} {4294967296} n30 idp)
+           | hi : isNeg (aSize c) = false => small-of-le {aSize c} {30} (transport (\lam (z : Nat) => leN z 30 = true) (inv size) n30) idp
+           | idx-n : isNeg idx = false => small-of-le {idx} {30} idx-30 idp
+           | tn : isNeg t = false => small-of-le {t} {40} t40 idp
+      \in returns-if
+        (\lam z => returns-pure {\Sigma (Array Int32) (Array (Array Int32))} {Found c idx t list res} {(list, listAdd res list)}
+          (nil :: nil, transport (\lam z => Enum c idx z (nil :: nil)) (inv (eqN-eq z)) (enum-zero V),
+           pmap (\lam (r : Array (Array Int32)) => (list, r)) (listAdd-append res list *> pmap (\lam (l : Array Int32) => listAddAll res (l :: nil)) (inv (listAddAll-nil list)))))
+        (\lam nz =>
+          \let t0 : ltN 0 t = true => leN-neq-lt {0} {t} (leN-0 {t}) (eqN-sym {0} {t} *> nz)
+          \in returns-if
+            (\lam ge => returns-pure {\Sigma (Array Int32) (Array (Array Int32))} {Found c idx t list res} {(list, res)} (nil, enum-none t0 (over n30 idx-n ge),
+                                       pmap (\lam (r : Array (Array Int32)) => (list, r)) (inv (listAddAll-nil res))))
+            (\lam lt => returns-if-false (ilt-small {t} {0} tn idp *> ltN-0-right {t})
+              (\let | idx-hi : ltN idx (alen c) = true => under n30 idx-n lt
+                    | inside {i : Int32} (p : UntilAt idx (aSize c) i true = true) : ltN i (alen c) = true
+                        => transport (\lam (z : Nat) => ltN i z = true) size (and-true {leN idx i} p).2
+               \in forR-returns {\Sigma (Array Int32) (Array (Array Int32))} {\Sigma (Array Int32) (Array (Array Int32))}
+                 (\lam i more s => \Sigma (UntilAt idx (aSize c) i more = true) (s.1 = list)
+                                          (\Sigma (iss : Array Indices) (Part c idx i t iss) (s.2 = listAddAll res (found-lists c list iss))))
+                 _ (\lam i more => until-left (aSize c) i more) {isub (aSize c) 1} {1}
+                 (\lam i s again I next =>
+                   \let | i-n => inside I.1
+                        | v : Int32 => nth c i
+                        | s-len : leN (DArray.len {s.1} Nat.+ t) 40 = true => transport (\lam (l : Array Int32) => leN (l.len Nat.+ t) 40 = true) (inv I.2) len
+                        | s40 : leN (DArray.len {s.1}) 40 = true => leN-trans {DArray.len {s.1}} {DArray.len {s.1} Nat.+ t} {40} (leN-plus-r {DArray.len {s.1}} {t}) s-len
+                        | i1 : iadd i 1 = {Nat} suc i => until-value {idx} {aSize c} hi I.1
+                        | call : Returns {\Sigma (Array Int32) (Array (Array Int32))}
+                                   (Called c i t s.1 s.2)
+                                   (Solution.dfs f mkSolution c (isub t (nth c i)) i (listAdd s.1 (nth c i)) s.2)
+                            => dfs-call f c n30 V V40 t i s.1 s.2 i-n t0 t40 s-len enough
+                   \in returns-aGet i-n (returns-aGet i-n (returns-then call (\lam r q =>
+                         \let | r1 : r.1 = listAdd s.1 (nth c i) => pmap (\lam (r : \Sigma (Array Int32) (Array (Array Int32))) => r.1) q.3
+                              | arg : isub (listSize r.1) 1 = {Nat} DArray.len {s.1}
+                                  => pmap (\lam (l : Array Int32) => isub (listSize l) 1) r1 *> last-index s.1 (nth c i) s40
+                              | last : listAt r.1 (isub (listSize r.1) 1) = just (nth c i) => pmap (listAt r.1) arg *> pmap (\lam (l : Array Int32) => listAt l (DArray.len {s.1})) r1 *> listAt-add-new s.1 (nth c i)
+                         \in returns-bind (listGet-ok {Int32} {r.1} {isub (listSize r.1) 1} last)
+                              (next (listDropAt r.1 (isub (listSize r.1) 1), r.2)
+                                (until-next {idx} {aSize c} hi I.1,
+                                 pmap (listDropAt r.1) arg *> pmap (\lam (l : Array Int32) => listDropAt l (DArray.len {s.1})) r1 *> listDropAt-add s.1 (nth c i) *> I.2,
+                                 (listAddAll I.3.1 (listMap (after i) q.1),
+                                  transport (\lam (z : Nat) => Part c idx z t (listAddAll I.3.1 (listMap (after i) q.1))) (inv i1) (part-next (and-true {leN idx i} I.1).1 i-n I.3.2 q.2),
+                                  pmap (\lam (r : \Sigma (Array Int32) (Array (Array Int32))) => r.2) q.3
+                                    *> appended c list res i I.3.1 q.1 I.2 I.3.3)))))))
+                 (\lam i s I => until-down {idx} {aSize c} hi I.1)
+                 (\lam i s I =>
+                   \let end : i = {Nat} alen c => eqN-eq (and-true {leN idx i} I.1).2 *> natMax-eq-r {idx} {aSize c} (transport (\lam (z : Nat) => leN idx z = true) (inv size) (leN-of-ltN idx-hi)) *> size
+                   \in returns-pure {\Sigma (Array Int32) (Array (Array Int32))} {Found c idx t list res} {(s.1, s.2)} (I.3.1, part-all t0 (transport (\lam (z : Nat) => Part c idx z t I.3.1) end I.3.2), pair-eq I.2 I.3.3))
+                 f idx (ilt idx (aSize c)) (list, res)
+                 (until-start {idx} {aSize c} idx-n hi, idp, (nil, part-none, inv (listAddAll-nil res)))
+                 (leN-ltN-trans {until-left (aSize c) idx (ilt idx (aSize c))} {alen c} {f}
+                   (if-cases {Nat} {\lam z => leN z (alen c) = true} (ilt idx (aSize c)) {natSub (aSize c) idx} {0}
+                      (\lam _ => transport (\lam (z : Nat) => leN (natSub (aSize c) idx) z = true) size (natSub-le {aSize c} {idx})) (\lam _ => leN-0 {alen c}))
+                   (ltN-below (transport (\lam z => ltN z (t Nat.+ alen c) = true) (plus-0-l (alen c)) (ltN-plus {0} {t} {alen c} {alen c} t0 (leN-refl {alen c}))) enough)))))
+
+-- | The recursive call for the candidate `i`.
+\func dfs-call (f : Nat) (c : Arr Int32) (n30 : leN (alen c) 30 = true) (V : \Pi (i : Nat) -> ltN i (alen c) = true -> ltN 0 (nth c i) = true)
+  (V40 : \Pi (i : Nat) -> ltN i (alen c) = true -> leN (nth c i) 40 = true)
+  (t i : Int32) (list : Array Int32) (res : Array (Array Int32)) (i-n : ltN i (alen c) = true) (t0 : ltN 0 t = true)
+  (t40 : leN t 40 = true) (len : leN (list.len Nat.+ t) 40 = true) (enough : ltN (t Nat.+ alen c) (suc f) = true)
+  : Returns {\Sigma (Array Int32) (Array (Array Int32))}
+      (Called c i t list res)
+      (Solution.dfs f mkSolution c (isub t (nth c i)) i (listAdd list (nth c i)) res) \elim f
+  | 0 => absurd (false/=true (inv (ltN-0-right {alen c}) *> ltN-below (transport (\lam z => ltN z (t Nat.+ alen c) = true) (plus-0-l (alen c)) (ltN-plus {0} {t} {alen c} {alen c} t0 (leN-refl {alen c}))) enough))
+  | suc f => ltN-cases {Returns {\Sigma (Array Int32) (Array (Array Int32))} (Called c i t list res) (Solution.dfs (suc f) mkSolution c (isub t (nth c i)) i (listAdd list (nth c i)) res)} t (nth c i)
+      (\lam lt => \let r : Returns {\Sigma (Array Int32) (Array (Array Int32))} (\lam r => r = (listAdd list (nth c i), res)) (Solution.dfs (suc f) mkSolution c (isub t (nth c i)) i (listAdd list (nth c i)) res) => dfs-negative f c (isub t (nth c i)) i (listAdd list (nth c i)) res (isub-neg {t} {nth c i} lt (leN-trans {nth c i} {40} {2147483648} (V40 i i-n) idp))
+                  \in (r.1, r.2, (nil, follow-none lt, r.3 *> pmap (\lam (z : Array (Array Int32)) => (listAdd list (nth c i), z)) (inv (listAddAll-nil res)))))
+      (\lam ge => \let | d : isub t (nth c i) = {Nat} natSub t (nth c i) => isub-small {t} {nth c i} ge
+                       | less : ltN (natSub t (nth c i)) t = true => natSub-lt-self {t} {nth c i} (V i i-n) ge
+                       | r : Returns {\Sigma (Array Int32) (Array (Array Int32))} (Found c i (isub t (nth c i)) (listAdd list (nth c i)) res) (Solution.dfs (suc f) mkSolution c (isub t (nth c i)) i (listAdd list (nth c i)) res)
+                           => dfs-ok (suc f) c n30 V V40 (isub t (nth c i)) i (listAdd list (nth c i)) res (leN-trans {i} {alen c} {30} (leN-of-ltN i-n) n30)
+                                (transport (\lam (z : Nat) => leN z 40 = true) (inv d) (leN-trans {natSub t (nth c i)} {t} {40} (leN-of-ltN less) t40))
+                                (transport (\lam (z : Nat) => leN (DArray.len {listAdd list (nth c i)} Nat.+ z) 40 = true) (inv d)
+                                  (transport (\lam z => leN (z Nat.+ natSub t (nth c i)) 40 = true) (inv (listAdd-len list (nth c i)))
+                                    (transport (\lam z => leN z 40 = true) (inv (plus-suc-l list.len (natSub t (nth c i))))
+                                      (leN-trans {suc (list.len Nat.+ natSub t (nth c i))} {list.len Nat.+ t} {40} (ltN-to-leN (ltN-plus-left {list.len} {natSub t (nth c i)} {t} less)) len))))
+                                (transport (\lam (z : Nat) => ltN (z Nat.+ alen c) (suc f) = true) (inv d)
+                                  (ltN-below (ltN-plus {natSub t (nth c i)} {t} {alen c} {alen c} less (leN-refl {alen c})) enough))
+                  \in (r.1, r.2, (r.3.1, follow-enum ge (transport (\lam (z : Nat) => Enum c i z r.3.1) d r.3.2), r.3.3)))
+
+-- 2. The combinations
+
+\func member-below (n lo : Nat) (is : Indices) (a : From n lo is = true) {j : Nat} (m : InList j is) : ltN j n = true \elim is, m
+  | i :: is, in-head e => transport (\lam z => ltN z n = true) e (and-true (and-true a).2).1
+  | i :: is, in-tail m => member-below n i is (and-true (and-true a).2).2 m
+
+\func total-numbers {c : Arr Int32} (S : \Pi (i : Nat) -> ltN i (alen c) = true -> isNeg (nth c i) = false) (lo : Nat) (is : Indices) (a : From (alen c) lo is = true)
+  : total (numbers c is) = pos (sum c is) \elim is
+  | nil => idp
+  | i :: is => \let a => (and-true (and-true a).2) \in pmap2 (+Z) (toZ-small (S i a.1)) (total-numbers S i is a.2)
+
+\func insert (j : Nat) (is : Indices) : Indices \elim is
+  | nil => j :: nil
+  | i :: is => if (leN j i) (j :: i :: is) (i :: insert j is)
+
+\func insert-from (n lo j : Nat) (is : Indices) (lo-j : leN lo j = true) (j-n : ltN j n = true) (a : From n lo is = true) : From n lo (insert j is) = true \elim is
+  | nil => true-and lo-j (true-and j-n idp)
+  | i :: is => \let | a1 => and-true a | a2 => and-true a1.2
+               \in if-cases {Indices} {\lam z => From n lo z = true} (leN j i)
+                     (\lam q => true-and lo-j (true-and j-n (true-and q a1.2)))
+                     (\lam q => true-and a1.1 (true-and a2.1 (insert-from n i j is (leN-of-ltN (leN-false {j} {i} q)) j-n a2.2)))
+  \where
+    \func leN-false {a b : Nat} (q : leN a b = false) : ltN b a = true => under.not-false q
+
+\func insert-sum (c : Arr Int32) (j : Nat) (is : Indices) : sum c (insert j is) = nth c j Nat.+ sum c is \elim is
+  | nil => idp
+  | i :: is => if-cases {Indices} {\lam z => sum c z = nth c j Nat.+ (nth c i Nat.+ sum c is)} (leN j i) (\lam _ => idp)
+                 (\lam _ => pmap (nth c i Nat.+) (insert-sum c j is) *> swap (nth c i) (nth c j) (sum c is))
+
+\func swap (a b c : Nat) : a Nat.+ (b Nat.+ c) = b Nat.+ (a Nat.+ c)
+  => inv (plus-assoc a b c) *> pmap (Nat.`+ c) (plus-comm a b) *> plus-assoc b a c
+
+\func insert-occurrences (c : Arr Int32) (x : Int32) (j : Nat) (is : Indices)
+  : occurrences x (numbers c (insert j is)) = if (ieq x (nth c j)) 1 0 Nat.+ occurrences x (numbers c is) \elim is
+  | nil => idp
+  | i :: is => if-cases {Indices} {\lam z => occurrences x (numbers c z) = if (ieq x (nth c j)) 1 0 Nat.+ (if (ieq x (nth c i)) 1 0 Nat.+ occurrences x (numbers c is))}
+                 (leN j i) (\lam _ => idp)
+                 (\lam _ => pmap (if (ieq x (nth c i)) 1 0 Nat.+) (insert-occurrences c x j is) *> swap (if (ieq x (nth c i)) 1 0) (if (ieq x (nth c j)) 1 0) (occurrences x (numbers c is)))
+
+-- | The indices of the numbers of a combination, sorted.
+\func sorted-indices {c : Arr Int32} (S : \Pi (i : Nat) -> ltN i (alen c) = true -> isNeg (nth c i) = false) (d : Array Int32)
+  (m : \Pi (i : Fin d.len) -> \Sigma (j : Nat) (ltN j (alen c) = true) (nth c j = d i))
+  : \Sigma (is : Indices) (From (alen c) 0 is = true) (total d = pos (sum c is)) (Same (numbers c is) d) \elim d
+  | nil => (nil, idp, idp, \lam x => idp)
+  | y :: d => \let | j => m 0 | r => sorted-indices S d (\lam i => m (suc i))
+              \in (insert j.1 r.1, insert-from (alen c) 0 j.1 r.1 (leN-0 {j.1}) j.2 r.2,
+                   pmap2 (+Z) (pmap toZ (inv j.3) *> toZ-small (S j.1 j.2)) r.3 *> inv (pmap pos (insert-sum c j.1 r.1)),
+                   \lam x => insert-occurrences c x j.1 r.1 *> pmap2 (\lam (z : Int32) (n : Nat) => if (ieq x z) 1 0 Nat.+ n) j.3 (r.4 x))
+
+\func Different (c : Arr Int32) : \Type => \Pi (i j : Nat) -> ltN i (alen c) = true -> ltN j (alen c) = true -> nth c i = nth c j -> i = j
+
+-- | A smaller index is not among them, and neither is its number.
+\func absent {c : Arr Int32} (D : Different c) (i lo : Nat) (js : Indices) (a : From (alen c) lo js = true) (i-lo : ltN i lo = true) (i-n : ltN i (alen c) = true)
+  : occurrences (nth c i) (numbers c js) = 0 \elim js
+  | nil => idp
+  | j :: js => \let | a1 => and-true a | a2 => and-true a1.2 | i-j : ltN i j = true => ltN-leN-trans {i} {lo} {j} i-lo a1.1
+               \in pmap2 (Nat.+) (if-else {Nat} {_} {1} {0} (apart D i-n a2.1 i-j)) (absent D i j js a2.2 i-j i-n)
+  \where
+    \func apart {c : Arr Int32} (D : Different c) {i j : Nat} (i-n : ltN i (alen c) = true) (j-n : ltN j (alen c) = true) (i-j : ltN i j = true) : ieq (nth c i) (nth c j) = false
+      => \case ieq (nth c i) (nth c j) \as b, idp : ieq (nth c i) (nth c j) = b \return b = false \with {
+        | false, _ => idp
+        | true, q => absurd (false/=true (inv (ltN-irrefl {i}) *> transport (\lam z => ltN i z = true) (inv (D i j i-n j-n (fin-eqN q))) i-j))
+      }
+
+\func first-there (c : Arr Int32) (i : Nat) (is : Indices) : occurrences (nth c i) (numbers c (i :: is)) = suc (occurrences (nth c i) (numbers c is))
+  => pmap (Nat.`+ occurrences (nth c i) (numbers c is)) (if-then {Nat} {_} {1} {0} (eqN-refl {nth c i})) *> plus-suc-l 0 _ *> pmap suc (plus-0-l _)
+
+\func ascending-unique {c : Arr Int32} (D : Different c) (lo : Nat) (is js : Indices) (a : From (alen c) lo is = true) (b : From (alen c) lo js = true)
+  (same : Same (numbers c is) (numbers c js)) : is = js \elim is, js
+  | nil, nil => idp
+  | nil, j :: js => \case same (nth c j) *> first-there c j js \with {}
+  | i :: is, nil => \case inv (same (nth c i)) *> first-there c i is \with {}
+  | i :: is, j :: js =>
+      \let | a1 => and-true a | a2 => and-true a1.2 | b1 => and-true b | b2 => and-true b1.2
+      \in ltN-cases i j
+        (\lam lt => absurd (smaller D i j is js b1.2 a2.1 lt (same (nth c i))))
+        (\lam ge => \case eqN j i \as e, idp : eqN j i = e \with {
+          | true, e => \let e' : j = i => eqN-eq e
+                       \in pmap2 (\lam (x : Nat) (xs : Indices) => (x :: xs : Indices)) (inv e')
+                             (ascending-unique D i is js a2.2 (transport (\lam z => From (alen c) z js = true) e' b2.2)
+                               (\lam x => plus-cancel-l (if (ieq x (nth c i)) 1 0) (same x *> pmap (\lam (z : Nat) => if (ieq x (nth c z)) 1 0 Nat.+ occurrences x (numbers c js)) e')))
+          | false, e => absurd (smaller D j i js is a1.2 b2.1 (leN-neq-lt ge e) (inv (same (nth c j))))
+        })
+  \where
+    \func smaller {c : Arr Int32} (D : Different c) (i j : Nat) (is js : Indices) (b : (ltN j (alen c) and From (alen c) j js) = true) (i-n : ltN i (alen c) = true) (lt : ltN i j = true)
+      (same : occurrences (nth c i) (numbers c (i :: is)) = occurrences (nth c i) (numbers c (j :: js))) : Empty
+      => \case inv (first-there c i is) *> same *> absent D i j (j :: js) (true-and (leN-refl {j}) b) lt i-n \with {}
+
+\func from-one {x : Int32} (p : between (pos 2) (pos 40) x = true) : between (pos 1) (pos 40) x = true
+  => true-and (leZ-trans {pos 1} {pos 2} {toZ x} idp (and-true p).1) (and-true p).2
+
+\func pos-inj {a b : Nat} (e : pos a = pos b) : a = b => pmap (\lam (z : Int) => \case z \with { | pos n => n | neg _ => 0 }) e
+
+\func first-of {f : Nat} {c : Arr Int32} {t : Int32} {r : \Sigma (Array Int32) (Array (Array Int32))} {l : Array Int32} {res : Array (Array Int32)}
+  (e : Solution.dfs f mkSolution c t 0 nil nil = rOk r) (q : r = (l, res)) : Solution.combinationSum (suc f) mkSolution c t = rOk res
+  => pmap (\lam m => m >>=R (\lam (s : \Sigma (Array Int32) (Array (Array Int32))) => pureR s.2)) (e *> pmap rOk q)
+
+\func statement-proof : statement
+  => \lam c target I =>
+      \let | n30 => I.2
+           | T => between-pos {40} {target} I.5
+           | V {i : Nat} (p : ltN i (alen c) = true) : \Sigma (isNeg (nth c i) = false) (ltN 0 (nth c i) = true) (leN (nth c i) 40 = true)
+               => between-pos {40} {nth c i} (from-one (I.3 i p))
+           | S : \Pi (i : Nat) -> ltN i (alen c) = true -> isNeg (nth c i) = false => \lam i p => (V p).1
+           | run => dfs-ok (suc (target Nat.+ alen c)) c n30 (\lam i p => (V p).2) (\lam i p => (V p).3) target 0 nil nil idp T.3
+                      (transport (\lam z => leN z 40 = true) (inv (plus-0-l target)) T.3) (ltN-suc (target Nat.+ alen c))
+           | iss => run.3.1
+           | E : Enum c 0 target iss => run.3.2
+           | sums (is : Indices) (m : InList is iss) : total (numbers c is) = toZ target
+               => total-numbers S 0 is (E.1 is m).1 *> pmap pos (E.1 is m).2 *> inv (toZ-small T.1)
+      \in (found-lists c nil iss, (suc (suc (target Nat.+ alen c)), first-of {suc (target Nat.+ alen c)} {c} {target} {run.1} {nil} {found-lists c nil iss} run.2 run.3.3),
+           (\lam i => \let r => map-inList {Indices} {Array Int32} (\lam is => numbers c is) iss (index-inList (found-lists c nil iss) i)
+                      \in transport (IsCombination c target) r.3
+                            (\lam k => \let q => map-inList {Nat} {Int32} (\lam i => nth c i) r.1 (index-inList (numbers c r.1) k)
+                                       \in (q.1, member-below (alen c) 0 r.1 (E.1 r.1 r.2).1 q.2, q.3),
+                             sums r.1 r.2),
+            \lam d C => \let | r => sorted-indices S d C.1
+                             | s : sum c r.1 = target => pos-inj (inv r.3 *> C.2 *> toZ-small T.1)
+                             | k => inList-index (inList-map {Indices} {Array Int32} (\lam is => numbers c is) iss (E.2 r.1 (r.2, s)))
+                        \in (k.1, transport (\lam z => Same z d) (inv k.2) r.4),
+            distinct-index {Indices} {Array Int32} (\lam is => numbers c is) Same iss E.3 (\lam x y s z => inv (s z))
+              (\lam x y m m' s => ascending-unique I.4 0 x y (E.1 x m).1 (E.1 y m').1 s)))

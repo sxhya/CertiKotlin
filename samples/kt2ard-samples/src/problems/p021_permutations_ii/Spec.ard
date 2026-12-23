@@ -1,0 +1,39 @@
+-- The specification of problem 021 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p021_permutations_ii.Solution
+
+-- How often `x` is in the list.
+\func occurrences (x : Int32) (p : Array Int32) : Nat \elim p
+  | nil => 0
+  | y :: p => if (ieq x y) 1 0 Nat.+ occurrences x p
+
+-- How often `x` is among the first `n` elements of `nums`.
+\func occurrences-in (x : Int32) (nums : Arr Int32) (n : Nat) : Nat \elim n
+  | 0 => 0
+  | suc n => if (ieq x (nth nums n)) 1 0 Nat.+ occurrences-in x nums n
+
+-- A permutation of `nums`: the same values, each as often as in `nums`.
+\func IsPermutation (nums : Arr Int32) (p : Array Int32) : \Set0 =>
+  \Pi (x : Int32) -> occurrences x p = occurrences-in x nums (alen nums)
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (nums : Arr Int32) : \Type =>
+  \Sigma (leN 1 (alen nums)) (leN (alen nums) 8)
+         (\Pi (i : Nat) -> ltN i (alen nums) = true -> between (neg 10) (pos 10) (nth nums i))
+
+-- What problem.md asks of the answer `result`: its elements are permutations, every permutation is there, and
+-- none is there twice.
+\func Answer (nums : Arr Int32) (result : Array (Array Int32)) : \Type =>
+  \Sigma (\Pi (i : Fin result.len) -> IsPermutation nums (result i))
+         (\Pi (p : Array Int32) -> IsPermutation nums p -> \Sigma (i : Fin result.len) (result i = p))
+         (\Pi (i j : Fin result.len) -> result i = result j -> i = {Nat} j)
+
+-- The statement: on every input that problem.md allows, `permuteUnique` returns an answer.
+\func statement : \Type =>
+  \Pi (nums : Arr Int32) -> Input nums
+    -> \Sigma (result : Array (Array Int32)) (Solution.permuteUnique-returns nums result) (Answer nums result)

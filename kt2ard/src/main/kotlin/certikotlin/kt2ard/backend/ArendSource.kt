@@ -75,7 +75,7 @@ class ArendSource(val text: String) {
             if (def.topLevel && t.text != "\\use") {
                 globals += def.name
                 when (t.text) {
-                    "\\data" -> globals += constructors(j, t)
+                    "\\data" -> globals += if (tokens.getOrNull(j)?.text in PATTERNS) clauseConstructors(j, t) else constructors(j, t)
                     "\\record", "\\class" -> globals += binderNames(signature) + constructors(j, t)
                 }
             }
@@ -112,6 +112,28 @@ class ArendSource(val text: String) {
         return names
     }
 
+    /**
+     * The constructors of a data type defined by pattern matching, `\data D (n : Nat) \elim n | suc n => con ...`:
+     * the name after each clause's `=>`, or those after `|` in its braces. What follows a clause's `|` is a pattern.
+     */
+    private fun clauseConstructors(start: Int, keyword: Token): List<String> {
+        val names = mutableListOf<String>()
+        var j = start
+        while (j < tokens.size) {
+            val t = tokens[j]
+            if (t.braces < keyword.braces) break
+            if (t.braces == keyword.braces && t.parens == 0) {
+                if (t.text in DEFINITION_KEYWORDS || t.text == "\\where" || t.text == "\\import") break
+                if (t.text == "=>") {
+                    val block = tokens.getOrNull(j + 1)?.text == "{"
+                    if (block) names += constructors(j + 2, tokens[j + 2]) else tokens.getOrNull(j + 1)?.let { names += it.text }
+                }
+            }
+            j++
+        }
+        return names
+    }
+
     /** The names bound by the parameter groups `(a b : T)` and `{a : T}` of a signature. */
     private fun binderNames(signature: List<String>): List<String> {
         val names = mutableListOf<String>()
@@ -138,6 +160,7 @@ class ArendSource(val text: String) {
         )
         private val PRECEDENCE = setOf("\\infix", "\\infixl", "\\infixr", "\\fix", "\\fixl", "\\fixr")
         private val HEADER_END = setOf("=>", "\\elim", "\\with", "\\cowith", "\\where", "|")
+        private val PATTERNS = setOf("\\elim", "\\with")
         private val DELIMITERS = setOf("(", ")", "{", "}", ",")
 
         /** Characters that continue an operator, so that `-->` is a name rather than a comment. */

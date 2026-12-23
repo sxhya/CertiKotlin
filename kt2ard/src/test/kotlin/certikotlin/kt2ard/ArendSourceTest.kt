@@ -59,6 +59,26 @@ class ArendSourceTest {
     }
 
     @Test
+    fun `takes the constructors, not the patterns, of a data type defined by pattern matching`() {
+        val names = ArendSource(
+            """
+            \data In (x : Nat) (xs : Array Nat) \elim xs
+              | y :: ys => {
+                | here (y = x)
+                | there (In x ys)
+              }
+
+            \data Even (n : Nat) \with
+              | 0 => even-zero
+              | suc (suc n) => even-next (Even n)
+
+            \func after : Nat => 0
+            """.trimIndent(),
+        ).globalNames
+        assertEquals(setOf("In", "here", "there", "Even", "even-zero", "even-next", "after"), names)
+    }
+
+    @Test
     fun `finds axioms only outside comments`() {
         assertEquals(listOf(24), source.axiomLines)
     }

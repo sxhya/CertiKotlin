@@ -140,6 +140,83 @@
   | y :: xs, 0 => in-head idp
   | y :: xs, suc i => in-tail (index-inList xs i)
 
+\func inList-left {A : \Type} {x : A} (xs ys : Array A) (m : InList x xs) : InList x (listAddAll xs ys) \elim xs, m
+  | y :: xs, in-head e => in-head e
+  | y :: xs, in-tail m => in-tail (inList-left xs ys m)
+
+\func inList-right {A : \Type} {x : A} (xs ys : Array A) (m : InList x ys) : InList x (listAddAll xs ys) \elim xs
+  | nil => m
+  | y :: xs => in-tail (inList-right xs ys m)
+
+\func inList-cases {A : \Type} {x : A} (xs ys : Array A) (m : InList x (listAddAll xs ys)) : Or (InList x xs) (InList x ys) \elim xs, m
+  | nil, m => inr m
+  | y :: xs, in-head e => inl (in-head e)
+  | y :: xs, in-tail m => \case inList-cases xs ys m \with {
+    | inl m => inl (in-tail m)
+    | inr m => inr m
+  }
+
+\func listMap-addAll {A B : \Type} (f : A -> B) (xs ys : Array A) : listMap f (listAddAll xs ys) = listAddAll (listMap f xs) (listMap f ys) \elim xs
+  | nil => idp
+  | x :: xs => list-cons-eq idp (listMap-addAll f xs ys)
+
+\func listMap-map {A B C : \Type} (f : A -> B) (g : B -> C) (xs : Array A) : listMap g (listMap f xs) = listMap (\lam x => g (f x)) xs \elim xs
+  | nil => idp
+  | x :: xs => list-cons-eq idp (listMap-map f g xs)
+
+\func listMap-ext {A B : \Type} {f g : A -> B} (h : \Pi (x : A) -> f x = g x) (xs : Array A) : listMap f xs = listMap g xs \elim xs
+  | nil => idp
+  | x :: xs => list-cons-eq (h x) (listMap-ext h xs)
+
+\func inList-map {A B : \Type} (f : A -> B) {x : A} (xs : Array A) (m : InList x xs) : InList (f x) (listMap f xs) \elim xs, m
+  | y :: xs, in-head e => in-head (pmap f e)
+  | y :: xs, in-tail m => in-tail (inList-map f xs m)
+
+\func map-inList {A B : \Type} (f : A -> B) {y : B} (xs : Array A) (m : InList y (listMap f xs)) : \Sigma (x : A) (InList x xs) (f x = y) \elim xs, m
+  | x :: xs, in-head e => (x, in-head idp, e)
+  | x :: xs, in-tail m => \let r => map-inList f xs m \in (r.1, in-tail r.2, r.3)
+
+-- | No element is there twice.
+\data Distinct {A : \Type} (xs : Array A) \elim xs
+  | nil => distinct-nil
+  | x :: xs => distinct-cons (InList x xs -> Empty) (Distinct xs)
+
+\func distinct-addAll {A : \Type} (xs ys : Array A) (dx : Distinct xs) (dy : Distinct ys) (apart : \Pi (x : A) -> InList x xs -> InList x ys -> Empty) : Distinct (listAddAll xs ys) \elim xs, dx
+  | nil, _ => dy
+  | x :: xs, distinct-cons n dx => distinct-cons
+      (\lam m => \case inList-cases xs ys m \with {
+        | inl m => n m
+        | inr m => apart x (in-head idp) m
+      })
+      (distinct-addAll xs ys dx dy (\lam z m => apart z (in-tail m)))
+
+\func distinct-map {A B : \Type} (f : A -> B) (inj : \Pi (x y : A) -> f x = f y -> x = y) (xs : Array A) (d : Distinct xs) : Distinct (listMap f xs) \elim xs, d
+  | nil, _ => distinct-nil
+  | x :: xs, distinct-cons n d => distinct-cons
+      (\lam m => \let r => map-inList f xs m \in n (transport (\lam z => InList z xs) (inj r.1 x r.3) r.2))
+      (distinct-map f inj xs d)
+
+-- | Elements of `map f xs` that are alike (`R`) are the same one, if only equal elements of `xs` have alike values.
+\func distinct-index {A B : \Type} (f : A -> B) (R : B -> B -> \Type) (xs : Array A) (d : Distinct xs)
+  (sym : \Pi (x y : B) -> R x y -> R y x)
+  (inj : \Pi (x y : A) -> InList x xs -> InList y xs -> R (f x) (f y) -> x = y)
+  (i j : Fin (DArray.len {listMap f xs})) (r : R (listMap f xs i) (listMap f xs j)) : i = {Nat} j \elim xs, d, i, j
+  | x :: xs, _, 0, 0 => idp
+  | x :: xs, distinct-cons n d, 0, suc j => absurd (first f R xs n inj j r)
+  | x :: xs, distinct-cons n d, suc i, 0 => absurd (first f R xs n inj i (sym _ _ r))
+  | x :: xs, distinct-cons n d, suc i, suc j => pmap suc (distinct-index f R xs d sym (\lam x y m m' => inj x y (in-tail m) (in-tail m')) i j r)
+  \where
+    \func first {A B : \Type} (f : A -> B) (R : B -> B -> \Type) {x : A} (xs : Array A) (n : InList x xs -> Empty)
+      (inj : \Pi (y z : A) -> InList y (x :: xs) -> InList z (x :: xs) -> R (f y) (f z) -> y = z)
+      (j : Fin (DArray.len {listMap f xs})) (r : R (f x) (listMap f xs j)) : Empty
+      => \let m => map-inList f xs (index-inList (listMap f xs) j)
+         \in n (transport (\lam z => InList z xs) (inv (inj x m.1 (in-head idp) (in-tail m.2) (transport (R (f x)) (inv m.3) r))) m.2)
+
+-- | `xs.add(x)`, and then `xs.removeAt(xs.size - 1)`.
+\func listDropAt-add {A : \Type} (xs : Array A) (x : A) : listDropAt (listAdd xs x) xs.len = xs \elim xs
+  | nil => idp
+  | y :: xs => list-cons-eq idp (listDropAt-add xs x)
+
 -- | A `for` loop over a list returns a value that satisfies `P` if, with an invariant `I` of the elements
 -- that are left and the state, each iteration does, given that every state it goes on with satisfies `I` for
 -- the elements after this one; and so does the code after the loop, with none left.
@@ -361,6 +438,171 @@
             (\lam _ => if-else q *> none es j (inv (if-else q) *> n))
       }
   }
+
+-- | Setting a key's value back gives the same map.
+\func mapPut-back {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k : K) (v w : V) (e : mapGet key m k = just v)
+  : mapPut key (mapPut key m k w) k v = m
+  => \let | has : mapHas key m k = true => pmap (\lam o => not (isNothing o)) e
+          | has' : mapHas key (mapPut key m k w) k = true => pmap (\lam o => not (isNothing o)) (mapGet-put-same key L m k w)
+     \in put-old key (mapPut key m k w) k v has' *> pmap (\lam z => kmap (mapOrder z) (mapMods z) (mapPut.replace-value (keyEq key) (mapEntries z) k v)) (put-old key m k w has)
+           *> pmap (kmap (mapOrder m) (mapMods m)) (replace-back key (mapEntries m) k v w e) *> whole m
+  \where {
+    \func whole {K V : \Type} (m : KMap K V) : kmap (mapOrder m) (mapMods m) (mapEntries m) = m \elim m
+      | kmap o n es => idp
+
+    \func replace-back {K V : \Type} (key : Key K) (es : Array (Entry K V)) (k : K) (v w : V) (e : find-key key es k = just v)
+      : mapPut.replace-value (keyEq key) (mapPut.replace-value (keyEq key) es k w) k v = es \elim es
+      | nil => idp
+      | mkEntry h j u :: es => \case keyEq key j k \as b, idp : keyEq key j k = b
+          \return mapPut.replace-value (keyEq key) (if b (mkEntry h j w :: es) (mkEntry h j u :: mapPut.replace-value (keyEq key) es k w)) k v = {Array (Entry K V)} (mkEntry h j u :: es) \with {
+        | true, q => if-then q *> pmap (\lam z => (mkEntry h j z :: es : Array (Entry K V))) (just-eq (inv e *> if-then q))
+        | false, q => if-else q *> list-cons-eq idp (replace-back key es k v w (inv (if-else q) *> e))
+      }
+
+    \func just-eq {V : \Type} {a b : V} (e : just a = just b) : a = b
+      => pmap (\lam o => maybe a (\lam v => v) o) e
+  }
+
+-- | `m[k] = v` for a key that is there
+\func put-old {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V) (h : mapHas key m k = true)
+  : mapPut key m k v = kmap (mapOrder m) (mapMods m) (mapPut.replace-value (keyEq key) (mapEntries m) k v)
+  => if-then h
+
+-- Iteration
+
+-- | No bucket of the table is a tree, so that the order of iteration is modelled.
+\func treeless {K V : \Type} (m : KMap K V) : Bool => plain (mapOrder m)
+  \where
+    \func plain (o : Order) : Bool \elim o
+      | inserted => true
+      | hashed _ => true
+      | treed => false
+
+\func treeless-put-old {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V) (h : mapHas key m k = true) (t : treeless m = true) : treeless (mapPut key m k v) = true
+  => pmap treeless (put-old key m k v h) *> t
+
+-- | A table with fewer than 8 keys gets no tree: it takes 9 keys in one bucket.
+\func treeless-put {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V) (t : treeless m = true) (few : ltN (DArray.len {mapEntries m}) 8 = true) : treeless (mapPut key m k v) = true
+  => if-cases {KMap K V} {\lam m => treeless m = true} (mapHas key m k)
+       {kmap (mapOrder m) (mapMods m) (mapPut.replace-value (keyEq key) (mapEntries m) k v)} {mapPut.added (keyHash key) m k v} (\lam _ => t) (\lam _ => added {K} {V} {key} m k v t few)
+  \where {
+    \func added {K V : \Type} {key : Key K} (m : KMap K V) (k : K) (v : V) (t : treeless m = true) (few : ltN (DArray.len {mapEntries m}) 8 = true) : treeless (mapPut.added (keyHash key) m k v) = true \elim m
+      | kmap inserted _ es => idp
+      | kmap treed _ es => t
+      | kmap (hashed cap) _ es => pmap treeless (if-else (not-full (mapPut.atLeast16 cap) (spread (keyHash key k) Nat.mod mapPut.atLeast16 cap) es few))
+
+    \func not-full {K V : \Type} (cap b : Nat) (es : Array (Entry K V)) (few : ltN es.len 8 = true) : leN 8 (mapPut.in-bucket cap b es) = false
+      => pmap not (leN-ltN-trans {mapPut.in-bucket cap b es} {es.len} {8} (in-bucket-le cap b es) few)
+
+    \func in-bucket-le {K V : \Type} (cap b : Nat) (es : Array (Entry K V)) : leN (mapPut.in-bucket cap b es) es.len = true \elim es
+      | nil => idp
+      | e :: es => if-cases {Nat} {\lam n => leN n (suc es.len) = true} (eqN (entryHash e Nat.mod cap) b)
+                     (\lam _ => in-bucket-le cap b es)
+                     (\lam _ => leN-trans {mapPut.in-bucket cap b es} {es.len} {suc es.len} (in-bucket-le cap b es) (leN-of-ltN (ltN-suc es.len)))
+  }
+
+\func mapPut-len {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V) : leN (DArray.len {mapEntries (mapPut key m k v)}) (suc (DArray.len {mapEntries m})) = true
+  => if-cases {KMap K V} {\lam m' => leN (DArray.len {mapEntries m'}) (suc (DArray.len {mapEntries m})) = true} (mapHas key m k)
+       (\lam _ => transport (\lam z => leN z (suc (DArray.len {mapEntries m})) = true) (inv (replace-len (mapEntries m))) (leN-of-ltN (ltN-suc (DArray.len {mapEntries m}))))
+       (\lam _ => \let a => added-entries key m k v
+                  \in transport (\lam z => leN z (suc (DArray.len {mapEntries m})) = true) (inv (pmap (\lam (es : Array (Entry K V)) => es.len) a.2 *> listAdd-len (mapEntries m) (mkEntry a.1 k v))) (leN-refl {suc (DArray.len {mapEntries m})}))
+  \where
+    \func replace-len {K V : \Type} {key : Key K} {k : K} {v : V} (es : Array (Entry K V)) : DArray.len {mapPut.replace-value (keyEq key) es k v} = {Nat} es.len \elim es
+      | nil => idp
+      | e :: es => if-cases {Array (Entry K V)} {\lam (l : Array (Entry K V)) => l.len = {Nat} suc es.len} (keyEq key (entryKey e) k) (\lam _ => idp) (\lam _ => pmap suc (replace-len es))
+
+-- | What a loop over the keys goes through: each key of the map, once.
+\func keys-listed {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (t : treeless m = true) (u : UniqueKeys key m = true)
+  : \Sigma (ks : Array K) (setList (mapKeys m) = rOk ks) (Distinct ks)
+           (\Pi (x : K) -> InList x ks -> \Sigma (v : V) (mapGet key m x = just v))
+           (\Pi (x : K) (v : V) -> mapGet key m x = just v -> InList x ks) \elim m
+  | kmap inserted _ es => (keys es, pmap rOk (only-keys es), distinct-keys key L es u, \lam x m => key-found key L es x m, \lam x v e => found-key key L es x v e)
+  | kmap (hashed cap) _ es =>
+      \let | le => mapOrdered.before {K} {\Sigma} cap
+           | es' : Array (Entry K (\Sigma)) => listMap mapKeys.key-only es
+           | same : listMap entryKey es' = keys es => only-keys es
+      \in (listMap entryKey (listSort le es'), idp,
+           distinct-sort entryKey le es' (transport Distinct (inv same) (distinct-keys key L es u)),
+           \lam x m => key-found key L es x (transport (InList x) same (sort-inList entryKey le es' m)),
+           \lam x v e => inList-sort entryKey le es' (transport (InList x) (inv same) (found-key key L es x v e)))
+  | kmap treed _ es => absurd (false/=true t)
+  \where {
+    \func keys {K V : \Type} (es : Array (Entry K V)) : Array K => listMap entryKey es
+
+    \func only-keys {K V : \Type} (es : Array (Entry K V)) : listMap entryKey (listMap mapKeys.key-only es) = keys es
+      => listMap-map {Entry K V} {Entry K (\Sigma)} {K} mapKeys.key-only entryKey es *> listMap-ext {Entry K V} {K} (\lam e => same-key e) es
+
+    \func same-key {K V : \Type} (e : Entry K V) : entryKey (mapKeys.key-only e) = entryKey e \elim e
+      | mkEntry _ _ _ => idp
+
+    \func key-found {K V : \Type} (key : Key K) (L : LawfulKey key) (es : Array (Entry K V)) (x : K) (m : InList x (keys es)) : \Sigma (v : V) (find-key key es x = just v) \elim es, m
+      | e :: es, in-head p => (entryValue e, if-then (transport (\lam z => keyEq key (entryKey e) z = true) p (L.key-refl (entryKey e))))
+      | e :: es, in-tail m => \case keyEq key (entryKey e) x \as b, idp : keyEq key (entryKey e) x = b \with {
+        | true, q => (entryValue e, if-then q)
+        | false, q => \let r => key-found key L es x m \in (r.1, if-else q *> r.2)
+      }
+
+    \func found-key {K V : \Type} (key : Key K) (L : LawfulKey key) (es : Array (Entry K V)) (x : K) (v : V) (e : find-key key es x = just v) : InList x (keys es) \elim es
+      | nil => absurd (nothing/=just e)
+      | d :: es => \case keyEq key (entryKey d) x \as b, idp : keyEq key (entryKey d) x = b \with {
+        | true, q => in-head (L.key-eq (entryKey d) x q)
+        | false, q => in-tail (found-key key L es x v (inv (if-else q) *> e))
+      }
+
+    \func distinct-keys {K V : \Type} (key : Key K) (L : LawfulKey key) (es : Array (Entry K V)) (u : UniqueEntries key es = true) : Distinct (keys es) \elim es
+      | nil => distinct-nil
+      | e :: es => distinct-cons
+          (\lam m => \let r => key-found key L es (entryKey e) m \in nothing/=just (inv (is-nothing (and-true u).1) *> r.2))
+          (distinct-keys key L es (and-true u).2)
+  }
+
+-- | Sorting keeps the elements; here, their images under `f`.
+\func insert-inList {A B : \Type} (f : A -> B) (le : A -> A -> Bool) (x : A) (xs : Array A) {y : B} (m : InList y (listMap f (listSort.sorted-insert le x xs))) : InList y (f x :: listMap f xs) \elim xs
+  | nil => m
+  | z :: xs => \case le x z \as b, m : InList y (listMap f (if b (x :: z :: xs) (z :: listSort.sorted-insert le x xs))) \with {
+    | true, m => m
+    | false, in-head e => in-tail (in-head e)
+    | false, in-tail m => \case insert-inList f le x xs m \with {
+      | in-head e => in-head e
+      | in-tail m => in-tail (in-tail m)
+    }
+  }
+
+\func inList-insert {A B : \Type} (f : A -> B) (le : A -> A -> Bool) (x : A) (xs : Array A) {y : B} (m : InList y (f x :: listMap f xs)) : InList y (listMap f (listSort.sorted-insert le x xs)) \elim xs
+  | nil => m
+  | z :: xs => if-cases {Array A} {\lam l => InList y (listMap f l)} (le x z) (\lam _ => m)
+      (\lam _ => \case m \with {
+        | in-head e => in-tail (inList-insert f le x xs (in-head e))
+        | in-tail (in-head e) => in-head e
+        | in-tail (in-tail m) => in-tail (inList-insert f le x xs (in-tail m))
+      })
+
+\func sort-inList {A B : \Type} (f : A -> B) (le : A -> A -> Bool) (xs : Array A) {y : B} (m : InList y (listMap f (listSort le xs))) : InList y (listMap f xs) \elim xs
+  | nil => m
+  | x :: xs => \case insert-inList f le x (listSort le xs) m \with {
+    | in-head e => in-head e
+    | in-tail m => in-tail (sort-inList f le xs m)
+  }
+
+\func inList-sort {A B : \Type} (f : A -> B) (le : A -> A -> Bool) (xs : Array A) {y : B} (m : InList y (listMap f xs)) : InList y (listMap f (listSort le xs)) \elim xs, m
+  | x :: xs, in-head e => inList-insert f le x (listSort le xs) (in-head e)
+  | x :: xs, in-tail m => inList-insert f le x (listSort le xs) (in-tail (inList-sort f le xs m))
+
+\func distinct-sort {A B : \Type} (f : A -> B) (le : A -> A -> Bool) (xs : Array A) (d : Distinct (listMap f xs)) : Distinct (listMap f (listSort le xs)) \elim xs, d
+  | nil, _ => distinct-nil
+  | x :: xs, distinct-cons n d => distinct-insert f le x (listSort le xs) (\lam m => n (sort-inList f le xs m)) (distinct-sort f le xs d)
+  \where
+    \func distinct-insert {A B : \Type} (f : A -> B) (le : A -> A -> Bool) (x : A) (xs : Array A) (n : InList (f x) (listMap f xs) -> Empty) (d : Distinct (listMap f xs))
+      : Distinct (listMap f (listSort.sorted-insert le x xs)) \elim xs, d
+      | nil, _ => distinct-cons n distinct-nil
+      | z :: xs, distinct-cons k d => if-cases {Array A} {\lam l => Distinct (listMap f l)} (le x z)
+          (\lam _ => distinct-cons n (distinct-cons k d))
+          (\lam _ => distinct-cons
+             (\lam m => \case insert-inList f le x xs m \with {
+               | in-head e => n (in-head (inv e))
+               | in-tail m => k m
+             })
+             (distinct-insert f le x xs (\lam m => n (in-tail m)) d))
 
 -- Sets
 

@@ -1,0 +1,46 @@
+-- The specification of problem 022 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p022_combination_sum.Solution
+
+-- The sum of the numbers.
+\func total (c : Array Int32) : Int \elim c
+  | nil => pos 0
+  | x :: c => toZ x +Z total c
+
+-- How often `x` is among the numbers.
+\func occurrences (x : Int32) (c : Array Int32) : Nat \elim c
+  | nil => 0
+  | y :: c => if (ieq x y) 1 0 Nat.+ occurrences x c
+
+-- A combination (problem.md): numbers from `candidates`, any of them as often as wanted, with the sum `target`.
+\func IsCombination (candidates : Arr Int32) (target : Int32) (c : Array Int32) : \Set0 =>
+  \Sigma (\Pi (i : Fin c.len) -> \Sigma (j : Nat) (ltN j (alen candidates) = true) (nth candidates j = c i))
+         (total c = toZ target)
+
+-- The same combination (problem.md): every number has the same frequency; the order does not matter.
+\func Same (c d : Array Int32) : \Set0 =>
+  \Pi (x : Int32) -> occurrences x c = occurrences x d
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (candidates : Arr Int32) (target : Int32) : \Type =>
+  \Sigma (leN 1 (alen candidates)) (leN (alen candidates) 30)
+         (\Pi (i : Nat) -> ltN i (alen candidates) = true -> between (pos 2) (pos 40) (nth candidates i))
+         (\Pi (i j : Nat) -> ltN i (alen candidates) = true -> ltN j (alen candidates) = true -> nth candidates i = nth candidates j -> i = j)
+         (between (pos 1) (pos 40) target)
+
+-- What problem.md asks of the answer `result`: its elements are combinations, every combination is there, and
+-- none is there twice.
+\func Answer (candidates : Arr Int32) (target : Int32) (result : Array (Array Int32)) : \Type =>
+  \Sigma (\Pi (i : Fin result.len) -> IsCombination candidates target (result i))
+         (\Pi (c : Array Int32) -> IsCombination candidates target c -> \Sigma (i : Fin result.len) (Same (result i) c))
+         (\Pi (i j : Fin result.len) -> Same (result i) (result j) -> i = {Nat} j)
+
+-- The statement: on every input that problem.md allows, `combinationSum` returns an answer.
+\func statement : \Type =>
+  \Pi (candidates : Arr Int32) (target : Int32) -> Input candidates target
+    -> \Sigma (result : Array (Array Int32)) (Solution.combinationSum-returns candidates target result) (Answer candidates target result)

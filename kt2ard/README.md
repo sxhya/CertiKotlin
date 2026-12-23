@@ -13,8 +13,8 @@ the index and cannot throw, and `max()`; arrays of primitive arrays, in code tha
 `map`, `forEach`, `let` and the like, and local functions. Each function is translated by its
 [effect tier](#effect-tiers). **23 of the 30 samples translate** (all but 013, 014, 024, 025, 026, 027
 and 029), and 143 of their 145 test cases are proved in Arend; the other two, 007's
-`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). Fifteen of them have
-specifications, all proved; eight of the twelve that use collections have none yet. The other 7 samples stop
+`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). Seventeen of them have
+specifications, all proved; six of the twelve that use collections have none yet. The other 7 samples stop
 with a diagnostic naming the first thing that is missing:
 
 | Sample | Missing |
@@ -484,7 +484,7 @@ specifications are on non-negative values.
 Values stay small: the bounds of the specification (at most 100 houses of 1000, 100000 lines of
 10000, 20000 bars of 100000) keep every sum and product below 2^31, so no operation wraps.
 
-**003, 010, 018 and 020 are proved** directly from their code, with the facts of kotlin-shared's
+**003, 010, 018, 020, 021 and 022 are proved** directly from their code, with the facts of kotlin-shared's
 `Kt.CollectionLemmas` and `Kt.StringLemmas`, since goals do not cover collections yet.
 
 - **003**: `longestConsecutive` returns the length of the longest run of consecutive integers. The first loop
@@ -499,6 +499,18 @@ Values stay small: the bounds of the specification (at most 100 houses of 1000, 
 - **020**: `kthSmallest` returns a value of the tree with `k - 1` smaller ones. `current` and the stack stand for
   the values still to come, in order (`pending`): going left does not change them, and a pop takes the
   first one off. In a search tree that order is ascending.
+- **021**: `permuteUnique` returns every permutation once. `backtrack` appends all lists that use up `count`,
+  each after `permut` and each once, and leaves `permut` and `count` as they were; its loop has found those that
+  start with a key it has passed. The numbers have at most 8 different values, so no bucket of the table becomes a
+  tree and the order of the keys is modelled (`treeless-put`, `keys-listed`).
+- **022**: `combinationSum` returns every combination once. `dfs` finds the ascending lists of indices whose
+  candidates have the sum `target`, each once; and a combination is the numbers of exactly one such list, since the
+  candidates are distinct.
+
+Two of the other six need more than a proof: 002 and 028 have inputs within problem.md's limits whose
+hash tables get more than 8 keys in one bucket of 64 or more (for 028, eleven multiples of 64). The JVM makes such a bucket a tree, and the
+model then returns `rUnsupported treeBucket`. Their statements hold only without such inputs, or once
+trees are modelled.
 
 **019 is proved** with contracts and generated goals. By state passing its code has no heap:
 `maxGain` returns the value of `best` with its result.
