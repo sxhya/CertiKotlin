@@ -1,194 +1,205 @@
-# How CertiKotlin works, on one example: Container With Most Water
+# How CertiKotlin works, on one example: Validate Binary Search Tree
 
 CertiKotlin turns "this Kotlin function is correct" into a theorem that a proof checker verifies. The
 Kotlin program is translated into [Arend](https://arend-lang.github.io/), a proof assistant. There the
 translated program is an ordinary function that can be evaluated and reasoned about. The claim about it
 is an ordinary type, and a proof is a term of that type.
 
-The example is sample 005, LeetCode 11 (`samples/problems/005_container_with_most_water/`). It is short,
-and it suits the purpose because the code is a two-pointer greedy whose correctness is not obvious. The
-pointer that moves is always the one at the shorter line, and the code never looks at most pairs of
-lines. Why that loses nothing is exactly what the proof has to explain.
+The example is sample 016, LeetCode 98 (`samples/problems/016_validate_binary_search_tree/`). It
+is a good one because it has a classic trap. Checking each node against its parent is wrong, since a deep
+node must respect *all* its ancestors. The code avoids the trap by passing bounds down the recursion. The
+specification says nothing about bounds. Showing that the two agree is the proof. The example also
+exercises recursion, trees as values, and termination, which a loop over an array does not.
 
 ## 1. The informal specification
 
 From `problem.md`:
 
-> You're given an array `heights` where `heights[i]` is the height of a vertical line at x-coordinate
-> `i`. Choose two lines that, together with the x-axis, form a container that holds the maximum possible
-> amount of water. Return that maximum area. The water held is `min(heights[i], heights[j]) * |i - j|`.
+> You are given the root of a binary tree. Decide whether it is a valid binary search tree. A binary tree
+> is a valid BST exactly when, for *every* node: every value in the left subtree is strictly less than the
+> node's value, every value in the right subtree is strictly greater, and both subtrees are themselves
+> valid BSTs. Note that the property must hold against *all* descendants, not just the immediate children.
 >
-> Constraints: `2 <= heights.size <= 10^5`, `0 <= heights[i] <= 10^4`.
+> Constraints: between 1 and 10,000 nodes; node values are 32-bit signed integers.
 
 ## 2. The program
 
-`Solution.kt`, taken unchanged from a public Kotlin solution set:
+`Solution.kt`, from a public Kotlin solution set. `TreeNode` is LeetCode's class with its fields set by
+the constructor, so that a tree is a value:
 
 ```kotlin
+class TreeNode(val `val`: Int, val left: TreeNode?, val right: TreeNode?)
+
 class Solution {
-    fun maxArea(heights: IntArray): Int {
-        if (heights.isEmpty()) return 0
-        val size = heights.size
-        var lo = 0
-        var hi = size - 1
-        var maxArea = 0
-        while (lo < hi) {
-            val area = minOf(heights[lo], heights[hi]) * (hi - lo)
-            maxArea = maxOf(maxArea, area)
-            if (heights[lo] < heights[hi]) ++lo else --hi
-        }
-        return maxArea
+    fun isValidBST(root: TreeNode?): Boolean = isValidBST(root, null, null)
+
+    private fun isValidBST(node: TreeNode?, left: Int?, right: Int?): Boolean {
+        if (node == null) return true
+        if (left != null && node.`val` <= left) return false
+        if (right != null && node.`val` >= right) return false
+        return isValidBST(node.left, left, node.`val`) && isValidBST(node.right, node.`val`, right)
     }
 }
 ```
 
-The code carries no annotations. Everything that says what it should do lives in a separate file.
+The helper carries the open interval `(left, right)` that every value in `node`'s subtree must lie in.
+The code has no annotations. Everything that says what it should do lives in a separate file.
 
 ## 3. The formal specification
 
-`Spec.ard` is written by an AI, not by a person, from `problem.md` alone: it is written without looking at the code. A person is not in the loop for writing it, which makes reading it the most important human step (section 5).
+`Spec.ard` is written by an AI, from `problem.md` alone and without looking at the code. It is a
+transcription of the problem's own definition:
 
 ```arend
--- The water held by the lines at i and j: min(heights[i], heights[j]) * |i - j|
-\func area (heights : Arr Int32) (i j : Nat) : Int =>
-  minZ (toZ (nth heights i)) (toZ (nth heights j)) *Z pos (natSub i j Nat.+ natSub j i)
+-- Every value in the tree satisfies `p`.
+\func everyValue (t : Maybe TreeNode) (p : Int32 -> Bool) : Bool \elim t
+  | nothing => true
+  | just (mkTreeNode v l r) => p v and everyValue l p and everyValue r p
 
--- What problem.md guarantees of the input
-\func Input (heights : Arr Int32) : \Type =>
-  \Sigma (leN 2 (alen heights))
-         (leN (alen heights) 100000)
-         (\Pi (i : Nat) -> ltN i (alen heights) -> between 0 10000 (nth heights i))
+-- A valid BST (problem.md): every value in the left subtree is less than the node's value, every value
+-- in the right subtree is greater, and both subtrees are valid BSTs.
+\func validBST (t : Maybe TreeNode) : Bool \elim t
+  | nothing => true
+  | just (mkTreeNode v l r) =>
+    everyValue l (\lam x => ilt x v) and everyValue r (\lam x => igt x v) and validBST l and validBST r
 
--- What problem.md asks of the answer: no pair holds more, and some pair holds exactly this much
-\func Answer (heights : Arr Int32) (result : Int32) : \Type =>
-  \Sigma (\Pi (i j : Nat) -> ltN i (alen heights) -> ltN j (alen heights) -> not (eqN i j)
-            -> area heights i j <=Z toZ result)
-         (\Sigma (i j : Nat) (ltN i (alen heights)) (ltN j (alen heights)) (not (eqN i j))
-                 (area heights i j = toZ result))
+\func Input (root : Maybe TreeNode) : \Type => \Sigma (leN 1 (nodeCount root)) (leN (nodeCount root) 10000)
+\func Answer (root : Maybe TreeNode) (result : Bool) : \Type => result = validBST root
 
--- The claim: on every allowed input, maxArea returns an answer
+-- The claim: on every allowed input, isValidBST returns the answer, within nodeCount + 2 nested calls.
 \func statement : \Type =>
-  \Pi (heights : Arr Int32) -> Input heights
-    -> \Sigma (result : Int32) (Solution.maxArea-returns heights result) (Answer heights result)
+  \Pi (root : Maybe TreeNode) -> Input root
+    -> \Sigma (result : Bool) (Solution.isValidBST-returns-in (nodeCount root Nat.+ 2) root result) (Answer root result)
 ```
 
-Several things are worth noticing.
-
-- **The spec is the problem, not the algorithm.** `Answer` says "an upper bound over all pairs, and
-  attained by one pair". It says nothing about pointers or greedy choices. A solution that did a brute
-  force over all pairs would satisfy the same statement.
-- **Arithmetic is exact.** `area` and `<=Z` use unbounded integers. The program computes in `Int32`
-  and can wrap around. `Input` is what rules wrapping out: 10^4 * 10^5 = 10^9, which is less than 2^31.
-  The proof has to show this, instead of assuming it.
-- **`Solution.maxArea-returns heights result`** is generated by kt2ard. It reads "`maxArea(heights)`
-  evaluates, with enough fuel, to `rOk result`". So the statement says the call **returns**: the
-  function does not throw, does not loop forever and does not leave the modelled subset. This is total
-  correctness, and a solution that failed to terminate on some input would not satisfy it.
+- **The spec is the problem, not the algorithm.** `validBST` quantifies over all descendants and passes no
+  bounds. It is the quadratic definition. The program is the linear one.
+- **It says "returns".** `-returns-in` is generated by kt2ard and reads "`isValidBST(root)` evaluates, with
+  at most this many nested calls, to `rOk result`". A solution that threw or recursed forever would not
+  satisfy it, and the bound on the depth is part of the claim.
+- **`Input` is not needed for correctness.** The tree size bounds are in the statement because the problem
+  states them. The proof does not use them.
 
 ### The contract
 
-Next to `statement`, the spec has a **contract** for `maxArea`. It is what makes kt2ard generate the
-proof goals:
+The proof needs more than the statement, and the spec gives it as a **contract**, one per function:
 
 ```arend
-\func maxArea-pre (heights : Arr Int32) : \Type => Input heights
-\func maxArea-post (heights : Arr Int32) (result : Int32) : \Type => Answer heights result
-\func maxArea-measure (heights : Arr Int32) : Nat => alen heights
+\func isValidBST-pre     (root) : \Type => Input root
+\func isValidBST-post    (root) (result : Bool) : \Type => Answer root result
+\func isValidBST-measure (root) : Nat => suc (nodeCount root)
+
+-- For the helper: the tree is a BST whose values all lie strictly between the bounds lo and hi.
+\func bstIn (lo hi : Maybe Int32) (t : Maybe TreeNode) : Bool \elim t
+  | nothing => true
+  | just (mkTreeNode v l r) => above lo v and below hi v and bstIn lo (just v) l and bstIn (just v) hi r
+
+\func isValidBST'2-post (node) (left right : Maybe Int32) (result : Bool) : \Type => result = bstIn left right node
+\func isValidBST'2-measure (node) (left right) : Nat => nodeCount node
 ```
 
-`maxArea` is not recursive, so the contract is the statement itself, split into what the caller must
-give (`-pre`) and what the function promises (`-post`). The measure bounds the loop: `hi - lo` starts below
-`n` and shrinks. The statement is then the generated `maxArea-total` applied to the input.
+The helper's contract is **more general than the statement**, and it has to be. The recursion calls the
+helper with other bounds than `(null, null)`, so a contract that held only at the top could not be used at
+the recursive calls. Choosing it is the specification-side counterpart of choosing a loop invariant. The
+measure says that each call is on a smaller tree, which is what makes the recursion terminate.
 
 ## 4. What CertiKotlin does
 
 ```
-Solution.kt  ──kt2ard──▶  Solution.ard (generated)  ┐
-                                                    ├─▶ Proof.ard (AI-written) ──Arend──▶ ✔ / ✘
-Spec.ard (AI-written)    ──────────────────────────-┘
+Solution.kt ──kt2ard──▶ Solution.ard      (generated) ─┐
+                        SolutionGoals.ard (generated) ─┼─▶ Proof.ard (AI-written) ──Arend──▶ ✔ / ✘
+Spec.ard (AI-written) ─────────────────────────────────┘
 ```
 
 1. **Translation.** kt2ard runs kotlinc's own K2 frontend and lowers to IR. Its Arend backend then
-   produces `Solution.ard`. For `maxArea`, the generated function is:
+   produces `Solution.ard`:
 
    ```arend
-   \func maxArea (fuel : Nat) (this : Solution) (heights : Arr Int32) : Result Int32 \elim fuel
+   \data TreeNode | mkTreeNode (val : Int32) (left : Maybe TreeNode) (right : Maybe TreeNode)
+
+   \func isValidBST'2 (fuel : Nat) (this : Solution) (node : Maybe TreeNode) (left' right' : Maybe Int32)
+     : Result Bool \elim fuel
      | 0 => noFuelR
      | suc fuel =>
-       if (aIsEmpty heights) (pureR {Int32} 0) (
-         \let! hi : Int32 => isub (aSize heights) 1 \in
-         ...
-         loopR fuel (maxArea, lo, hi) (\lam s again =>
-           ...
-           if (ilt lo'1 hi'1) (
-             aGet heights lo'1 >>=R (\lam t => aGet heights hi'1 >>=R (\lam t'1 =>
-             \let! area : Int32 => imul (imin t t'1) (isub hi'1 lo'1) \in
-             ...
-             if (ilt t'2 t'3) (... again (maxArea'2, lo'3, hi'1)) (... again (maxArea'2, lo'1, hi'3))))
-           ) (pureR {Int32} maxArea'1)))
+       if (isNothing node) (pureR {Bool} true) (
+         ...  -- the two bound checks, each jumping to `pureR false`
+         smartCastR node >>=R (\lam t => ...
+         Solution.isValidBST'2 fuel this (TreeNode.left t) left' (just (TreeNode.val t')) >>=R (\lam t'2 =>
+         if t'2 ( ... Solution.isValidBST'2 fuel this (TreeNode.right t'3) (just (TreeNode.val t'4)) right' ...
    ```
 
-   - The code is a function of values: nothing in `maxArea` changes data its caller sees, so the
-     generated comment says `tier 0` and no heap appears.
-   - `lo`, `hi` and `maxArea` are ordinary Arend variables. The `while` loop becomes `loopR`, which
-     carries them as explicit state.
-   - `Int32` operations (`imul`, `isub`, `imax`, ...) are Kotlin's, with wraparound. `aGet` is
-     array read with a bounds check.
-   - `fuel` bounds recursion depth and loop iterations. It also satisfies Arend's termination checker.
-     Running out of fuel gives `rOutOfFuel`, never a wrong answer.
-2. **Execution.** The translated code runs. For each test in `tests.json`, kt2ard checks on the JVM that
-   Kotlin gives the expected answer, and `Tests.ard` proves that the translation computes the same:
-   `\func case1-ok : sameResult ieq (case1 1000) (rOk 49) = true => idp`. A test is a proof by
+   - `TreeNode` is a *value class*: all fields are `val`s set by the constructor, so a tree becomes an
+     Arend data type and there is no heap. Both functions change nothing, and the generated comment says
+     `tier 0`.
+   - `T?` is `Maybe T`, `Int` is `Int32` with Kotlin's wraparound and comparisons, and `&&` becomes
+     `if`.
+   - Every function eliminates `fuel` at the top. It bounds the depth of nested calls, and it is what
+     Arend's termination checker needs. Running out gives `rOutOfFuel`, never a wrong answer.
+2. **Execution.** For each test in `tests.json`, kt2ard checks on the JVM that Kotlin gives the expected
+   answer, and `Tests.ard` proves that the translation computes the same:
+   `\func case1-ok : sameResult beq (case1 1000) (rOk true) = true => idp`. A test is a proof by
    evaluation, and it is the check that the translation did not change what the program means.
-3. **Proof.** `samples/proofs/.../p005.../Proof.ard` (269 lines) proves `statement`. Arend checks it
-   against the generated code and the specification. `checkSamples` also checks that the proof really
-   proves the obligation stated in `Spec.ard`, and that nothing in kotlin-shared, specifications or
-   proofs uses `\axiom`.
+3. **Goals.** Because the spec has contracts, kt2ard also writes `SolutionGoals.ard`: one plain
+   proposition per path to a `return` and per recursive call, each stated with the facts known on that
+   path. Generated theorems (`isValidBST'2-sound`, `isValidBST'2-termination`) step through the code,
+   and they already typecheck. The proof supplies the goals. This is the verification-condition approach
+   of Rattle.
+4. **Proof.** `samples/proofs/.../p016.../Proof.ard` implements the goals and proves `statement`. Arend
+   checks it against the generated code and the specification. `checkSamples` also checks that the
+   proof really proves the obligation stated in `Spec.ard`, and that nothing in kotlin-shared,
+   specifications or proofs uses `\axiom`.
 
 ## 5. What has to be trusted
 
-A checked proof means: *the Arend term `maxArea`, as defined in `Solution.ard`, satisfies `statement`.*
+A checked proof means: *the Arend term `isValidBST`, as defined in `Solution.ard`, satisfies `statement`.*
 To get from that to "the Kotlin program is correct" one has to trust the following.
 
 | Trusted | Why it is trusted, and what reduces the risk |
 |---|---|
 | **The Arend typechecker** (kernel) | A proof is only as good as the checker. It is a small, widely used core, but it is not itself verified. |
-| **The specification, `Spec.ard`** | It is AI-written, and nothing proves that `statement` is what `problem.md` means. A mistranslated spec would be proved just as happily as a right one, so this is the weakest link and the one a person has to read: `area`, `Input` and `Answer` against the text. In this sample that is 20 lines of definitions. Writing each statement from `problem.md` alone, without looking at the code, caught real gaps in two other samples (004 and 017). |
+| **The specification, `Spec.ard`** | It is AI-written, and nothing proves that `statement` is what `problem.md` means. A mistranscribed spec would be proved just as happily as a right one, so this is the weakest link and the one a person has to read: `validBST` and `Answer` against the text. In this sample it is about 10 lines. Writing each statement from `problem.md` alone, without looking at the code, caught real gaps in two other samples (004 and 017). |
 | **The translator, kt2ard** | The Kotlin→Arend translation is not verified. It is a shallow embedding: its correctness lies outside Arend. Mitigations: kt2ard rejects anything it has no model for instead of guessing, and the JVM-checked tests are re-proved on the generated code. The tests only sample the behaviour, though. |
-| **kotlin-shared, the semantics** | `Int32` as `Fin 2^32` with two's complement, arrays as values, `Result`, `loopR`, `minOf`, and so on. This is the definition of what Kotlin's operations mean. It has no axioms, and everything in it computes, so it can be tested. |
-| **kotlinc's K2 frontend** | It decides what the source means (resolution, types, overloads). It is the compiler's own, not a reimplementation. |
-| **Translator-side checks** (`Ownership.kt`, `Sharing.kt`) | They justify turning a mutated array into a value. Sample 005 does not need them, because it changes no array. |
+| **kotlin-shared, the semantics** | `Int32` as `Fin 2^32` with two's complement, `Maybe` for `T?`, `Result`, `smartCast`. This is the definition of what Kotlin's operations mean. It has no axioms, and everything in it computes, so it can be tested. |
+| **kotlinc's K2 frontend** | It decides what the source means (resolution, types, overloads, the `!= null` smart casts that the code relies on). It is the compiler's own, not a reimplementation. |
+| **The adaptation of the source** | Verified is `Solution.kt` as written here, with LeetCode's mutable `TreeNode` replaced by an immutable one. A reader must accept that this is the same program for the purposes of the problem. kt2ard also rejects `==` and `===` on value classes, which Kotlin compares by reference and a value has none. |
+| **Translator-side checks** (`Ownership.kt`, `Sharing.kt`) | They justify turning a mutated array or collection into a value. Sample 016 changes nothing, so they have nothing to check. |
 
 What a proof does **not** cover: anything outside the translated subset (kt2ard refuses it with a
-diagnostic naming the missing piece), the JVM and its libraries, performance, and `maxArea` being called
-with inputs outside `Input`. For those inputs the statement says nothing.
+diagnostic naming the missing piece), the JVM and its libraries, performance beyond the depth bound, and
+`isValidBST` being called with inputs outside `Input`, for which the statement says nothing.
 
 ## 6. What it takes to prove the spec
 
 The proof is real mathematics, and it is AI-written. That costs nothing in trust: Arend checks every step
-and rejects a wrong proof. Because of the contract, kt2ard generates `SolutionGoals.ard`, with a record of
-loop invariants and records of goals. These are the start of the loop, the array reads being in bounds,
-each of the two pointer moves, and the exit. Generated theorems (`maxArea-sound`, `maxArea-termination`)
-already step through the code, so the proof supplies only the following.
+and rejects a wrong proof. The generated goals for the helper are 12 for the `return`s and 8 for the
+recursive calls (and 1 and 1 for the entry function). They break into three parts.
 
-- **The invariant** at `(maxArea, lo, hi)`: `lo <= hi < n`; **every pair not entirely inside `[lo, hi]`
-  holds at most `maxArea`**; `maxArea` is 0 or the area of some pair; `maxArea <= 10^4 * 10^5`.
-  The second item justifies the greedy. If `heights[lo] < heights[hi]`, any pair `(lo, j)` with `j` inside
-  is no wider than `(lo, hi)` and no higher, so it holds no more than the area just measured, and `lo`
-  can be dropped. The other case is symmetric. When the pointers meet, no pair is inside.
-- **The measure** `hi - lo`, which shrinks at every step. It gives termination, and with it "returns"
-  instead of only "if it returns".
-- **The `Int32` bounds.** Heights are at most 10^4 and there are at most 10^5 lines, so
-  `10^4 * 10^5 < 2^31` and `imul`, `isub`, `imax` agree with their natural-number versions. The proof
-  then works in `Nat`, with no wraparound.
-- **The exit.** At `lo >= hi` the invariant gives `Answer`: the upper bound for all `i != j`, and the
-  witness pair.
+- **Each goal is one case of `bstIn`.** The `return` goals are the paths through the code: the node is
+  null, a bound check fails, or both pass and the result is that of the subtrees (the right one is
+  skipped when the left is false). The `-post` of the recursive calls is given as a hypothesis in each
+  goal, so each goal is a short unfolding of `bstIn`, plus facts about `Maybe`-bounds (`lo-ok`,
+  `hi-bad`, ...). Passing the bounds down is exactly what `bstIn` says.
+- **The bounds-free `bstIn` is `validBST`.** `bstIn nothing nothing t = validBST t` is the lemma that
+  closes the gap between code and spec. One direction: if the bounds are respected all the way down, every
+  value of a subtree lies in the range it was given, by transitivity of `<`
+  (`above-trans`, `below-trans`), which gives the "all descendants" of the problem. The other direction
+  runs the same argument backwards. This is the only real mathematics, and it is where the classic bug
+  would show: a version that compared only to the parent could not give `bstIn`'s result at the second
+  recursive call, so a goal would be unprovable.
+- **Termination.** Both measures are the node count. Each recursive call is on `TreeNode.left` or
+  `TreeNode.right` of a node, which has fewer nodes (`ltN-plus-l`, `ltN-plus-r`). The smart casts are
+  justified by the conditions on the path.
 
 The pieces are plugged into the generated theorems:
 
 ```arend
-\func statement-proof : statement => \lam heights inp => maxArea-total invs goals tgoals heights inp
+\func isValidBST'2-proof : isValidBST'2-contract => isValidBST'2-sound helper-goals
+\func isValidBST-proof   : isValidBST-contract   => isValidBST-sound main-goals isValidBST'2-proof
+\func isValidBST-t       : isValidBST-terminates => isValidBST-termination main-termination-goals isValidBST'2-t
+
+\func statement-proof : statement => \lam root i =>
+  \let t => isValidBST-t root i (nodeCount root Nat.+ 2) (ltN-suc (nodeCount root))
+  \in (t.1, t.2, isValidBST-proof root i (nodeCount root Nat.+ 2, t.2))
 ```
 
-Before the contract, the proof also had to describe the shape of the generated loop and walk through its
-`if`s and array reads by hand. That is now generated.
+The proof never mentions the shape of the code, only the path conditions the goals hand it.
