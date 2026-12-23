@@ -136,4 +136,12 @@
                 ))
             )
         )
+
+    -- `Solution().canFinish(numCourses, prerequisites)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func canFinish-returns-in (fuel : Nat) (numCourses : Int32) (prerequisites : Arr (Arr Int32)) (result : Bool) : \Type =>
+      Solution.canFinish fuel mkSolution numCourses prerequisites = rOk result
+
+    -- `Solution().canFinish(numCourses, prerequisites)` returns `result` (given enough fuel).
+    \func canFinish-returns (numCourses : Int32) (prerequisites : Arr (Arr Int32)) (result : Bool) : \Type =>
+      \Sigma (fuel : Nat) (canFinish-returns-in fuel numCourses prerequisites result)
   }

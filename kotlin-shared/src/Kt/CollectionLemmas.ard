@@ -804,3 +804,146 @@
 
 \func unique-setAdd {A : \Type} (key : Key A) (L : LawfulKey key) (s : KSet A) (x : A) (u : UniqueKeys key s = true) : UniqueKeys key (setAdd key s x) = true
   => if-cases {KSet A} {\lam m => UniqueKeys key m = true} (setHas key s x) (\lam _ => u) (\lam h => unique-added key L s x () u (mapHas-get key s x h))
+
+-- Sorting
+
+-- | `ys` has the elements of `xs`, and maybe others: the element at `i` in `xs` is at `f i` in `ys`, and different
+-- places of `xs` are different places of `ys`. Lists that embed in each other are permutations of each other.
+\func Embeds {A : \Type} (xs ys : Array A) : \Type
+  => \Sigma (f : Nat -> Nat) (\Pi (i : Nat) (x : A) -> listAt xs i = just x -> listAt ys (f i) = just x) (\Pi (i j : Nat) -> f i = f j -> i = j)
+
+\func embeds-refl {A : \Type} (xs : Array A) : Embeds xs xs => (\lam i => i, \lam i x e => e, \lam i j e => e)
+
+\func embeds-trans {A : \Type} {xs ys zs : Array A} (E : Embeds xs ys) (F : Embeds ys zs) : Embeds xs zs
+  => (\lam i => F.1 (E.1 i), \lam i x e => F.2 (E.1 i) x (E.2 i x e), \lam i j e => E.3 i j (F.3 (E.1 i) (E.1 j) e))
+
+\func embeds-cons {A : \Type} (x : A) {xs ys : Array A} (E : Embeds xs ys) : Embeds (x :: xs) (x :: ys)
+  => (at E.1, \lam i => \case \elim i \with { | 0 => \lam z e => e | suc i => \lam z e => E.2 i z e },
+      \lam i j => \case \elim i, \elim j \with {
+        | 0, 0 => \lam e => idp
+        | 0, suc j => \lam e => absurd (suc/=0 (inv e))
+        | suc i, 0 => \lam e => absurd (suc/=0 e)
+        | suc i, suc j => \lam e => pmap suc (E.3 i j (pmap natPred e))
+      })
+  \where
+    \func at (f : Nat -> Nat) (i : Nat) : Nat \elim i
+      | 0 => 0
+      | suc i => suc (f i)
+
+\func embeds-swap {A : \Type} (x y : A) (xs : Array A) : Embeds (x :: y :: xs) (y :: x :: xs)
+  => (at, \lam i => \case \elim i \with { | 0 => \lam z e => e | 1 => \lam z e => e | suc (suc i) => \lam z e => e },
+      \lam i j e => inv (twice i) *> pmap at e *> twice j)
+  \where {
+    \func at (i : Nat) : Nat \elim i
+      | 0 => 1
+      | 1 => 0
+      | suc (suc i) => suc (suc i)
+
+    \func twice (i : Nat) : at (at i) = i \elim i
+      | 0 => idp
+      | 1 => idp
+      | suc (suc i) => idp
+  }
+
+-- | Sorting permutes.
+\func embeds-sort {A : \Type} (le : A -> A -> Bool) (xs : Array A) : \Sigma (Embeds xs (listSort le xs)) (Embeds (listSort le xs) xs) \elim xs
+  | nil => (embeds-refl nil, embeds-refl nil)
+  | x :: xs => \let | r => embeds-sort le xs | s => insert x (listSort le xs)
+               \in (embeds-trans (embeds-cons x r.1) s.1, embeds-trans s.2 (embeds-cons x r.2))
+  \where
+    \func insert {A : \Type} {le : A -> A -> Bool} (x : A) (ys : Array A) : \Sigma (Embeds (x :: ys) (listSort.sorted-insert le x ys)) (Embeds (listSort.sorted-insert le x ys) (x :: ys)) \elim ys
+      | nil => (embeds-refl (x :: nil), embeds-refl (x :: nil))
+      | y :: ys => if-cases {Array A} {\lam l => \Sigma (Embeds (x :: y :: ys) l) (Embeds l (x :: y :: ys))} (le x y)
+          (\lam _ => (embeds-refl (x :: y :: ys), embeds-refl (x :: y :: ys)))
+          (\lam _ => \let r => insert x ys \in (embeds-trans (embeds-swap x y ys) (embeds-cons y r.1), embeds-trans (embeds-cons y r.2) (embeds-swap y x ys)))
+
+\func listSort-len {A : \Type} (le : A -> A -> Bool) (xs : Array A) : DArray.len {listSort le xs} = {Nat} xs.len \elim xs
+  | nil => idp
+  | x :: xs => insert x (listSort le xs) *> pmap suc (listSort-len le xs)
+  \where
+    \func insert {A : \Type} {le : A -> A -> Bool} (x : A) (ys : Array A) : DArray.len {listSort.sorted-insert le x ys} = {Nat} suc ys.len \elim ys
+      | nil => idp
+      | y :: ys => if-cases {Array A} {\lam (l : Array A) => l.len = {Nat} suc (suc ys.len)} (le x y) (\lam _ => idp) (\lam _ => pmap suc (insert x ys))
+
+-- | A list sorted by an order `le` is ascending.
+\func sort-ascending {A : \Type} (le : A -> A -> Bool) (total : \Pi (x y : A) -> le x y = false -> le y x = true)
+  (trans : \Pi (x y z : A) -> le x y = true -> le y z = true -> le x z = true)
+  (xs : Array A) (i j : Nat) (ij : ltN i j = true) {x y : A} (e : listAt (listSort le xs) i = just x) (e' : listAt (listSort le xs) j = just y) : le x y = true
+  => at (listSort le xs) (ascending xs) i j ij e e'
+  \where {
+    \func From (x : A) (ys : Array A) : \Type => \Pi (i : Nat) (y : A) -> listAt ys i = just y -> le x y = true
+
+    \data Ascending (ys : Array A) \elim ys
+      | nil => ascending-nil
+      | y :: ys => ascending-cons (From y ys) (Ascending ys)
+
+    \func just-eq {a b : A} (e : just a = just b) : a = b => pmap (maybe a (\lam z => z)) e
+
+    \func at (ys : Array A) (S : Ascending ys) (i j : Nat) (ij : ltN i j = true) {x y : A} (e : listAt ys i = just x) (e' : listAt ys j = just y) : le x y = true \elim ys, S, i, j
+      | nil, _, i, _ => absurd (nothing/=just e)
+      | _ :: _, _, i, 0 => absurd (false/=true (inv (ltN-0-right {i}) *> ij))
+      | z :: ys, ascending-cons F S, 0, suc j => transport (\lam z => le z y = true) (just-eq e) (F j y e')
+      | z :: ys, ascending-cons F S, suc i, suc j => at ys S i j ij e e'
+
+    \func insert (x : A) (ys : Array A) (S : Ascending ys) : Ascending (listSort.sorted-insert le x ys) \elim ys, S
+      | nil, _ => ascending-cons (\lam i y e => absurd (nothing/=just e)) ascending-nil
+      | y :: ys, ascending-cons F S => if-cases {Array A} {\lam l => Ascending l} (le x y)
+          (\lam q => ascending-cons (\lam i z e => head i z e q (\lam i z e => trans x y z q (F i z e))) (ascending-cons F S))
+          (\lam q => ascending-cons (from-insert y x ys (total x y q) F) (insert x ys S))
+
+    \func from-insert (y x : A) (ys : Array A) (p : le y x = true) (F : From y ys) : From y (listSort.sorted-insert le x ys)
+      => \lam i z e => \let r => (embeds-sort.insert {A} {le} x ys).2 \in head (r.1 i) z (r.2 i z e) p F
+
+    \func head {y x : A} {ys : Array A} (i : Nat) (z : A) (e : listAt (x :: ys) i = just z) (p : le y x = true) (F : From y ys) : le y z = true \elim i
+      | 0 => transport (\lam z => le y z = true) (just-eq e) p
+      | suc i => F i z e
+
+    \func ascending (xs : Array A) : Ascending (listSort le xs) \elim xs
+      | nil => ascending-nil
+      | x :: xs => insert x (listSort le xs) (ascending xs)
+  }
+
+-- | `arr.toList()`
+\func listOfArr-len {A : \Type} (xs : Arr A) : DArray.len {listOfArr xs} = {Nat} alen xs => from 0 (alen xs)
+  \where
+    \func from (i n : Nat) : DArray.len {listOfArr.elements-from xs i n} = {Nat} n \elim n
+      | 0 => idp
+      | suc n => pmap suc (from (suc i) n)
+
+\func listOfArr-at {A : \Type} (xs : Arr A) (j : Nat) (p : ltN j (alen xs) = true) : listAt (listOfArr xs) j = just (nth xs j)
+  => from 0 (alen xs) j p *> pmap (\lam i => just (nth xs i)) (plus-0-l j)
+  \where
+    \func from (i n j : Nat) (p : ltN j n = true) : listAt (listOfArr.elements-from xs i n) j = just (nth xs (i Nat.+ j)) \elim n, j
+      | 0, j => absurd (false/=true (inv (ltN-0-right {j}) *> p))
+      | suc n, 0 => idp
+      | suc n, suc j => from (suc i) n j p *> pmap (\lam i => just (nth xs i)) (plus-suc-l i j)
+
+-- | `xs.sort()`: the element at `i` before is at `there i` after, the one at `i` after was at `back i` before, and the
+-- elements are ascending.
+\func aSort-permutes {A : \Type} (d : A) (le : A -> A -> Bool) (xs : Arr A) (fits : leN (alen xs) 4294967296 = true)
+  : \Sigma (alen (aSort d le xs) = alen xs)
+           (there : Nat -> Nat) (\Pi (i : Nat) -> ltN i (alen xs) = true -> \Sigma (ltN (there i) (alen xs) = true) (nth (aSort d le xs) (there i) = nth xs i)) (\Pi (i j : Nat) -> there i = there j -> i = j)
+           (back : Nat -> Nat) (\Pi (i : Nat) -> ltN i (alen xs) = true -> \Sigma (ltN (back i) (alen xs) = true) (nth (aSort d le xs) i = nth xs (back i))) (\Pi (i j : Nat) -> back i = back j -> i = j)
+  => \let | E => embeds-sort le (listOfArr xs)
+     \in (len, E.1.1, \lam i p => \let e => E.1.2 i (nth xs i) (listOfArr-at xs i p)
+                                 \in (transport (\lam z => ltN (E.1.1 i) z = true) len (listAt-bound (listSort le (listOfArr xs)) (E.1.1 i) e), at (E.1.1 i) e), E.1.3,
+          E.2.1, \lam i p => \let | r => listAt-in (listSort le (listOfArr xs)) i (transport (\lam z => ltN i z = true) (inv len) p)
+                                  | e => E.2.2 i r.1 r.2
+                                  | b : ltN (E.2.1 i) (alen xs) = true => transport (\lam z => ltN (E.2.1 i) z = true) (listOfArr-len xs) (listAt-bound (listOfArr xs) (E.2.1 i) e)
+                             \in (b, at i r.2 *> pmap (maybe r.1 (\lam z => z)) (inv e *> listOfArr-at xs (E.2.1 i) b)), E.2.3)
+  \where {
+    \func len : DArray.len {listSort le (listOfArr xs)} = {Nat} alen xs => listSort-len le (listOfArr xs) *> listOfArr-len xs
+
+    \func at (i : Nat) {x : A} (e : listAt (listSort le (listOfArr xs)) i = just x) : nth (aSort d le xs) i = x
+      => aOf-at d (listSort le (listOfArr xs)) i e (transport (\lam z => leN z 4294967296 = true) (inv len) fits)
+  }
+
+\func aSort-ascending {A : \Type} (d : A) (le : A -> A -> Bool) (total : \Pi (x y : A) -> le x y = false -> le y x = true)
+  (trans : \Pi (x y z : A) -> le x y = true -> le y z = true -> le x z = true)
+  (xs : Arr A) (fits : leN (alen xs) 4294967296 = true) (i j : Nat) (ij : ltN i j = true) (jn : ltN j (alen xs) = true) : le (nth (aSort d le xs) i) (nth (aSort d le xs) j) = true
+  => \let | l => listSort le (listOfArr xs)
+          | fits' : leN l.len 4294967296 = true => transport (\lam z => leN z 4294967296 = true) (inv (aSort-permutes d le xs fits).1) fits
+          | bound {k : Nat} (p : ltN k (alen xs) = true) : ltN k l.len = true => transport (\lam z => ltN k z = true) (inv (aSort-permutes d le xs fits).1) p
+          | x => listAt-in l i (bound (ltN-trans {i} {j} {alen xs} ij jn)) | y => listAt-in l j (bound jn)
+     \in transport (\lam z => le z (nth (aSort d le xs) j) = true) (inv (aOf-at d l i x.2 fits'))
+           (transport (\lam z => le x.1 z = true) (inv (aOf-at d l j y.2 fits')) (sort-ascending le total trans (listOfArr xs) i j ij x.2 y.2))

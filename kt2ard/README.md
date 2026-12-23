@@ -13,8 +13,8 @@ the index and cannot throw, and `max()`; arrays of primitive arrays, in code tha
 `map`, `forEach`, `let` and the like, and local functions. Each function is translated by its
 [effect tier](#effect-tiers). **23 of the 30 samples translate** (all but 013, 014, 024, 025, 026, 027
 and 029), and 143 of their 145 test cases are proved in Arend; the other two, 007's
-`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). Nineteen of them have
-specifications, all proved; four of the twelve that use collections have none yet. The other 7 samples stop
+`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). 21 of them have
+specifications, all proved; two of the twelve that use collections have none yet. The other 7 samples stop
 with a diagnostic naming the first thing that is missing:
 
 | Sample | Missing |
@@ -485,9 +485,13 @@ specifications are on non-negative values.
 Values stay small: the bounds of the specification (at most 100 houses of 1000, 100000 lines of
 10000, 20000 bars of 100000) keep every sum and product below 2^31, so no operation wraps.
 
-**002, 003, 010, 018, 020, 021, 022 and 028 are proved** directly from their code, with the facts of kotlin-shared's
+**001, 002, 003, 010, 011, 018, 020, 021, 022 and 028 are proved** directly from their code, with the facts of kotlin-shared's
 `Kt.CollectionLemmas` and `Kt.StringLemmas`, since goals do not cover collections yet.
 
+- **001**: `threeSum` returns every triplet of values with the sum 0 once. Sorting permutes the elements
+  (`aSort-permutes`), so it is enough to find the triplets of the sorted array. The list has those that start
+  before `i`, and those from `i` on whose other two indices are not both between `j` and `k`. A triplet that is added
+  is new, since the code skips an `i` or a `k` with the same element as the last one.
 - **002**: `groupAnagrams` returns the strings in groups: two are in the same group exactly if they are anagrams.
   The key under which a string is stored is the text of its letter counts, which tells different counts apart
   (`ints-join-inj`). The map has the strings read so far, each under its key, and its values are the groups.
@@ -497,6 +501,9 @@ Values stay small: the bounds of the specification (at most 100 houses of 1000, 
   so no `Int` wraps.
 - **010**: `wordBreak` says whether the string has a segmentation. After the step at `i`, `cache[j]` is right for all
   `j >= i`; in the loop over the words each one was tried, is still to come, or the cell is set.
+- **011**: `canFinish` says whether every course can be finished. `preReq` has the required courses that were not
+  taken yet, and the queue the courses that wait for none. If every course is taken, the order is a schedule;
+  otherwise each course that is left requires another one that is left, and following them leads to a cycle.
 - **018**: `deserialize(serialize(root))` is `root`, for every tree. `serialize` appends the tree in preorder,
   a token and a comma for each node; `split(",")` finds these tokens, since none has a comma; and
   `deserialize` takes the tokens of one tree off the queue, whatever follows them.
@@ -516,7 +523,7 @@ Values stay small: the bounds of the specification (at most 100 houses of 1000, 
 
 In 002 and 028 a bucket of the hash table can become a tree (in 028, with eleven multiples of 64). Their keys
 are strings and numbers, which are comparable, so the order is modelled for every input (`untied-put`), and
-the proofs hold for any order (`entries-listed`). 001, 011, 015 and 023 have no specification yet.
+the proofs hold for any order (`entries-listed`). 015 and 023 have no specification yet.
 
 **019 is proved** with contracts and generated goals. By state passing its code has no heap:
 `maxGain` returns the value of `best` with its result.

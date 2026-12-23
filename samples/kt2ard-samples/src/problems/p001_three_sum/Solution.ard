@@ -81,4 +81,13 @@
           \lam resList'5 =>
             pureR {\Sigma (KList (KList Int32)) (Arr Int32)} (resList'5, nums'1)
         )
+
+    -- `Solution().threeSum(nums)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    -- `result` is a pair or longer tuple: the value returned, then the array nums as the call leaves it.
+    \func threeSum-returns-in (fuel : Nat) (nums : Arr Int32) (result : \Sigma (KList (KList Int32)) (Arr Int32)) : \Type =>
+      Solution.threeSum fuel mkSolution nums = rOk result
+
+    -- `Solution().threeSum(nums)` returns `result` (given enough fuel).
+    \func threeSum-returns (nums : Arr Int32) (result : \Sigma (KList (KList Int32)) (Arr Int32)) : \Type =>
+      \Sigma (fuel : Nat) (threeSum-returns-in fuel nums result)
   }

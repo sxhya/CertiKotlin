@@ -1,0 +1,645 @@
+-- | Proof of 011's statement: `canFinish` says whether every course can be finished (Spec.ard).
+--
+-- 1. The first two loops make `postReq` and `preReq`: for each course the set of those that require it, and of those
+--    it requires (`Rel`, by one lemma about changing the set of one course, `rel-put`).
+-- 2. The `while` loop takes courses. With `D` the courses taken so far, the last one first, `preReq` has for each
+--    course the required ones that are not in `D` (`Open`), and `queue` has the courses outside `D` for which
+--    there are none (`State`). `D` grows, without repetitions, so the loop ends.
+-- 3. If in the end every set in `preReq` is empty, then every course is in `D`, each after the ones it requires:
+--    a schedule. Otherwise every course outside `D` requires another one outside `D`, since the queue is empty.
+--    Going from one to the next must repeat a course, which is a cycle (`find-cycle`).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Arrays
+\import Kt.Ring
+\import Kt.Loops
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import problems.p011_course_schedule.Solution
+\import problems.p011_course_schedule.Spec
+
+\func Not (P : \Type) : \Type => P -> Empty
+
+\func Ints : \Set0 => Array Int32
+
+\func Table : \Set0 => KMap Int32 (KSet Int32)
+
+\func Row : \Set0 => \Sigma Int32 (KSet Int32)
+
+\func in-or-not (x : Int32) (xs : Ints) : Or (InList x xs) (Not (InList x xs)) \elim xs
+  | nil => inr (\lam i => \case i \with {})
+  | y :: xs => \case ieq y x \as b, idp : ieq y x = b, in-or-not x xs \with {
+    | true, q, _ => inl (in-head (fin-eqN q))
+    | false, _, inl i => inl (in-tail i)
+    | false, q, inr n => inr (\lam i => \case i \with {
+        | in-head e => false/=true (inv q *> pmap (ieq y) (inv e) *> eqN-refl {y})
+        | in-tail i => n i
+      })
+  }
+
+\func apart {x y : Int32} (q : ieq x y = false) (e : x = y) : Empty
+  => false/=true (inv q *> pmap (ieq x) (inv e) *> eqN-refl {x})
+
+\func cons-distinct {A : \Type} {x : A} {xs : Array A} (d : Distinct (x :: xs)) : \Sigma (Not (InList x xs)) (Distinct xs) \elim d
+  | distinct-cons n d => (n, d)
+
+-- Sets and tables
+
+\func Good {V : \Type} (m : KMap Int32 V) : \Type => \Sigma (untied m = true) (UniqueKeys intKey m = true)
+
+-- | `s` is the set of the `y` with `P y`.
+\func SetOf (s : KSet Int32) (P : Int32 -> \Type) : \Type
+  => \Sigma (Good s) (\Pi (y : Int32) -> setHas intKey s y = true -> P y) (\Pi (y : Int32) -> P y -> setHas intKey s y = true)
+
+\func setof-iff {s : KSet Int32} {P Q : Int32 -> \Type} (S : SetOf s P) (to : \Pi (y : Int32) -> P y -> Q y) (from : \Pi (y : Int32) -> Q y -> P y) : SetOf s Q
+  => (S.1, \lam y h => to y (S.2 y h), \lam y q => S.3 y (from y q))
+
+\func setof-none {P : Int32 -> \Type} (n : \Pi (y : Int32) -> P y -> Empty) : SetOf linkedMap P
+  => ((idp, idp), \lam y h => absurd (false/=true h), \lam y p => absurd (n y p))
+
+\func setof-add {s : KSet Int32} {P Q : Int32 -> \Type} (S : SetOf s P) (x : Int32) (qx : Q x) (old : \Pi (y : Int32) -> P y -> Q y)
+  (split : \Pi (y : Int32) -> Q y -> Or (P y) (x = y)) : SetOf (setAdd intKey s x) Q
+  => ((untied-setAdd intKey idp s x S.1.1, unique-setAdd intKey intKey-lawful s x S.1.2),
+      \lam y h => \case ieq x y \as b, idp : ieq x y = b \with {
+        | true, q => transport Q (fin-eqN q) qx
+        | false, q => old y (S.2 y (inv (setHas-add intKey intKey-lawful s x y *> pmap (`or setHas intKey s y) q) *> h))
+      },
+      \lam y q => setHas-add intKey intKey-lawful s x y *> (\case split y q \with {
+        | inl p => pmap (ieq x y or) (S.3 y p) *> or-true
+        | inr e => pmap (`or setHas intKey s y) (transport (\lam z => ieq x z = true) e (eqN-refl {x}))
+      }))
+
+\func setof-remove {s : KSet Int32} {P Q : Int32 -> \Type} (S : SetOf s P) (x : Int32) (nx : Q x -> Empty) (from : \Pi (y : Int32) -> Q y -> P y)
+  (keep : \Pi (y : Int32) -> P y -> Not (x = y) -> Q y) : SetOf (setRemove intKey s x) Q
+  => ((untied-remove intKey s x S.1.1, unique-remove intKey intKey-lawful s x S.1.2),
+      \lam y h => \case ieq x y \as b, idp : ieq x y = b \with {
+        | true, q => absurd (false/=true (inv (setHas-remove-same intKey intKey-lawful s x S.1.2)
+                       *> transport (\lam z => setHas intKey (setRemove intKey s x) z = true) (inv (fin-eqN q)) h))
+        | false, q => keep y (S.2 y (inv (setHas-remove-other intKey intKey-lawful s x y q) *> h)) (apart q)
+      },
+      \lam y p => \case ieq x y \as b, idp : ieq x y = b \with {
+        | true, q => absurd (nx (transport Q (inv (fin-eqN q)) p))
+        | false, q => setHas-remove-other intKey intKey-lawful s x y q *> S.3 y (from y p)
+      })
+
+\func setof-empty {s : KSet Int32} {P : Int32 -> \Type} (S : SetOf s P) (e : mapIsEmpty s = true) (y : Int32) (p : P y) : Empty
+  => false/=true (inv (none s e y) *> S.3 y p)
+  \where
+    \func none (s : KSet Int32) (e : mapIsEmpty s = true) (y : Int32) : setHas intKey s y = false \elim s
+      | kmap _ _ nil => idp
+      | kmap _ _ (_ :: _) => absurd (false/=true e)
+
+\func setof-some {s : KSet Int32} {P : Int32 -> \Type} (S : SetOf s P) (e : mapIsEmpty s = false) : \Sigma (y : Int32) (P y)
+  => \let r => some s e \in (r.1, S.2 r.1 r.2)
+  \where
+    \func some (s : KSet Int32) (e : mapIsEmpty s = false) : \Sigma (y : Int32) (setHas intKey s y = true) \elim s
+      | kmap _ _ nil => absurd (false/=true (inv e))
+      | kmap _ _ (x :: es) => (entryKey x, pmap (\lam (o : Maybe (\Sigma)) => not (isNothing o))
+          (if-then {_} {_} {just (entryValue x)} {mapGet.find-entry ieq es (entryKey x)} (eqN-refl {entryKey x})))
+
+-- | `m` has for each `x` with `K x` the set of the `y` with `R x y`, and no other keys.
+\func Rel (K : Int32 -> \Type) (R : Int32 -> Int32 -> \Type) (m : Table) : \Type
+  => \Sigma (Good m) (\Pi (x : Int32) -> K x -> \Sigma (s : KSet Int32) (mapGet intKey m x = just s) (SetOf s (R x)))
+            (\Pi (x : Int32) (s : KSet Int32) -> mapGet intKey m x = just s -> K x)
+
+\func rel-iff {K : Int32 -> \Type} {R R' : Int32 -> Int32 -> \Type} {m : Table} (M : Rel K R m)
+  (to : \Pi (x y : Int32) -> R x y -> R' x y) (from : \Pi (x y : Int32) -> R' x y -> R x y) : Rel K R' m
+  => (M.1, \lam x k => \let r => M.2 x k \in (r.1, r.2, setof-iff r.3 (to x) (from x)), M.3)
+
+-- | `m[x] = s`
+\func rel-put {K K' : Int32 -> \Type} {R R' : Int32 -> Int32 -> \Type} {m : Table} (M : Rel K R m) (x : Int32) (s : KSet Int32) (S : SetOf s (R' x)) (kx : K' x)
+  (more : \Pi (z : Int32) -> K z -> K' z) (less : \Pi (z : Int32) -> Not (x = z) -> K' z -> K z)
+  (to : \Pi (z : Int32) -> Not (x = z) -> \Pi (y : Int32) -> R z y -> R' z y) (from : \Pi (z : Int32) -> Not (x = z) -> \Pi (y : Int32) -> R' z y -> R z y)
+  : Rel K' R' (mapPut intKey m x s)
+  => ((untied-put intKey idp m x s M.1.1, unique-put intKey intKey-lawful m x s M.1.2),
+      \lam z kz => \case ieq x z \as b, idp : ieq x z = b \with {
+        | true, q => (s, mapGet-put intKey intKey-lawful m x s z *> if-then q, transport (\lam z => SetOf s (R' z)) (fin-eqN q) S)
+        | false, q => \let r => M.2 z (less z (apart q) kz)
+                      \in (r.1, mapGet-put-other intKey intKey-lawful m x s z q *> r.2, setof-iff r.3 (to z (apart q)) (from z (apart q)))
+      },
+      \lam z t e => \case ieq x z \as b, idp : ieq x z = b \with {
+        | true, q => transport K' (fin-eqN q) kx
+        | false, q => more z (M.3 z t (inv (mapGet-put-other intKey intKey-lawful m x s z q) *> e))
+      })
+
+-- | What a loop over the entries of a map goes through.
+\func pairs-listed {V : \Type} (m : KMap Int32 V) (G : Good m)
+  : \Sigma (ps : Array (\Sigma Int32 V)) (mapPairs m = rOk ps) (Distinct (keys ps))
+           (\Pi (p : \Sigma Int32 V) -> InList p ps -> mapGet intKey m p.1 = just p.2)
+           (\Pi (x : Int32) (v : V) -> mapGet intKey m x = just v -> InList x (keys ps))
+  => \let | r => entries-listed intKey intKey-lawful m G.1 G.2
+          | same : keys (listMap mapPairs.pair-of r.1) = listMap entryKey r.1
+              => listMap-map {Entry Int32 V} {\Sigma Int32 V} {Int32} mapPairs.pair-of (\lam p => p.1) r.1
+                 *> listMap-ext {Entry Int32 V} {Int32} (\lam e => pmap (\lam (p : \Sigma Int32 V) => p.1) (pair-eq e)) r.1
+     \in (listMap mapPairs.pair-of r.1, pmap (\lam (z : Result (Array (Entry Int32 V))) => z >>=R \lam es => rOk (listMap mapPairs.pair-of es)) r.2,
+          transport Distinct (inv same) r.3,
+          \lam p i => \let q => map-inList mapPairs.pair-of r.1 i
+                      \in transport (\lam (p : \Sigma Int32 V) => mapGet intKey m p.1 = just p.2) (inv (pair-eq q.1) *> q.3) (r.4 q.1 q.2),
+          \lam x v g => \let q => r.5 x v g
+                        \in transport (InList x) (inv same) (transport (\lam z => InList z (listMap entryKey r.1)) q.3 (inList-map entryKey r.1 q.2)))
+  \where
+    \func pair-eq {V : \Type} (e : Entry Int32 V) : mapPairs.pair-of e = {\Sigma Int32 V} (entryKey e, entryValue e) \elim e
+      | mkEntry _ _ _ => idp
+
+\func keys {V : \Type} (ps : Array (\Sigma Int32 V)) : Ints => listMap (\lam p => p.1) ps
+
+-- | What a loop over a set goes through.
+\func set-listed {s : KSet Int32} {P : Int32 -> \Type} (S : SetOf s P)
+  : \Sigma (xs : Ints) (setList s = rOk xs) (Distinct xs) (\Pi (x : Int32) -> InList x xs -> P x) (\Pi (x : Int32) -> P x -> InList x xs)
+  => \let r => entries-listed intKey intKey-lawful s S.1.1 S.1.2
+     \in (listMap entryKey r.1, pmap (\lam (z : Result (Array (Entry Int32 (\Sigma)))) => z >>=R \lam es => rOk (listMap entryKey es)) r.2, r.3,
+          \lam x i => \let q => map-inList entryKey r.1 i
+                      \in transport P q.3 (S.2 (entryKey q.1) (pmap (\lam (o : Maybe (\Sigma)) => not (isNothing o)) (r.4 q.1 q.2))),
+          \lam x p => \let | g => present (mapGet intKey s x) (S.3 x p) | q => r.5 x () g
+                      \in transport (\lam z => InList z (listMap entryKey r.1)) q.3 (inList-map entryKey r.1 q.2))
+  \where
+    \func present (o : Maybe (\Sigma)) (h : not (isNothing o) = true) : o = just () \elim o
+      | nothing => absurd (false/=true h)
+      | just () => idp
+
+-- 1. The tables
+
+\func Below (n : Nat) (x : Int32) : \Type => ltN x n = true
+
+\func None (x y : Int32) : \Type => Empty
+
+\func rel-new {i : Int32} {m : Table} (M : Rel (Below i) None m) : Rel (Below (suc i)) None (mapPut intKey m i linkedMap)
+  => rel-put {Below i} {Below (suc i)} {None} {None} M i linkedMap (setof-none (\lam y e => e)) (ltN-suc i) (\lam z p => ltN-step {z} {i} p)
+       (\lam z ne p => \case ltN-suc-cases {z} {i} p \with {
+         | inl p => p
+         | inr e => absurd (ne (fin-eqN {4294967296} {i} {z} (transport (\lam k => eqN i k = true) (inv e) (eqN-refl {i}))))
+       })
+       (\lam z _ y e => e) (\lam z _ y e => e)
+
+\func rel-nothing : Rel (Below 0) None linkedMap
+  => ((idp, idp), \lam x p => absurd (false/=true (inv (ltN-0-right {x}) *> p)), \lam x s e => absurd (nothing/=just e))
+
+\func requires-none {ps : Arr (Arr Int32)} {a b : Int32} (r : Requires-in ps 0 a b) : Empty => false/=true (inv (ltN-0-right {r.1}) *> r.2)
+
+\func requires-old {ps : Arr (Arr Int32)} {i : Nat} {a b : Int32} (r : Requires-in ps i a b) : Requires-in ps (suc i) a b => (r.1, ltN-step r.2, r.3, r.4)
+
+\func requires-split {ps : Arr (Arr Int32)} {i : Nat} {a b : Int32} (r : Requires-in ps (suc i) a b)
+  : Or (Requires-in ps i a b) (\Sigma (nth (nth ps i) 0 = a) (nth (nth ps i) 1 = b))
+  => \case ltN-suc-cases {r.1} {i} r.2 \with {
+       | inl p => inl (r.1, p, r.3, r.4)
+       | inr e => inr (transport (\lam z => nth (nth ps z) 0 = a) e r.3, transport (\lam z => nth (nth ps z) 1 = b) e r.4)
+     }
+
+\func Requiring (ps : Arr (Arr Int32)) (i : Nat) (x y : Int32) : \Type => Requires-in ps i y x
+
+-- | `postReq[b]!!.add(a)` and `preReq[a]!!.add(b)` for the pair `[a, b]` with the number `i`
+\func post-next {ps : Arr (Arr Int32)} {n i : Nat} {m : Table} (M : Rel (Below n) (Requiring ps i) m) (b-n : Below n (nth (nth ps i) 1))
+  {s : KSet Int32} (S : SetOf s (Requiring ps i (nth (nth ps i) 1)))
+  : Rel (Below n) (Requiring ps (suc i)) (mapPut intKey m (nth (nth ps i) 1) (setAdd intKey s (nth (nth ps i) 0)))
+  => \let | a => nth (nth ps i) 0 | b => nth (nth ps i) 1
+     \in rel-put {Below n} {Below n} {Requiring ps i} {Requiring ps (suc i)} M b (setAdd intKey s a)
+           (setof-add {s} {Requiring ps i b} {Requiring ps (suc i) b} S a (i, ltN-suc i, idp, idp) (\lam y r => requires-old r)
+             (\lam y r => \case requires-split r \with { | inl r => inl r | inr e => inr e.1 }))
+           b-n (\lam z k => k) (\lam z _ k => k) (\lam z _ y r => requires-old r)
+           (\lam z ne y r => \case requires-split r \with { | inl r => r | inr e => absurd (ne e.2) })
+
+\func pre-next {ps : Arr (Arr Int32)} {n i : Nat} {m : Table} (M : Rel (Below n) (Requires-in ps i) m) (a-n : Below n (nth (nth ps i) 0))
+  {s : KSet Int32} (S : SetOf s (Requires-in ps i (nth (nth ps i) 0)))
+  : Rel (Below n) (Requires-in ps (suc i)) (mapPut intKey m (nth (nth ps i) 0) (setAdd intKey s (nth (nth ps i) 1)))
+  => \let | a => nth (nth ps i) 0 | b => nth (nth ps i) 1
+     \in rel-put {Below n} {Below n} {Requires-in ps i} {Requires-in ps (suc i)} M a (setAdd intKey s b)
+           (setof-add {s} {Requires-in ps i a} {Requires-in ps (suc i) a} S b (i, ltN-suc i, idp, idp) (\lam y r => requires-old r)
+             (\lam y r => \case requires-split r \with { | inl r => inl r | inr e => inr e.2 }))
+           a-n (\lam z k => k) (\lam z _ k => k) (\lam z _ y r => requires-old r)
+           (\lam z ne y r => \case requires-split r \with { | inl r => r | inr e => absurd (ne e.1) })
+
+-- The first queue
+
+-- | `preReq.filter { it.value.isEmpty() }`, with the entries `rows` still to come.
+\func Filtered (pre : Table) (rows : Array Row) (m : Table) : \Type
+  => \Sigma (Good m)
+            (\Pi (x : Int32) (s : KSet Int32) -> mapGet intKey m x = just s -> \Sigma (mapGet intKey pre x = just s) (mapIsEmpty s = true))
+            (\Pi (x : Int32) (s : KSet Int32) -> mapGet intKey pre x = just s -> mapIsEmpty s = true -> Or (InList x (keys rows)) (\Sigma (t : KSet Int32) (mapGet intKey m x = just t)))
+            (\Pi (p : Row) -> InList p rows -> mapGet intKey pre p.1 = just p.2)
+
+\func filtered-in {pre : Table} {p : Row} {rows : Array Row} {m : Table} (F : Filtered pre (p :: rows) m) (e : mapIsEmpty p.2 = true) : Filtered pre rows (mapPut intKey m p.1 p.2)
+  => ((untied-put intKey idp m p.1 p.2 F.1.1, unique-put intKey intKey-lawful m p.1 p.2 F.1.2),
+      \lam x s g => \case ieq p.1 x \as b, idp : ieq p.1 x = b \with {
+        | true, q => \let same : just p.2 = just s => inv (mapGet-put intKey intKey-lawful m p.1 p.2 x *> if-then q) *> g
+                     \in (transport (\lam z => mapGet intKey pre z = just s) (fin-eqN q) (F.4 p (in-head idp) *> same),
+                          transport (\lam (o : Maybe (KSet Int32)) => maybe true (\lam t => mapIsEmpty t) o = true) same e)
+        | false, q => F.2 x s (inv (mapGet-put-other intKey intKey-lawful m p.1 p.2 x q) *> g)
+      },
+      \lam x s g h => \case ieq p.1 x \as b, idp : ieq p.1 x = b \with {
+        | true, q => inr (p.2, mapGet-put intKey intKey-lawful m p.1 p.2 x *> if-then q)
+        | false, q => \case F.3 x s g h \with {
+          | inl (in-head e) => absurd (apart q e)
+          | inl (in-tail i) => inl i
+          | inr t => inr (t.1, mapGet-put-other intKey intKey-lawful m p.1 p.2 x q *> t.2)
+        }
+      },
+      \lam r i => F.4 r (in-tail i))
+
+\func filtered-out {pre : Table} {p : Row} {rows : Array Row} {m : Table} (F : Filtered pre (p :: rows) m) (e : mapIsEmpty p.2 = false) : Filtered pre rows m
+  => (F.1, F.2,
+      \lam x s g h => \case F.3 x s g h \with {
+        | inl (in-head q) =>
+            \let same : just p.2 = just s => inv (F.4 p (in-head idp)) *> transport (\lam z => mapGet intKey pre z = just s) (inv q) g
+            \in absurd (false/=true (inv e *> transport (\lam (o : Maybe (KSet Int32)) => maybe true (\lam t => mapIsEmpty t) o = true) (inv same) h))
+        | inl (in-tail i) => inl i
+        | inr t => inr t
+      },
+      \lam r i => F.4 r (in-tail i))
+
+\func move-one {A : \Type} (xs : Array A) (y : A) (ys : Array A) : listAddAll (listAdd xs y) ys = listAddAll xs (y :: ys)
+  => pmap (\lam (l : Array A) => listAddAll l ys) (listAdd-append xs y) *> listAddAll-assoc xs (y :: nil) ys
+
+-- 2. Taking the courses
+
+\func Open (ps : Arr (Arr Int32)) (D : Ints) (x y : Int32) : \Type => \Sigma (Requires ps x y) (Not (InList y D))
+
+\func Free (ps : Arr (Arr Int32)) (D : Ints) (x : Int32) : \Type => \Pi (y : Int32) -> Open ps D x y -> Empty
+
+-- | Each course in `D` was taken after those it requires, which are further on in the list.
+\func Ordered (ps : Arr (Arr Int32)) (D : Ints) : \Set0 \elim D
+  | nil => \Sigma
+  | x :: D => \Sigma (\Pi (y : Int32) -> Requires ps x y -> InList y D) (Ordered ps D)
+
+\func ordered-in {ps : Arr (Arr Int32)} {D : Ints} (O : Ordered ps D) {x y : Int32} (i : InList x D) (r : Requires ps x y) : InList y D \elim D, i
+  | d :: D, in-head e => in-tail (O.1 y (transport (\lam z => Requires ps z y) (inv e) r))
+  | d :: D, in-tail i => in-tail (ordered-in O.2 i r)
+
+\func State (ps : Arr (Arr Int32)) (n : Nat) (D queue : Ints) (pre : Table) : \Type
+  => \Sigma (Rel (Below n) (Open ps D) pre) (Distinct queue) (Distinct D) (Ordered ps D) (\Pi (x : Int32) -> InList x D -> Below n x)
+            (\Pi (x : Int32) -> InList x queue -> \Sigma (Below n x) (Not (InList x D)) (Free ps D x))
+            (\Pi (x : Int32) -> Below n x -> Not (InList x D) -> Free ps D x -> InList x queue)
+
+-- | While `preReq[it]!!.remove(c)` runs for the courses that require `c`, with `xs` still to come.
+\func Open' (ps : Arr (Arr Int32)) (D : Ints) (c : Int32) (xs : Ints) (x y : Int32) : \Type
+  => \Sigma (Requires ps x y) (Not (InList y D)) (y = c -> InList x xs)
+
+\func Removing (ps : Arr (Arr Int32)) (n : Nat) (D : Ints) (c : Int32) (xs : Ints) (pre : Table) (list : Ints) : \Type
+  => \Sigma (Rel (Below n) (Open' ps D c xs) pre) (Distinct xs) (\Pi (x : Int32) -> InList x xs -> Requires ps x c)
+            (Distinct list) (\Pi (x : Int32) -> InList x list -> \Sigma (Requires ps x c) (Not (InList x xs)) (Free ps (c :: D) x))
+            (\Pi (x : Int32) -> Requires ps x c -> Not (InList x xs) -> Free ps (c :: D) x -> InList x list)
+
+\func removed {ps : Arr (Arr Int32)} {n : Nat} {D : Ints} {c x : Int32} {xs : Ints} {pre : Table} {list : Ints} (J : Removing ps n D c (x :: xs) pre list)
+  (x-n : Below n x) {s : KSet Int32} (S : SetOf s (Open' ps D c (x :: xs) x))
+  : \Sigma (SetOf (setRemove intKey s c) (Open' ps D c xs x)) (Rel (Below n) (Open' ps D c xs) (mapPut intKey pre x (setRemove intKey s c)))
+  => \let | d => cons-distinct J.2
+          | S' : SetOf (setRemove intKey s c) (Open' ps D c xs x)
+              => setof-remove {s} {Open' ps D c (x :: xs) x} {Open' ps D c xs x} S c (\lam o => d.1 (o.3 idp)) (\lam y o => (o.1, o.2, \lam e => in-tail (o.3 e)))
+                   (\lam y o ne => (o.1, o.2, \lam e => absurd (ne (inv e))))
+     \in (S', rel-put {Below n} {Below n} {Open' ps D c (x :: xs)} {Open' ps D c xs} J.1 x (setRemove intKey s c) S' x-n (\lam z k => k) (\lam z _ k => k)
+                (\lam z ne y o => (o.1, o.2, \lam e => \case o.3 e \with { | in-head e => absurd (ne e) | in-tail i => i }))
+                (\lam z ne y o => (o.1, o.2, \lam e => in-tail (o.3 e))))
+
+-- | `x` has no required course left, and is one more for the queue.
+\func removing-free {ps : Arr (Arr Int32)} {n : Nat} {D : Ints} {c x : Int32} {xs : Ints} {pre pre' : Table} {list : Ints} (J : Removing ps n D c (x :: xs) pre list)
+  {s : KSet Int32} (S : SetOf s (Open' ps D c xs x)) (M : Rel (Below n) (Open' ps D c xs) pre') (e : mapIsEmpty s = true) : Removing ps n D c xs pre' (listAdd list x)
+  => \let d => cons-distinct J.2
+     \in (M, d.2, \lam z i => J.3 z (in-tail i), distinct-add list x J.4 (\lam i => (J.5 x i).2 (in-head idp)),
+          \lam z i => \case inList-add list x i \with {
+            | inl i => \let r => J.5 z i \in (r.1, \lam j => r.2 (in-tail j), r.3)
+            | inr q => transport (\lam z => \Sigma (Requires ps z c) (Not (InList z xs)) (Free ps (c :: D) z)) q
+                         (J.3 x (in-head idp), d.1, \lam y o => setof-empty S e y (o.1, \lam i => o.2 (in-tail i), \lam e => absurd (o.2 (in-head (inv e)))))
+          },
+          \lam z r nz f => \case ieq x z \as b, idp : ieq x z = b \with {
+            | true, q => transport (\lam z => InList z (listAdd list x)) (fin-eqN q) (inList-add-new list x)
+            | false, q => inList-add-old list x (J.6 z r (\lam i => \case i \with { | in-head e => apart q e | in-tail i => nz i }) f)
+          })
+
+\func removing-open {ps : Arr (Arr Int32)} {n : Nat} {D : Ints} {c x : Int32} {xs : Ints} {pre pre' : Table} {list : Ints} (J : Removing ps n D c (x :: xs) pre list)
+  {s : KSet Int32} (S : SetOf s (Open' ps D c xs x)) (M : Rel (Below n) (Open' ps D c xs) pre') (e : mapIsEmpty s = false) : Removing ps n D c xs pre' list
+  => \let | d => cons-distinct J.2
+          | y => setof-some S e
+          | not-free (f : Free ps (c :: D) x) : Empty => f y.1 (y.2.1, \lam i => \case i \with { | in-head e => d.1 (y.2.3 (inv e)) | in-tail i => y.2.2 i })
+     \in (M, d.2, \lam z i => J.3 z (in-tail i), J.4, \lam z i => \let r => J.5 z i \in (r.1, \lam j => r.2 (in-tail j), r.3),
+          \lam z r nz f => J.6 z r (\lam i => \case i \with { | in-head e => not-free (transport (Free ps (c :: D)) (inv e) f) | in-tail i => nz i }) f)
+
+-- | The state after `c` was taken.
+\func state-next {ps : Arr (Arr Int32)} {n : Nat} {D queue : Ints} {c : Int32} {pre pre' : Table} {list : Ints} (T : State ps n D (c :: queue) pre)
+  {children : KSet Int32} (C : SetOf children (\lam x => Requires ps x c)) (bound : \Pi (a b : Int32) -> Requires ps a b -> \Sigma (Below n a) (Below n b))
+  (J : Removing ps n D c nil pre' list) : State ps n (c :: D) (listAddAll queue list) pre'
+  => \let | c-ok => T.6 c (in-head idp) | d => cons-distinct T.2
+          | taken (y : Int32) (r : Requires ps c y) : InList y D => \case in-or-not y D \with { | inl i => i | inr k => absurd (c-ok.3 y (r, k)) }
+          | O : Ordered ps (c :: D) => (taken, T.4)
+     \in (rel-iff {Below n} {Open' ps D c nil} {Open ps (c :: D)} J.1 (\lam x y o => (o.1, \lam i => \case i \with { | in-head e => \case o.3 (inv e) \with {} | in-tail i => o.2 i }))
+                      (\lam x y o => (o.1, \lam i => o.2 (in-tail i), \lam e => absurd (o.2 (in-head (inv e))))),
+          distinct-addAll queue list d.2 J.4 (\lam x i j => (T.6 x (in-tail i)).3 c ((J.5 x j).1, c-ok.2)),
+          distinct-cons c-ok.2 T.3, O,
+          \lam x i => \case i \with { | in-head e => transport (Below n) e c-ok.1 | in-tail i => T.5 x i },
+          \lam x i => \case inList-cases queue list i \with {
+            | inl i => \let r => T.6 x (in-tail i)
+                       \in (r.1, \lam j => \case j \with { | in-head e => d.1 (transport (\lam z => InList z queue) (inv e) i) | in-tail j => r.2 j },
+                            \lam y o => r.3 y (o.1, \lam j => o.2 (in-tail j)))
+            | inr i => \let r => J.5 x i
+                       \in ((bound x c r.1).1, \lam j => \case j \with {
+                              | in-head e => c-ok.2 (taken c (transport (\lam z => Requires ps z c) (inv e) r.1))
+                              | in-tail j => c-ok.2 (ordered-in T.4 j r.1)
+                            }, r.3)
+          },
+          \lam x x-n nx f => \case setHas intKey children x \as b, idp : setHas intKey children x = b \with {
+            | true, q => inList-right queue list (J.6 x (C.2 x q) (\lam i => \case i \with {}) f)
+            | false, q => \case T.7 x x-n (\lam i => nx (in-tail i)) (\lam y o => f y (o.1, \lam i => \case i \with {
+                | in-head e => false/=true (inv q *> C.3 x (transport (Requires ps x) (inv e) o.1))
+                | in-tail i => o.2 i
+              })) \with {
+              | in-head e => absurd (nx (in-head e))
+              | in-tail i => inList-left queue list i
+            }
+          })
+
+-- There are at most `n` courses
+
+\func numbers (n : Nat) : \Sigma (xs : Ints) (xs.len = {Nat} n) (\Pi (x : Int32) -> Below n x -> InList x xs) \elim n
+  | 0 => (nil, idp, \lam x p => absurd (false/=true (inv (ltN-0-right {x}) *> p)))
+  | suc n => \let r => numbers n
+             \in (mod32 n :: r.1, pmap suc r.2, \lam x p => \case ltN-suc-cases {x} {n} p \with {
+                   | inl p => in-tail (r.3 x p)
+                   | inr e => in-head (pmap mod32 (inv e) *> fin-eqN {4294967296} {mod32 x} {x}
+                       (transport (\lam (z : Nat) => eqN z x = true) (inv (mod32-small {x} (fin-lt x))) (eqN-refl {x})))
+                 })
+
+\func at-most {n : Nat} {xs : Ints} (d : Distinct xs) (b : \Pi (x : Int32) -> InList x xs -> Below n x) : leN xs.len n = true
+  => \let r => numbers n \in transport (\lam z => leN xs.len z = true) r.2 (distinct-len xs r.1 d (\lam x i => r.3 x (b x i)))
+
+-- 3. The answer
+
+-- | The number of courses taken before `x`.
+\func time (D : Ints) (x : Int32) : Nat \elim D
+  | nil => 0
+  | d :: D => if (ieq d x) D.len (time D x)
+
+\func time-bound {D : Ints} {x : Int32} (i : InList x D) : ltN (time D x) D.len = true \elim D, i
+  | d :: D, i => \case ieq d x \as b, idp : ieq d x = b \return ltN (if b D.len (time D x)) (suc D.len) = true \with {
+    | true, _ => ltN-suc D.len
+    | false, q => \case i \with { | in-head e => absurd (apart q e) | in-tail i => ltN-step (time-bound i) }
+  }
+
+\func time-tail {d : Int32} {D : Ints} (n : Not (InList d D)) {x : Int32} (i : InList x D) : time (d :: D) x = time D x
+  => \case ieq d x \as b, idp : ieq d x = b \with {
+       | true, q => absurd (n (transport (\lam z => InList z D) (inv (fin-eqN q)) i))
+       | false, q => if-else q
+     }
+
+\func time-head {d x : Int32} {D : Ints} (e : d = x) : time (d :: D) x = {Nat} D.len
+  => if-then (transport (\lam z => ieq d z = true) e (eqN-refl {d}))
+
+\func time-before {ps : Arr (Arr Int32)} {D : Ints} (d : Distinct D) (O : Ordered ps D) {a b : Int32} (i : InList a D) (r : Requires ps a b) : ltN (time D b) (time D a) = true \elim D, i
+  | z :: D, in-head e =>
+      \let | n => (cons-distinct d).1 | j => O.1 b (transport (\lam z => Requires ps z b) (inv e) r)
+      \in transport (\lam k => ltN k (time (z :: D) a) = true) (inv (time-tail n j)) (transport (\lam k => ltN (time D b) k = true) (inv (time-head e)) (time-bound j))
+  | z :: D, in-tail i =>
+      \let n => cons-distinct d
+      \in transport (\lam k => ltN k (time (z :: D) a) = true) (inv (time-tail n.1 (ordered-in O.2 i r)))
+            (transport (\lam k => ltN (time D b) k = true) (inv (time-tail n.1 i)) (time-before n.2 O.2 i r))
+
+\func time-same {D : Ints} (d : Distinct D) {a b : Int32} (i : InList a D) (j : InList b D) (e : time D a = time D b) : a = b \elim D, i, j
+  | z :: D, in-head p, in-head q => inv p *> q
+  | z :: D, in-head p, in-tail j => absurd (false/=true (inv (ltN-irrefl {D.len})
+      *> transport (\lam k => ltN k D.len = true) (inv (time-tail (cons-distinct d).1 j) *> inv e *> time-head p) (time-bound j)))
+  | z :: D, in-tail i, in-head q => absurd (false/=true (inv (ltN-irrefl {D.len})
+      *> transport (\lam k => ltN k D.len = true) (inv (time-tail (cons-distinct d).1 i) *> e *> time-head q) (time-bound i)))
+  | z :: D, in-tail i, in-tail j => \let n => cons-distinct d \in time-same n.2 i j (inv (time-tail n.1 i) *> e *> time-tail n.1 j)
+
+\func before-time {n : Int32} {ps : Arr (Arr Int32)} (S : Schedule n ps) {c a : Int32} (b : Before ps c a) : ltN (S.1 c) (S.1 a) = true \elim b
+  | directly r => S.3 a c r
+  | through b r w => ltN-trans {S.1 c} {S.1 b} {S.1 a} (before-time S w) (S.3 a b r)
+
+\func answer-true {n : Int32} {ps : Arr (Arr Int32)} (bound : \Pi (a b : Int32) -> Requires ps a b -> \Sigma (Below n a) (Below n b))
+  {D : Ints} {pre : Table} (T : State ps n D nil pre) (all : \Pi (x : Int32) -> Below n x -> Free ps D x) : Answer n ps true
+  => \let | taken (x : Int32) (p : Below n x) : InList x D => \case in-or-not x D \with { | inl i => i | inr k => \case T.7 x p k (all x p) \with {} }
+          | S : Schedule n ps => (time D, \lam a b pa pb e => time-same T.3 (taken a pa) (taken b pb) e, \lam a b r => time-before T.3 T.4 (taken a (bound a b r).1) r)
+     \in (\lam _ => S, \lam _ c => false/=true (inv (ltN-irrefl {S.1 c.1}) *> before-time S c.2), \lam e => absurd (false/=true (inv e)))
+
+\func before-snoc {ps : Arr (Arr Int32)} {c a y : Int32} (b : Before ps c a) (r : Requires ps c y) : Before ps y a \elim b
+  | directly q => through c q (directly r)
+  | through b q w => through b q (before-snoc w r)
+
+-- | From a course that requires a next one, and so on, to one that was there before. The courses in `path` lead to `x`.
+\func find-cycle {ps : Arr (Arr Int32)} {n : Nat} {Stuck : Int32 -> \Type} (below : \Pi (x : Int32) -> Stuck x -> Below n x)
+  (next : \Pi (x : Int32) -> Stuck x -> \Sigma (y : Int32) (Requires ps x y) (Stuck y))
+  (f : Nat) (path : Ints) (enough : leN (suc n) (path.len Nat.+ f) = true) (d : Distinct path) (in-n : \Pi (z : Int32) -> InList z path -> Below n z)
+  (x : Int32) (S : Stuck x) (reach : \Pi (z : Int32) -> InList z path -> Or (z = x) (Before ps x z)) : Cycle ps \elim f
+  | 0 => absurd (false/=true (inv (ltN-irrefl {n}) *> leN-to-ltN (leN-trans {suc n} {path.len} {n} enough (at-most d in-n))))
+  | suc f =>
+      \let | y => next x S
+           | to-y (z : Int32) (i : InList z path) : Before ps y.1 z => \case reach z i \with {
+               | inl e => directly (transport (\lam z => Requires ps z y.1) (inv e) y.2)
+               | inr b => before-snoc b y.2
+             }
+      \in \case in-or-not y.1 path \with {
+        | inl i => (y.1, to-y y.1 i)
+        | inr k => find-cycle below next f (y.1 :: path) (transport (\lam z => leN (suc n) z = true) (inv (plus-suc-l path.len f)) enough) (distinct-cons k d)
+            (\lam z i => \case i \with { | in-head e => transport (Below n) e (below y.1 y.3) | in-tail i => in-n z i })
+            y.1 y.3 (\lam z i => \case i \with { | in-head e => inl (inv e) | in-tail i => inr (to-y z i) })
+      }
+
+\func answer-false {n : Int32} {ps : Arr (Arr Int32)} (bound : \Pi (a b : Int32) -> Requires ps a b -> \Sigma (Below n a) (Below n b))
+  {D : Ints} {pre : Table} (T : State ps n D nil pre) {x y : Int32} (o : Open ps D x y) : Answer n ps false
+  => \let next (z : Int32) (S : \Sigma (Below n z) (Not (InList z D))) : \Sigma (y : Int32) (Requires ps z y) (\Sigma (Below n y) (Not (InList y D)))
+            => \let r => T.1.2 z S.1
+               \in \case mapIsEmpty r.1 \as b, idp : mapIsEmpty r.1 = b \with {
+                 | true, q => \case T.7 z S.1 S.2 (\lam y o => setof-empty r.3 q y o) \with {}
+                 | false, q => \let y => setof-some r.3 q \in (y.1, y.2.1, ((bound z y.1 y.2.1).2, y.2.2))
+               }
+     \in (\lam e => absurd (false/=true e), \lam e => absurd (false/=true e),
+          \lam _ => find-cycle {ps} {n} {\lam z => \Sigma (Below n z) (Not (InList z D))} (\lam z S => S.1) next (suc n) nil
+            (transport (\lam z => leN (suc n) z = true) (inv (plus-0-l (suc n))) (leN-refl {suc n})) distinct-nil (\lam z i => \case i \with {})
+            y ((bound x y o.1).2, o.2) (\lam z i => \case i \with {}))
+
+-- 4. The code
+
+-- | `loopR-returns` for an invariant that says itself how many iterations are left at most (`I n s`), since here
+-- that depends on the courses taken, which the program does not keep.
+\func loopR-counted {S R : \Type} (I : Nat -> S -> \Type) (P : R -> \Type) {body : S -> (S -> Result R) -> Result R}
+  (step : \Pi (n : Nat) (s : S) (again : S -> Result R) -> I n s
+    -> (\Pi (n' : Nat) (s' : S) -> I n' s' -> ltN n' n = true -> Returns P (again s')) -> Returns P (body s again))
+  (fuel : Nat) (n : Nat) (s : S) (start : I n s) (enough : ltN n fuel = true) : Returns P (loopR fuel s body) \elim fuel
+  | 0 => absurd (false/=true (inv (ltN-0-right {n}) *> enough))
+  | suc f => step n s (\lam s' => loopR f s' body) start (\lam n' s' next dec => loopR-counted I P step f n' s' next (ltN-below dec enough))
+
+\func list-cases {A : \Type} (xs : Array A) (e : not (listIsEmpty xs) = true) : \Sigma (x : A) (ys : Array A) (xs = x :: ys) \elim xs
+  | nil => absurd (false/=true e)
+  | x :: ys => (x, ys, idp)
+
+\func list-none {A : \Type} (xs : Array A) (e : not (listIsEmpty xs) = false) : xs = nil \elim xs
+  | nil => idp
+  | x :: ys => absurd (false/=true (inv e))
+
+-- | The `while` loop, which takes a course from the queue as long as there is one, and the code after it.
+\sfunc loop (fuel : Nat) (n : Int32) (ps : Arr (Arr Int32)) (bound : \Pi (a b : Int32) -> Requires ps a b -> \Sigma (Below n a) (Below n b))
+  (post : Table) (Post : Rel (Below n) (Requiring ps (alen ps)) post) (queue : Ints) (pre : Table) (start : State ps n nil queue pre) (n-fuel : ltN n fuel = true)
+  : Returns {Bool} (Answer n ps) (loopR {\Sigma Ints Table} {Bool} fuel (queue, pre) (\lam s again =>
+      if (not (listIsEmpty s.1))
+        (listGet s.1 0 >>=R \lam c => notNullR (mapGet intKey post c) >>=R \lam children => setList children >>=R \lam xs =>
+          forElementsR {\Sigma Table Ints} {Bool} {Int32} xs (s.2, nil)
+            (\lam x t again' => notNullR (mapGet intKey t.1 x) >>=R \lam set =>
+              notNullR (mapGet intKey (mapPut intKey t.1 x (setRemove intKey set c)) x) >>=R \lam set' =>
+              if (mapIsEmpty set') (again' (mapPut intKey t.1 x (setRemove intKey set c), listAdd t.2 x)) (again' (mapPut intKey t.1 x (setRemove intKey set c), t.2)))
+            (\lam t => forElementsR {Ints} {Bool} {Int32} t.2 (listDropAt s.1 0) (\lam x q again' => again' (listAdd q x)) (\lam q => again (q, t.1))))
+        (mapPairs s.2 >>=R \lam rows => forElementsR {Bool} {Bool} {Row} rows true
+          (\lam p found again' => if (not (mapIsEmpty p.2)) (pureR {Bool} false) (again' found)) (\lam found => pureR {Bool} found))))
+  => \let P => Answer n ps
+     \in loopR-counted {\Sigma Ints Table} {Bool} (\lam k s => \Sigma (D : Ints) (k = natSub n D.len) (State ps n D s.1 s.2)) P
+          (\lam k s again J next => returns-if {_} {P}
+            (\lam more =>
+              \let | D => J.1
+                   | q => list-cases s.1 more
+                   | c => q.1
+                   | T : State ps n D (c :: q.2) s.2 => transport (\lam z => State ps n D z s.2) q.3 J.3
+                   | rest : listDropAt s.1 0 = q.2 => pmap (\lam (z : Ints) => listDropAt z 0) q.3
+                   | children => Post.2 c (T.6 c (in-head idp)).1
+                   | xs => set-listed children.3
+              \in returns-bind {_} {_} {P} (listGet-ok {Int32} {s.1} {0} {c} (pmap (\lam (z : Ints) => listAt z 0) q.3))
+                 (returns-bind {_} {_} {P} (pmap notNullR children.2)
+                 (returns-bind {_} {_} {P} xs.2
+                 (forElementsR-returns {\Sigma Table Ints} {Bool} {Int32} (\lam xs t => Removing ps n D c xs t.1 t.2) P
+                   (\lam x xs t again' R next' =>
+                     \let | x-n => (bound x c (R.3 x (in-head idp))).1
+                          | set => R.1.2 x x-n
+                          | r => removed R x-n set.3
+                          | t' => mapPut intKey t.1 x (setRemove intKey set.1 c)
+                     \in returns-bind {_} {_} {P} (pmap notNullR set.2)
+                        (returns-bind {_} {_} {P} (pmap notNullR (mapGet-put-same intKey intKey-lawful t.1 x (setRemove intKey set.1 c)))
+                        (returns-if {_} {P} (\lam e => next' (t', listAdd t.2 x) (removing-free R r.1 r.2 e)) (\lam e => next' (t', t.2) (removing-open R r.1 r.2 e)))))
+                   (\lam t R => forElementsR-returns {Ints} {Bool} {Int32} (\lam ys queue => listAddAll queue ys = listAddAll q.2 t.2) P
+                     (\lam y ys queue again' e next' => next' (listAdd queue y) (move-one queue y ys *> e))
+                     (\lam queue e =>
+                       \let | T' => state-next T children.3 bound R
+                            | fits : ltN D.len n = true => leN-to-ltN {D.len} {n} (at-most T'.3 T'.5)
+                       \in next (natSub n (suc D.len)) (queue, t.1)
+                            (c :: D, idp, transport (\lam z => State ps n (c :: D) z t.1) (inv e *> listAddAll-nil queue) T')
+                            (transport (\lam z => ltN (natSub n (suc D.len)) z = true) (inv J.2) (natSub-suc-ltN {n} {D.len} fits)))
+                     t.2 (listDropAt s.1 0) (pmap (\lam (z : Ints) => listAddAll z t.2) rest))
+                   xs.1 (s.2, nil)
+                   (rel-iff T.1 (\lam x y o => (o.1, o.2, \lam e => xs.5 x (transport (Requires ps x) e o.1))) (\lam x y o => (o.1, o.2)),
+                    xs.3, xs.4, distinct-nil, \lam x i => \case i \with {}, \lam x r ni _ => absurd (ni (xs.5 x r)))))))
+            (\lam none =>
+              \let | T : State ps n J.1 nil s.2 => transport (\lam z => State ps n J.1 z s.2) (list-none s.1 none) J.3
+                   | rows => pairs-listed s.2 T.1.1
+                   | set (p : Row) (g : mapGet intKey s.2 p.1 = just p.2) : SetOf p.2 (Open ps J.1 p.1)
+                       => \let r => T.1.2 p.1 (T.1.3 p.1 p.2 g)
+                          \in transport (\lam (o : Maybe (KSet Int32)) => SetOf (maybe r.1 (\lam z => z) o) (Open ps J.1 p.1)) (inv r.2 *> g) r.3
+              \in returns-bind {_} {_} {P} rows.2
+                 (forElementsR-returns {Bool} {Bool} {Row}
+                   (\lam ps' found => \Sigma (found = true) (\Pi (x : Int32) -> Below n x -> Or (InList x (keys ps')) (Free ps J.1 x)) (\Pi (p : Row) -> InList p ps' -> mapGet intKey s.2 p.1 = just p.2)) P
+                   (\lam p ps' found again' K next' =>
+                     \let S => set p (K.3 p (in-head idp))
+                     \in returns-if {_} {P}
+                       (\lam e => returns-pure {Bool} {P} {false} (answer-false bound T (setof-some S (not-true e)).2))
+                       (\lam e => next' found (K.1,
+                          \lam x x-n => \case K.2 x x-n \with {
+                            | inl (in-head q) => inr (transport (Free ps J.1) q (setof-empty S (not-false e)))
+                            | inl (in-tail i) => inl i
+                            | inr f => inr f
+                          },
+                          \lam r i => K.3 r (in-tail i))))
+                   (\lam found K => returns-pure {Bool} {P} {found} (transport P (inv K.1)
+                      (answer-true bound T (\lam x x-n => \case K.2 x x-n \with { | inl i => \case i \with {} | inr f => f }))))
+                   rows.1 true (idp, \lam x x-n => inl (rows.5 x (T.1.2 x x-n).1 (T.1.2 x x-n).2), rows.4))))
+          fuel n (queue, pre) (nil, inv (natSub-0 {n}), start) n-fuel
+
+\func Two : \Set0 => \Sigma Table Table
+
+\sfunc code-ok (fuel : Nat) (n : Int32) (ps : Arr (Arr Int32)) (I : Input n ps) (n-fuel : ltN n fuel = true) (m-fuel : ltN (alen ps) fuel = true)
+  : Returns {Bool} (Answer n ps) (Solution.canFinish (suc fuel) mkSolution n ps)
+  => \let | N => between-pos {2000} {n} I.1
+          | hi : isNeg n = false => N.1
+          | size : aSize ps = {Nat} alen ps => aSize-small {_} {ps} (leN-ltN-trans {alen ps} {5000} {4294967296} I.2 idp)
+          | size-hi : isNeg (aSize ps) = false => small-of-le {aSize ps} {5000} (transport (\lam (z : Nat) => leN z 5000 = true) (inv size) I.2) idp
+          | left-le (h : Int32) (h-f : ltN h fuel = true) : ltN (until-left h 0 (ilt 0 h)) fuel = true
+              => leN-ltN-trans {until-left h 0 (ilt 0 h)} {h} {fuel}
+                   (if-cases {Nat} {\lam z => leN z h = true} (ilt 0 h) {natSub h 0} {0} (\lam _ => natSub-le {h} {0}) (\lam _ => leN-0 {h})) h-f
+          | bound (a b : Int32) (r : Requires ps a b) : \Sigma (Below n a) (Below n b)
+              => \let q => I.4 r.1 r.2 \in (transport (Below n) r.3 q.1, transport (Below n) r.4 q.2)
+          | P => Answer n ps
+     \in forR-returns {Two} {Bool} (\lam i more s => \Sigma (UntilAt 0 n i more = true) (Rel (Below i) None s.1) (Rel (Below i) None s.2)) P
+          (\lam i more => until-left n i more) {isub n 1} {1}
+          (\lam i s again J next =>
+            \let v : iadd i 1 = {Nat} suc i => until-value {0} {n} hi J.1
+            \in next (mapPut intKey s.1 i linkedMap, mapPut intKey s.2 i linkedMap)
+              (until-next {0} {n} hi J.1,
+               transport (\lam (z : Nat) => Rel (Below z) None (mapPut intKey s.1 i linkedMap)) (inv v) (rel-new J.2),
+               transport (\lam (z : Nat) => Rel (Below z) None (mapPut intKey s.2 i linkedMap)) (inv v) (rel-new J.3)))
+          (\lam i s J => until-down {0} {n} hi J.1)
+          (\lam i s J =>
+            \let e : i = {Nat} n => eqN-eq (and-true {leN 0 i} J.1).2 *> natMax-0-l
+            \in forR-returns {Two} {Bool}
+              (\lam i more s => \Sigma (UntilAt 0 (aSize ps) i more = true) (Rel (Below n) (Requiring ps i) s.1) (Rel (Below n) (Requires-in ps i) s.2)) P
+              (\lam i more => until-left (aSize ps) i more) {isub (aSize ps) 1} {1}
+              (\lam i s again K next =>
+                \let | i-m : ltN i (alen ps) = true => transport (\lam (z : Nat) => ltN i z = true) size (and-true {leN 0 i} K.1).2
+                     | row : alen (nth ps i) = 2 => I.3 i i-m
+                     | v : iadd i 1 = {Nat} suc i => until-value {0} {aSize ps} size-hi K.1
+                     | q => I.4 i i-m
+                     | post => K.2.2 (nth (nth ps i) 1) q.2
+                     | pre => K.3.2 (nth (nth ps i) 0) q.1
+                     | at0 : ltN 0 (alen (nth ps i)) = true => transport (\lam z => ltN 0 z = true) (inv row) idp
+                     | at1 : ltN 1 (alen (nth ps i)) = true => transport (\lam z => ltN 1 z = true) (inv row) idp
+                     | posts => mapPut intKey s.1 (nth (nth ps i) 1) (setAdd intKey post.1 (nth (nth ps i) 0))
+                     | pres => mapPut intKey s.2 (nth (nth ps i) 0) (setAdd intKey pre.1 (nth (nth ps i) 1))
+                \in returns-aGet {_} {_} {P} {ps} {i} i-m
+                   (returns-aGet {_} {_} {P} {nth ps i} {1} at1
+                   (returns-bind {_} {_} {P} (pmap notNullR post.2)
+                   (returns-aGet {_} {_} {P} {nth ps i} {0} at0
+                   (returns-aGet {_} {_} {P} {nth ps i} {0} at0
+                   (returns-bind {_} {_} {P} (pmap notNullR pre.2)
+                   (returns-aGet {_} {_} {P} {nth ps i} {1} at1
+                   (next (posts, pres)
+                     (until-next {0} {aSize ps} size-hi K.1,
+                      transport (\lam (z : Nat) => Rel (Below n) (Requiring ps z) posts) (inv v) (post-next K.2 q.2 post.3),
+                      transport (\lam (z : Nat) => Rel (Below n) (Requires-in ps z) pres) (inv v) (pre-next K.3 q.1 pre.3))))))))))
+              (\lam i s K => until-down {0} {aSize ps} size-hi K.1)
+              (\lam i s K =>
+                \let | e : i = {Nat} alen ps => eqN-eq (and-true {leN 0 i} K.1).2 *> natMax-0-l *> size
+                     | Post : Rel (Below n) (Requiring ps (alen ps)) s.1 => transport (\lam (z : Nat) => Rel (Below n) (Requiring ps z) s.1) e K.2
+                     | Pre : Rel (Below n) (Requires ps) s.2 => transport (\lam (z : Nat) => Rel (Below n) (Requires-in ps z) s.2) e K.3
+                     | rows => pairs-listed s.2 Pre.1
+                \in returns-bind {_} {_} {P} rows.2
+                   (forElementsR-returns {Table} {Bool} {Row} (Filtered s.2) P
+                     (\lam p ps' m again F next => returns-if {_} {P} (\lam q => next (mapPut intKey m p.1 p.2) (filtered-in F q)) (\lam q => next m (filtered-out F q)))
+                     (\lam m F =>
+                       \let frees => pairs-listed m F.1
+                       \in returns-bind {_} {_} {P} frees.2
+                         (forElementsR-returns {Ints} {Bool} {Row} (\lam ps' list => listAddAll list (keys ps') = keys frees.1) P
+                           (\lam p ps' list again L next => next (listAdd list p.1) (move-one list p.1 (keys ps') *> L))
+                           (\lam list L => loop fuel n ps bound s.1 Post list s.2
+                              (transport (\lam q => State ps n nil q s.2) (inv L *> listAddAll-nil list) (start Pre F frees.3 frees.4 frees.5)) n-fuel)
+                           frees.1 nil idp))
+                     rows.1 linkedMap
+                     ((idp, idp), \lam x s e => absurd (nothing/=just e), \lam x t g _ => inl (rows.5 x t g), rows.4)))
+              fuel 0 (ilt 0 (aSize ps)) (s.2, s.1)
+              (until-start {0} {aSize ps} idp size-hi,
+               rel-iff (transport (\lam (z : Nat) => Rel (Below z) None s.2) e J.3) (\lam x y o => absurd o) (\lam x y r => requires-none r),
+               rel-iff (transport (\lam (z : Nat) => Rel (Below z) None s.1) e J.2) (\lam x y o => absurd o) (\lam x y r => requires-none r))
+              (left-le (aSize ps) (transport (\lam (z : Nat) => ltN z fuel = true) (inv size) m-fuel)))
+          fuel 0 (ilt 0 n) (linkedMap, linkedMap)
+          (until-start {0} {n} idp hi, rel-nothing, rel-nothing)
+          (left-le n n-fuel)
+  \where {
+    -- The first queue has the courses that require none.
+    \func start {n : Nat} {ps : Arr (Arr Int32)} {pre m : Table} (Pre : Rel (Below n) (Requires ps) pre) (F : Filtered pre nil m) {rows : Array Row} (d : Distinct (keys rows))
+      (to : \Pi (p : Row) -> InList p rows -> mapGet intKey m p.1 = just p.2) (from : \Pi (x : Int32) (s : KSet Int32) -> mapGet intKey m x = just s -> InList x (keys rows))
+      : State ps n nil (keys rows) pre
+      => (rel-iff {Below n} {Requires ps} {Open ps nil} Pre (\lam x y r => (r, \lam i => \case i \with {})) (\lam x y o => o.1), d, distinct-nil, (), \lam x i => \case i \with {},
+          \lam x i => \let | q => map-inList (\lam (p : Row) => p.1) rows i
+                           | g => F.2 q.1.1 q.1.2 (to q.1 q.2)
+                           | k => Pre.3 q.1.1 q.1.2 g.1
+                           | S => Pre.2 q.1.1 k
+                           | same : just S.1 = just q.1.2 => inv S.2 *> g.1
+                           | e : mapIsEmpty S.1 = true => transport (\lam (o : Maybe (KSet Int32)) => maybe true (\lam t => mapIsEmpty t) o = true) (inv same) g.2
+                      \in transport (\lam x => \Sigma (Below n x) (Not (InList x nil)) (Free ps nil x)) q.3 (k, \lam i => \case i \with {}, \lam y o => setof-empty S.3 e y o.1),
+          \lam x k _ f => \let S => Pre.2 x k
+                          \in \case mapIsEmpty S.1 \as b, idp : mapIsEmpty S.1 = b \with {
+                            | true, q => \case F.3 x S.1 S.2 q \with { | inl i => \case i \with {} | inr t => from x t.1 t.2 }
+                            | false, q => \let y => setof-some S.3 q \in absurd (f y.1 (y.2, \lam i => \case i \with {}))
+                          })
+  }
+
+\func statement-proof : statement
+  => \lam n ps I =>
+      \let | f : Nat => suc (n Nat.+ alen ps)
+           | r => code-ok f n ps I (ltN-plus-l n (alen ps)) (ltN-plus-r n (alen ps))
+      \in (r.1, (suc f, r.2), r.3)

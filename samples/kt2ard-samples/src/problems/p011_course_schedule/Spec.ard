@@ -1,0 +1,50 @@
+-- The specification of problem 011 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p011_course_schedule.Solution
+
+-- One of the first `m` pairs is `[a, b]`: course `a` can only be taken after course `b`.
+\func Requires-in (prerequisites : Arr (Arr Int32)) (m : Nat) (a b : Int32) : \Type =>
+  \Sigma (i : Nat) (ltN i m = true) (nth (nth prerequisites i) 0 = a) (nth (nth prerequisites i) 1 = b)
+
+\func Requires (prerequisites : Arr (Arr Int32)) (a b : Int32) : \Type => Requires-in prerequisites (alen prerequisites) a b
+
+-- `c` must be taken before `a`: `a` requires it, or requires a course before which it must be taken.
+\data Before (prerequisites : Arr (Arr Int32)) (c a : Int32)
+  | directly (Requires prerequisites a c)
+  | through (b : Int32) (Requires prerequisites a b) (Before prerequisites c b)
+
+-- A course that must be taken before itself.
+\func Cycle (prerequisites : Arr (Arr Int32)) : \Type => \Sigma (a : Int32) (Before prerequisites a a)
+
+-- A way to finish every course: when each is taken, one at a time and each after the ones it requires.
+\func Schedule (numCourses : Int32) (prerequisites : Arr (Arr Int32)) : \Type =>
+  \Sigma (time : Int32 -> Nat)
+         (\Pi (a b : Int32) -> ltN a numCourses = true -> ltN b numCourses = true -> time a = time b -> a = b)
+         (\Pi (a b : Int32) -> Requires prerequisites a b -> ltN (time b) (time a) = true)
+
+-- What problem.md guarantees of the input (Constraints). `ltN` compares the unsigned representations, so that a
+-- number below `numCourses` is not negative.
+\func Input (numCourses : Int32) (prerequisites : Arr (Arr Int32)) : \Type =>
+  \Sigma (between (pos 1) (pos 2000) numCourses) (leN (alen prerequisites) 5000)
+         (\Pi (i : Nat) -> ltN i (alen prerequisites) = true -> alen (nth prerequisites i) = 2)
+         (\Pi (i : Nat) -> ltN i (alen prerequisites) = true
+           -> \Sigma (ltN (nth (nth prerequisites i) 0) numCourses = true) (ltN (nth (nth prerequisites i) 1) numCourses = true))
+         (\Pi (i j : Nat) -> ltN i (alen prerequisites) = true -> ltN j (alen prerequisites) = true
+           -> nth (nth prerequisites i) 0 = nth (nth prerequisites j) 0 -> nth (nth prerequisites i) 1 = nth (nth prerequisites j) 1 -> i = j)
+
+-- What problem.md asks of the answer `result`: `true` if every course can be finished, and then there is no
+-- cycle; `false` only if there is one.
+\func Answer (numCourses : Int32) (prerequisites : Arr (Arr Int32)) (result : Bool) : \Type =>
+  \Sigma (result = true -> Schedule numCourses prerequisites)
+         (result = true -> Cycle prerequisites -> Empty)
+         (result = false -> Cycle prerequisites)
+
+-- The statement: on every input that problem.md allows, `canFinish` returns an answer.
+\func statement : \Type =>
+  \Pi (numCourses : Int32) (prerequisites : Arr (Arr Int32)) -> Input numCourses prerequisites
+    -> \Sigma (result : Bool) (Solution.canFinish-returns numCourses prerequisites result) (Answer numCourses prerequisites result)

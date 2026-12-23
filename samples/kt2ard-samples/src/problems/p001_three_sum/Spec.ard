@@ -1,0 +1,43 @@
+-- The specification of problem 001 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p001_three_sum.Solution
+
+-- How often `x` is in the list.
+\func occurrences (x : Int32) (t : Array Int32) : Nat \elim t
+  | nil => 0
+  | y :: t => if (ieq x y) 1 0 Nat.+ occurrences x t
+
+-- The same values, each as often, in any order: equal as multisets.
+\func SameValues (t u : Array Int32) : \Set0 => \Pi (x : Int32) -> occurrences x t = occurrences x u
+
+-- Three different indices whose elements have the sum 0 (as integers, without wraparound).
+\func ZeroSum (nums : Arr Int32) (i j k : Nat) : \Type =>
+  \Sigma (ltN i (alen nums) = true) (ltN j (alen nums) = true) (ltN k (alen nums) = true)
+         (i = j -> Empty) (i = k -> Empty) (j = k -> Empty)
+         (toZ (nth nums i) +Z toZ (nth nums j) +Z toZ (nth nums k) = pos 0)
+
+-- The values at three indices.
+\func triplet (nums : Arr Int32) (i j k : Nat) : Array Int32 => nth nums i :: nth nums j :: nth nums k :: nil
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (nums : Arr Int32) : \Type =>
+  \Sigma (leN 3 (alen nums)) (leN (alen nums) 3000)
+         (\Pi (i : Nat) -> ltN i (alen nums) = true -> between (neg 100000) (pos 100000) (nth nums i))
+
+-- What problem.md asks of the answer `result`: its elements are the values of such triplets of indices; the
+-- values of every such triplet are there, in some order; and no two elements have the same values.
+\func Answer (nums : Arr Int32) (result : Array (Array Int32)) : \Type =>
+  \Sigma (\Pi (m : Fin result.len) -> \Sigma (i j k : Nat) (ZeroSum nums i j k) (result m = triplet nums i j k))
+         (\Pi (i j k : Nat) -> ZeroSum nums i j k -> \Sigma (m : Fin result.len) (SameValues (result m) (triplet nums i j k)))
+         (\Pi (m m' : Fin result.len) -> SameValues (result m) (result m') -> m = {Nat} m')
+
+-- The statement: on every input that problem.md allows, `threeSum` returns an answer. It also leaves
+-- the array changed (`after`), which problem.md does not speak of.
+\func statement : \Type =>
+  \Pi (nums : Arr Int32) -> Input nums
+    -> \Sigma (result : Array (Array Int32)) (after : Arr Int32) (Solution.threeSum-returns nums (result, after)) (Answer nums result)
