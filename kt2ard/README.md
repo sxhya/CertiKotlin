@@ -459,7 +459,7 @@ statements from those (`samples/proofs/src/problems/p016_validate_binary_search_
   excludes. The rest follow from lemmas about nodes and values: which subtree a node is in is
   decidable by looking for its value, and with unique values no value is in both subtrees.
 
-**005, 009 and 030 are proved** without contracts or generated goals, written before goal generation
+**009 and 030 are proved** without contracts or generated goals, written before goal generation
 supported loops (above): each `statement` is proved directly, as total correctness, with kotlin-shared's
 `Kt.Loops` and `Kt.Arith`. A proof walks forward through the generated code (`returns-if`,
 `returns-aGet`, ...) and proves each loop by induction with an invariant and a measure
@@ -474,13 +474,17 @@ specifications are on non-negative values.
   the best loot and the best loot without the last house. No choice without adjacent houses beats
   it (`dp-upper`), and `wp` builds one that achieves it. On the circle a choice leaves out the
   first or the last house, so it is a choice in one of the two rows `rob` runs the programme on.
-- **005.** The invariant: every pair of lines not both inside `[lo, hi]` holds at most `maxArea`,
-  and `maxArea` is 0 or the area of a pair. A pair with the lower of the two current lines and a
-  line inside is no wider and no higher than the pair just measured.
 - **030.** With `L i` and `R i` the tallest bar up to and from `i`, the invariant is that both
   pointers' maxima are at most the taller of the two current bars, and that `volume` is the water
   of the bars outside `(l, r)`. The pointer at the lower bar moves, and the water the code adds for
   the bar it reaches is that bar's water (`counted-left`, `counted-right`).
+
+**005 is proved** from generated goals: its specification has `maxArea-pre` (`Input`), `maxArea-post`
+(`Answer`) and the measure `alen heights`, so the walk through the code, the bounds of the array reads
+and the termination are generated, and the proof (`Proof.ard`) implements `maxArea-invariants` and the
+goals. The invariant: every pair of lines not both inside `[lo, hi]` holds at most `maxArea`, and
+`maxArea` is 0 or the area of a pair; the measure is `hi - lo`. A pair with the lower of the two current
+lines and a line inside is no wider and no higher than the pair just measured (`next`).
 
 Values stay small: the bounds of the specification (at most 100 houses of 1000, 100000 lines of
 10000, 20000 bars of 100000) keep every sum and product below 2^31, so no operation wraps.

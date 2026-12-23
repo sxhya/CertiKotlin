@@ -26,3 +26,9 @@
 \func statement : \Type =>
   \Pi (heights : Arr Int32) -> Input heights
     -> \Sigma (result : Int32) (Solution.maxArea-returns heights result) (Answer heights result)
+
+-- The contract of maxArea: the proof goals are generated from it. The function is not recursive, so it
+-- is the statement itself; the measure bounds the loop (hi - lo shrinks from at most n - 1).
+\func maxArea-pre (heights : Arr Int32) : \Type => Input heights
+\func maxArea-post (heights : Arr Int32) (result : Int32) : \Type => Answer heights result
+\func maxArea-measure (heights : Arr Int32) : Nat => alen heights

@@ -1,10 +1,12 @@
--- | Proof of 005's statement: `maxArea` returns the most water two lines hold (Spec.ard).
+-- | Proof of 005's statement from the generated goals of `maxArea` (SolutionGoals.ard).
 --
 -- The loop keeps two pointers `lo <= hi` and the best area found, `maxArea`. Its invariant: every
 -- pair of lines not both inside `[lo, hi]` holds at most `maxArea`, and `maxArea` is 0 or the area
 -- of a pair. An iteration measures the pair `(lo, hi)` and moves the pointer at the lower line: a
 -- pair with that line and a line inside is no wider and no higher than `(lo, hi)`, so it holds no
--- more. When the pointers meet, no pair is left inside.
+-- more. When the pointers meet, no pair is left inside. The measure is `hi - lo`.
+-- The walk through the code is generated; what is proved here is the invariant's preservation
+-- (`next`), its start (`start-facts`) and its use at the exit (`exit-answer`).
 \import Kt.Base
 \import Kt.Int32
 \import Kt.Pure
@@ -14,6 +16,7 @@
 \import Kt.Arith
 \import Kt.Loops
 \import problems.p005_container_with_most_water.Solution
+\import problems.p005_container_with_most_water.SolutionGoals
 \import problems.p005_container_with_most_water.Spec
 
 \func H (heights : Arr Int32) : Nat -> Nat => \lam i => nth heights i
@@ -43,12 +46,6 @@
 
 \func State => \Sigma Int32 Int32 Int32
 
-\func loop-unfold (f : Nat) (heights : Arr Int32)
-  : \Sigma (body : State -> (State -> Result Int32) -> Result Int32)
-           (Solution.maxArea (suc f) mkSolution heights
-              = if (aIsEmpty heights) (pureR {Int32} 0) (loopR {State} {Int32} f (0, 0, isub (aSize heights) 1) body))
-  => (_, idp)
-
 -- | `m` is 0 or the area of a pair of lines.
 \func Witness (h : Nat -> Nat) (n : Nat) (m : Nat) : \Type =>
   Or (m = 0) (\Sigma (i j : Nat) (ltN i j = true) (ltN j n = true) (areaN h i j = m))
@@ -73,22 +70,20 @@
   | inl a => f a
   | inr b => g b
 
-\func step (f : Nat) (heights : Arr Int32) (C N : Nat) (B : Bounds heights C N)
-  (s : State) (again : State -> Result Int32) (I : Inv (H heights) (alen heights) C N s)
-  (ih : \Pi (s' : State) -> Inv (H heights) (alen heights) C N s' -> ltN (natSub s'.3 s'.2) (natSub s.3 s.2) = true
-        -> Returns (Answer heights) (again s'))
+\func newBest (heights : Arr Int32) (s : State) : Int32 =>
+  imax s.1 (imul (imin (nth heights s.2) (nth heights s.3)) (isub s.3 s.2))
+
+-- | An iteration's successor state keeps the invariant and has a smaller `hi - lo`: the loop's
+-- goals `tnext15` and `tnext15'1`.
+\func Out (heights : Arr Int32) (C N : Nat) (s s' : State) : \Type =>
+  \Sigma (Inv (H heights) (alen heights) C N s') (ltN (natSub s'.3 s'.2) (natSub s.3 s.2) = true)
+
+-- | What an iteration does: move `lo` if the line at `lo` is lower, else `hi`.
+\func next (heights : Arr Int32) (C N : Nat) (B : Bounds heights C N)
+  (s : State) (I : Inv (H heights) (alen heights) C N s)
   (lt : ilt s.2 s.3 = true)
-  : \let | n => alen heights
-         | h => H heights
-         | lo => s.2
-         | hi => s.3
-         | hl => nth heights lo
-         | hh => nth heights hi
-         | area => imul (imin hl hh) (isub hi lo)
-         | m' => imax s.1 area
-    \in Returns (Answer heights)
-          (aGet heights lo >>=R (\lam t'2 => aGet heights hi >>=R (\lam t'3 =>
-            if (ilt t'2 t'3) (again (m', iinc lo, hi)) (again (m', lo, idec hi)))))
+  : \Sigma (ilt (nth heights s.2) (nth heights s.3) = true -> Out heights C N s (newBest heights s, iinc s.2, s.3))
+           (ilt (nth heights s.2) (nth heights s.3) = false -> Out heights C N s (newBest heights s, s.2, idec s.3))
   => \let | n => alen heights
           | h => H heights
           | lo => s.2
@@ -125,12 +120,10 @@
                    (\lam q => inr (lo, hi, lo<hi, hn, inv (m'V *> natMax-eq-r (leN-of-ltN q))))
                    (\lam q => or-elim {_} {_} {Witness h n m'} I.4 (\lam z => inl (m'V *> natMax-eq-l q *> z))
                                           (\lam w => inr (w.1, w.2, w.3, w.4, w.5 *> inv (m'V *> natMax-eq-l q))))
-     \in returns-aGet ln (returns-aGet hn (returns-if
-       (\lam c =>
+     \in (\lam c =>
          \let | hl<hh : ltN hl hh = true => inv (ilt-small (small-of-le hlC B.5) (small-of-le hhC B.5)) *> c
               | loV : iinc lo = {Nat} suc lo => iinc-small loN B.4
-         \in ih (m', iinc lo, hi)
-           (transport (\lam z => leN z hi = true) (inv loV) (ltN-to-leN lo<hi),
+         \in ((transport (\lam z => leN z hi = true) (inv loV) (ltN-to-leN lo<hi),
             hn,
             \lam i j ij jn o => or-elim o
               (\lam il => ltN-cases i lo (\lam q => old i j ij jn (inl q))
@@ -145,14 +138,13 @@
                             here))))
               (\lam hj => old i j ij jn (inr hj)),
             wit,
-            m'C)
-           (transport (\lam z => ltN (natSub hi z) (natSub hi lo) = true) (inv loV) (natSub-suc-ltN lo<hi)))
-       (\lam c =>
+            m'C),
+           (transport (\lam z => ltN (natSub hi z) (natSub hi lo) = true) (inv loV) (natSub-suc-ltN lo<hi))),
+       \lam c =>
          \let | hh<=hl : leN hh hl = true => leN-intro (inv (ilt-small (small-of-le hlC B.5) (small-of-le hhC B.5)) *> c)
               | hi0 : ltN 0 hi = true => leN-ltN-trans {0} {lo} {hi} (leN-0 {lo}) lo<hi
               | hiV : idec hi = {Nat} natPred hi => idec-small hi0
-         \in ih (m', lo, idec hi)
-           (transport (\lam z => leN lo z = true) (inv hiV) (ltN-pred lo<hi),
+         \in ((transport (\lam z => leN lo z = true) (inv hiV) (ltN-pred lo<hi),
             transport (\lam z => ltN z n = true) (inv hiV) (leN-ltN-trans natPred-le hn),
             \lam i j ij jn o => or-elim o
               (\lam il => old i j ij jn (inl il))
@@ -167,11 +159,12 @@
                                        (natSub-mono-r q)))
                             here)))),
             wit,
-            m'C)
-           (transport (\lam z => ltN (natSub z lo) (natSub hi lo) = true) (inv hiV) (natSub-pred-ltN lo<hi)))))
+            m'C),
+           (transport (\lam z => ltN (natSub z lo) (natSub hi lo) = true) (inv hiV) (natSub-pred-ltN lo<hi))))
   \where
     \func transport2-le {x x' y y' : Nat} (p : x = x') (q : y = y') (h : leN x y = true) : leN x' y' = true
       => transport (\lam z => leN x' z = true) q (transport (\lam z => leN z y = true) p h)
+
 
 -- The answer
 
@@ -205,30 +198,17 @@
             (\lam w => (w.1, w.2, ltN-trans w.3 w.4, w.4, pmap not (eqN-ltN w.3),
                         area-nat B (ltN-trans w.3 w.4) w.4 *> pmap pos w.5 *> inv (toZ-small ms))))
 
-\func loop-step (f : Nat) (heights : Arr Int32) (C N : Nat) (B : Bounds heights C N) (n2 : leN 2 (alen heights) = true)
-  (s : State) (again : State -> Result Int32) (I : Inv (H heights) (alen heights) C N s)
-  (ih : \Pi (s' : State) -> Inv (H heights) (alen heights) C N s' -> ltN (natSub s'.3 s'.2) (natSub s.3 s.2) = true
-        -> Returns (Answer heights) (again s'))
-  : Returns (Answer heights) ((loop-unfold f heights).1 s again)
-  => \let | hn : ltN s.3 (alen heights) = true => I.2
-          | hN : leN s.3 N = true => leN-of-ltN (ltN-leN-trans hn B.3)
-          | loN : leN s.2 N = true => leN-trans I.1 hN
-     \in \case ilt s.2 s.3 \as b, idp : ilt s.2 s.3 = b \with {
-       | true, c =>
-         \let ln : ltN s.2 (alen heights) = true => ltN-trans (inv (ilt-small' loN hN B.4) *> c) hn
-         \in returns-if-true c (returns-aGet ln (returns-aGet hn (step f heights C N B s again I ih c)))
-       | false, c => returns-if-false c (returns-pure (exit-answer heights C N B n2 s I (leN-intro (inv (ilt-small' loN hN B.4) *> c))))
-     }
-
 \func pred-lt-le {n j : Nat} (p : ltN (natPred n) j = true) (q : ltN 0 n = true) : leN n j = true \elim n
   | 0 => absurd (false/=true q)
   | suc n => ltN-to-leN p
 
-\func maxArea-ok (heights : Arr Int32) (inp : Input heights)
-  : Returns (Answer heights) (Solution.maxArea (suc (alen heights)) mkSolution heights)
+
+-- | The facts the loop starts from: `hi = n - 1` is a valid index, and the invariant holds.
+\func start-facts {heights : Arr Int32} (inp : Input heights)
+  : \Sigma (ltN (isub (aSize heights) 1) (alen heights) = true)
+           (Inv (H heights) (alen heights) 10000 100000 (0, 0, isub (aSize heights) 1))
   => \let | n => alen heights
           | h => H heights
-          | B : Bounds heights 10000 100000 => (\lam i q => (between-nat {10000} {nth heights i} (inp.3 i q)).2, idp, inp.2, idp, idp)
           | size : aSize heights = {Nat} n => aSize-small (leN-ltN-trans inp.2 idp)
           | n1 : ltN 1 n = true => leN-to-ltN inp.1
           | n0 : ltN 0 n = true => ltN-trans {0} {1} {n} idp n1
@@ -237,18 +217,53 @@
               => isub-small {aSize heights} {1} (transport (\lam z => leN 1 z = true) (inv size) (ltN-to-leN n0))
                  *> pmap (\lam z => natSub z 1) size *> natSub-1 {n}
           | hin : ltN hi0 n = true => transport (\lam z => ltN z n = true) (inv hiV) (natPred-lt n0)
-          | start : Inv h n 10000 100000 (0, 0, hi0)
-              => (leN-0 {hi0}, hin,
-                  \lam i j ij jn o => or-elim {_} {_} {leN (areaN h i j) 0 = true} o
-                    (\lam il => absurd (false/=true (inv (ltN-0-right {i}) *> il)))
-                    (\lam hj => absurd (false/=true (inv (ltN-irrefl {n})
-                                  *> leN-ltN-trans (pred-lt-le (transport (\lam z => ltN z j = true) hiV hj) n0) jn))),
-                  inl idp, leN-0 {10000 Nat.* 100000})
-     \in returns-eq (inv (loop-unfold n heights).2)
-          (returns-if-false (pmap (\lam z => eqN z 0) size *> eqN-sym {n} {0} *> eqN-ltN {0} {n} n0)
-            (loopR-returns {State} {Int32} (Inv h n 10000 100000) (Answer heights) (\lam s => natSub s.3 s.2) {(loop-unfold n heights).1}
-              (\lam s again I ih => loop-step n heights 10000 100000 B inp.1 s again I ih)
-              n (0, 0, hi0) start (transport (\lam z => ltN z n = true) (inv (natSub-0 {hi0})) hin)))
+     \in (hin, (leN-0 {hi0}, hin,
+                \lam i j ij jn o => or-elim {_} {_} {leN (areaN h i j) 0 = true} o
+                  (\lam il => absurd (false/=true (inv (ltN-0-right {i}) *> il)))
+                  (\lam hj => absurd (false/=true (inv (ltN-irrefl {n})
+                                *> leN-ltN-trans (pred-lt-le (transport (\lam z => ltN z j = true) hiV hj) n0) jn))),
+                inl idp, leN-0 {10000 Nat.* 100000}))
 
-\func statement-proof : statement
-  => \lam heights inp => \let R => maxArea-ok heights inp \in (R.1, (suc (alen heights), R.2), R.3)
+\func nonempty {heights : Arr Int32} (inp : Input heights) : aIsEmpty heights = false
+  => \let | n => alen heights
+          | size : aSize heights = {Nat} n => aSize-small (leN-ltN-trans inp.2 idp)
+          | n0 : ltN 0 n = true => ltN-trans {0} {1} {n} idp (leN-to-ltN inp.1)
+     \in pmap (\lam z => eqN z 0) size *> eqN-sym {n} {0} *> eqN-ltN {0} {n} n0
+
+\func inp-bounds {heights : Arr Int32} (inp : Input heights) : Bounds heights 10000 100000
+  => (\lam i q => (between-nat {10000} {nth heights i} (inp.3 i q)).2, idp, inp.2, idp, idp)
+
+-- | `lo < hi` as numbers, from the test `ilt lo hi` and the invariant's bounds.
+\func lt-of {heights : Arr Int32} (inp : Input heights) {s : State}
+  (I : Inv (H heights) (alen heights) 10000 100000 s) (b : Bool) (c : ilt s.2 s.3 = b) : ltN s.2 s.3 = b
+  => \let | B => inp-bounds inp
+          | hN : leN s.3 100000 = true => leN-of-ltN (ltN-leN-trans I.2 B.3)
+          | loN : leN s.2 100000 = true => leN-trans I.1 hN
+     \in inv (ilt-small' loN hN B.4) *> c
+
+-- The loop's invariants and measure.
+\func invs : maxArea-invariants \cowith
+  | loop15 heights m lo hi => Inv (H heights) (alen heights) 10000 100000 (m, lo, hi)
+  | loop15-measure heights m lo hi => natSub hi lo
+
+\func goals : maxArea-goals invs \cowith
+  | ret8 pre c8 => absurd (false/=true (inv (nonempty pre) *> c8))
+  | ret24 {heights} pre c8 {m} {lo} {hi} inv15 c15 =>
+    exit-answer heights 10000 100000 (inp-bounds pre) pre.1 (m, lo, hi) inv15
+      (leN-intro (lt-of pre {(m, lo, hi)} inv15 false c15))
+
+\func tgoals : maxArea-termination-goals invs \cowith
+  | tenter15 pre c8 => (start-facts pre).2
+  | fit15 {heights} pre c8 _ => transport (\lam z => ltN z (alen heights) = true) (inv (natSub-0 {isub (aSize heights) 1})) (start-facts pre).1
+  | bounds15 {heights} pre c8 {m} {lo} {hi} inv15 c15 => ltN-trans (lt-of pre {(m, lo, hi)} inv15 true c15) inv15.2
+  | bounds15'1 pre c8 inv15 c15 b15 => inv15.2
+  | tnext15 {heights} pre c8 {m} {lo} {hi} inv15 c15 b15 b15'1 c19
+      => (next heights 10000 100000 (inp-bounds pre) (m, lo, hi) inv15 c15).1 c19
+  | tnext15'1 {heights} pre c8 {m} {lo} {hi} inv15 c15 b15 b15'1 c19
+      => (next heights 10000 100000 (inp-bounds pre) (m, lo, hi) inv15 c15).2 c19
+
+\func maxArea-proof : maxArea-contract => maxArea-sound invs goals tgoals
+
+\func maxArea-t : maxArea-terminates => maxArea-termination invs tgoals
+
+\func statement-proof : statement => \lam heights inp => maxArea-total invs goals tgoals heights inp
