@@ -96,6 +96,8 @@ enum class PrimOp {
      * `forProgressionR`: a `for` loop over an `Int` progression.
      */
     FOR,
+    /** `forElements {S} {R} xs init (\lam x s again => body) (\lam s => exit)`, `forElementsR`: a `for` loop over a list. */
+    FOR_ELEMENTS,
 }
 
 /** A declaration in a generated module. */

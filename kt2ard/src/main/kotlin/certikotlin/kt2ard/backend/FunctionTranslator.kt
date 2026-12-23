@@ -52,6 +52,10 @@ import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
 import org.jetbrains.kotlin.ir.util.parentAsClass
+import org.jetbrains.kotlin.ir.expressions.IrReturnableBlock
+import org.jetbrains.kotlin.ir.expressions.IrStringConcatenation
+import org.jetbrains.kotlin.ir.types.makeNullable
+import org.jetbrains.kotlin.ir.util.render
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
 import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.jetbrains.kotlin.ir.visitors.acceptVoid
@@ -64,9 +68,18 @@ data class Env(
     val vars: Map<IrValueSymbol, AExpr>,
     val loops: Map<IrLoop, LoopTarget> = emptyMap(),
     val returns: Map<IrReturnTargetSymbol, (AExpr, IrType, Env) -> AExpr> = emptyMap(),
+    /** For a variable that names a part of a collection in place: that place, which changes with it. */
+    val borrows: Map<IrValueSymbol, Place> = emptyMap(),
 ) {
     fun withVar(symbol: IrValueSymbol, value: AExpr) = copy(vars = vars + (symbol to value))
 }
+
+/**
+ * Something that holds a collection and can get a changed one: a variable, or an element of a collection
+ * that is itself in such a place. [value] is what it holds; [write] stores a new collection (never
+ * `null`, even if the place is [nullable]) and passes the place as it is then on.
+ */
+class Place(val nullable: Boolean, val value: (Env) -> AExpr, val write: (AExpr, Env, (Place, Env) -> AExpr) -> AExpr)
 
 /** Code for `break` and `continue`, given the variables' values at the jump. */
 class LoopTarget(val breakCode: (Env) -> AExpr, val continueCode: (Env) -> AExpr)
@@ -138,6 +151,11 @@ class FunctionTranslator(
             val init = s.initializer
             // Another name for an array is no other array: uses of it read the variable it names.
             if (arrayRoot(s) != s) k(env)
+            else if (init != null && mode == Mode.PURE && Sharing.isPlaceBorrow(program, s)) place(init, env) { p, env1 ->
+                coerceK(p.value(env1), if (p.nullable) init.type.makeNullable() else init.type.makeNotNull(), s.type, env1) { v, env2 ->
+                    bindVar(s, v, env2) { env3 -> k(env3.copy(borrows = env3.borrows + (s.symbol to p))) }
+                }
+            }
             else if (init == null) bindVar(s, defaultOf(s), env, k)
             else expr(init, env) { v, env1 -> coerceK(v, init.type, s.type, env1) { cv, env2 -> bindVar(s, cv, env2, k) } }
         }
@@ -170,6 +188,11 @@ class FunctionTranslator(
             if (e.type.classFqName?.asString() == "kotlin.Unit") k(AExpr.unit, env)
             else throw Unsupported(e, "object ${e.symbol.owner.name} is not in the subset")
         is IrWhen -> whenExpr(e, env, k)
+        is IrReturnableBlock -> withJoin(env, assignedOuterVars(e, env), if (isUnitOrNothing(e.type)) null else rep(e.type), k) { jk ->
+            val leave = { v: AExpr, t: IrType, env1: Env -> if (isUnitOrNothing(e.type)) jk(AExpr.unit, env1) else coerceK(v, t, e.type, env1, jk) }
+            stmts(e.statements, env.copy(returns = env.returns + (e.symbol to leave))) { env1 -> jk(AExpr.unit, env1) }
+        }
+        is IrStringConcatenation -> concatenation(e, e.arguments, env, k)
         is IrBlock -> when (e.origin) {
             IrStatementOrigin.FOR_LOOP -> forLoop(e, env) { env1 -> k(AExpr.unit, env1) }
             else -> block(e, env, k)
@@ -228,7 +251,12 @@ class FunctionTranslator(
      * without a cast node (e.g. into `Int` comparisons), so that needs a checked unwrap.
      */
     fun coerceK(v: AExpr, from: IrType, to: IrType, env: Env, k: ValueK): AExpr =
-        if (from.isMarkedNullable() && !to.isMarkedNullable() && !types.isNothing(to) && !isNothingType(from)) {
+        if (types.isCollection(from) && types.isCollection(to) && rep(from.makeNotNull()) != rep(to.makeNotNull())) {
+            // A set or map where a `Collection` is expected; the elements in the order of iteration.
+            val list = Collections.elements(rep(from), v)
+            if (from.isMarkedNullable() || to.isMarkedNullable() || list == null || list.rep != rep(to)) throw UnsupportedType(from, "is used as ${to.render()}, whose representation differs")
+            if (list.effectful) bindEffect(list.code, env, k) else k(list.code, env)
+        } else if (from.isMarkedNullable() && !to.isMarkedNullable() && !types.isNothing(to) && !isNothingType(from)) {
             bindEffect(Prim(PrimOp.SMART_CAST, mode.smartCast, listOf(v)), env, k)
         } else {
             k(coerce(v, from, to), env)
@@ -383,13 +411,63 @@ class FunctionTranslator(
         }
         val iterable = iteratorCall.arguments[0] ?: throw Unsupported(e, "for-loop without an iterable")
         val loop = ForLoop(e, inner, body, loopVar)
-        Models.arrayIterators[Models.signature(iteratorCall.symbol.owner)]?.let { element ->
-            return arrayIteration(iterable, element, env) { size, read, env1 ->
+        val isObjects = mode == Mode.PURE && iterable.type.classFqName?.asString() == "kotlin.Array"
+        if (isObjects || types.arrayElement(iterable.type) != null) {
+            return arrayIteration(iterable, types.arrayElement(iterable.type), env) { size, read, env1 ->
                 val one = Id("1")
                 iterate(loop, Id("0"), AExpr.app("ilt", Id("0"), size), AExpr.app("isub", size, one), one, read, env1, k)
             }
         }
+        if (types.isCollection(iterable.type) || iterable.type.classFqName?.asString().let { it == "kotlin.String" || it == "kotlin.CharSequence" }) {
+            return elementIteration(iterable, loop, env, k)
+        }
+        if ((iterable as? IrCall)?.symbol?.owner?.let(Models::signature) == Models.charRange) return args(iterable, env) { vs, env1 ->
+            iterateElements(loop, AExpr.App(Id("charRange"), vs), Rep.CharRep, null, env1, k)
+        }
         return progression(iterable, env) { first, more, last, step, env1 -> iterate(loop, first, more, last, step, null, env1, k) }
+    }
+
+    /** `for (x in xs)` over a list, set, map or string: over the list of its elements in the order of iteration. */
+    private fun elementIteration(iterable: IrExpression, loop: ForLoop, env: Env, k: StmtK): AExpr = expr(iterable, env) { v, env1 ->
+        val rep = rep(iterable.type)
+        val elements = Collections.elements(rep, v) ?: throw Unsupported(iterable, "for-loops over ${iterable.type.classFqName} are not supported yet")
+        val element = (elements.rep as Rep.ListRep).element
+        // A loop over a map or set that its body changes ends in an exception once the set of keys is another one.
+        val source = generateSequence(iterable) { e ->
+            when {
+                e is IrTypeOperatorCall -> e.argument
+                e is IrCall && Collections.nameIs(e.symbol.owner, "<get-keys>") -> e.arguments[0]
+                else -> null
+            }
+        }.last().let { (it as? IrGetValue)?.symbol?.owner?.let(::arrayRoot) }
+        val watched = source?.takeIf { (rep is Rep.MapRep || rep is Rep.SetRep) && it in assignedOuterVars(loop.inner, env1) }
+        fun go(xs: AExpr, env2: Env): AExpr {
+            if (watched == null) return iterateElements(loop, xs, element, null, env2, k)
+            return bindValue("mods", AExpr.app("mapMods", env2.vars.getValue(watched.symbol)), Rep.NatRep, env2) { mods, env3 ->
+                iterateElements(loop, xs, element, { now, body -> AExpr.app("unchangedR", mods, AExpr.app("mapMods", now.vars.getValue(watched.symbol)), body) }, env3, k)
+            }
+        }
+        if (elements.effectful) bindEffect(elements.code, env1, ::go) else go(elements.code, env1)
+    }
+
+    /** `forElements` over the list [xs]. [guard] wraps the code of an iteration. */
+    private fun iterateElements(loop: ForLoop, xs: AExpr, element: Rep, guard: ((Env, AExpr) -> AExpr)?, env: Env, k: StmtK): AExpr {
+        val state = assignedOuterVars(loop.inner, env)
+        return withJoin(env, state, null, { _, envAfter -> k(envAfter) }) { exit ->
+            val x = names.fresh(loop.loopVar.name.asString())
+            val again = names.fresh("again")
+            val (param, inner, unpackCode) = unpack(state, env)
+            val continueCode = { en: Env -> App(Id(again), listOf(pack(state, en))) }
+            val loopEnv = inner.copy(loops = inner.loops + (loop.inner to LoopTarget({ en -> exit(AExpr.unit, en) }, continueCode)))
+                .withVar(loop.loopVar.symbol, Id(x))
+            val body = stmts(loop.body.statements.drop(1), loopEnv) { en -> continueCode(en) }
+            val (exitParam, exitEnv, exitUnpack) = unpack(state, env)
+            at(loop.block, Prim(PrimOp.FOR_ELEMENTS, mode.forElements, listOf(
+                Implicit(stateType(state)), Implicit(resultType), Implicit(element.type), xs, pack(state, env),
+                Lam(listOf(x, param, again), unpackCode(guard?.invoke(loopEnv, body) ?: body)),
+                Lam(listOf(exitParam), exitUnpack(exit(AExpr.unit, exitEnv))),
+            )))
+        }
     }
 
     /** The parts of a lowered `for` loop ([forLoop]). */
@@ -402,7 +480,7 @@ class FunctionTranslator(
     private fun iterate(
         loop: ForLoop, first: AExpr, more: AExpr, last: AExpr, step: AExpr, read: ((AExpr, Env) -> AExpr)?, env1: Env, k: StmtK,
     ): AExpr {
-        val state = assignedOuterVars(loop.block, env1)
+        val state = assignedOuterVars(loop.inner, env1)
         return withJoin(env1, state, null, { _, envAfter -> k(envAfter) }) { exit ->
             val i = names.fresh(if (read == null) loop.loopVar.name.asString() else "index")
             val again = names.fresh("again")
@@ -433,7 +511,7 @@ class FunctionTranslator(
      */
     private fun arrayIteration(
         iterable: IrExpression,
-        element: ArrayElement,
+        element: ArrayElement?,
         env: Env,
         k: (AExpr, (AExpr, Env) -> AExpr, Env) -> AExpr,
     ): AExpr = expr(iterable, env) { v, env1 ->
@@ -444,7 +522,7 @@ class FunctionTranslator(
                     k(n, { i, now -> AExpr.app("aGet", currentArray(iterable, now) ?: a, i) }, env3)
                 }
             } else {
-                bindEffect(AExpr.app("arrSize", a), env2) { n, env3 -> k(n, { i, _ -> AExpr.app("arrGet", element.elementRep!!.codec, a, i) }, env3) }
+                bindEffect(AExpr.app("arrSize", a), env2) { n, env3 -> k(n, { i, _ -> AExpr.app("arrGet", element!!.elementRep!!.codec, a, i) }, env3) }
             }
         }
     }
@@ -460,7 +538,7 @@ class FunctionTranslator(
         val one = Id("1")
         return when (sig) {
             Models.rangeTo -> argsBound(call, env) { a, b, e -> k(a, AExpr.app("ile", a, b), b, one, e) }
-            Models.until -> argsBound(call, env) { a, b, e ->
+            Models.until, Models.INTRINSIC_UNTIL -> argsBound(call, env) { a, b, e ->
                 k(a, AExpr.app("ilt", a, b), AExpr.app("isub", b, one), one, e)
             }
             Models.downTo -> argsBound(call, env) { a, b, e -> k(a, AExpr.app("ige", a, b), b, AExpr.app("neg32", one), e) }
@@ -474,7 +552,10 @@ class FunctionTranslator(
                     k(Id("0"), AExpr.app("ilt", Id("0"), n), AExpr.app("isub", n, one), one, env2)
                 }
             }
-            else -> throw Unsupported(r, "for-loops over $sig are not supported yet")
+            else -> if (Collections.nameIs(call.symbol.owner, "<get-indices>") && types.isCollection(call.arguments[0]!!.type)) expr(call.arguments[0]!!, env) { v, env1 ->
+                val size = if (rep(call.arguments[0]!!.type) is Rep.BoxedRep) "aSize" else "listSize"
+                bindValue("size", AExpr.app(size, v), Rep.IntRep, env1) { n, env2 -> k(Id("0"), AExpr.app("ilt", Id("0"), n), AExpr.app("isub", n, one), one, env2) }
+            } else throw Unsupported(r, "for-loops over $sig are not supported yet")
         }
     }
 
@@ -517,15 +598,15 @@ class FunctionTranslator(
      * array (a parameter or a `val`, as every array that changes has).
      */
     private fun currentArray(e: IrExpression?, env: Env): AExpr? {
-        if (mode != Mode.PURE || e !is IrGetValue || !types.isArray(e.type)) return null
+        if (mode != Mode.PURE || e !is IrGetValue || !types.isMutable(e.type)) return null
         val root = arrayRoot(e.symbol.owner)
-        if ((root as? IrVariable)?.isVar == true) return null
+        if (Ownership.isReassigned(root)) return null
         return env.vars[root.symbol]
     }
 
     /** In pure code, the variable that stands for the array [v] holds ([Ownership.root]); otherwise [v]. */
     private fun arrayRoot(v: IrValueDeclaration): IrValueDeclaration =
-        if (mode == Mode.PURE && types.isArray(v.type)) Ownership.root(v) else v
+        if (mode == Mode.PURE && types.isMutable(v.type)) Ownership.root(v) else v
 
     /** `a[i] = v` in pure code: `aSet a i v >>=R \lam a' => ...`, after which the variable `a` is `a'`. */
     private fun arrayWrite(e: IrCall, env: Env, k: ValueK): AExpr {
@@ -567,6 +648,11 @@ class FunctionTranslator(
         when (fq) {
             "kotlin.internal.ir.EQEQ" -> return equality(e, env, k)
             "kotlin.internal.ir.EQEQEQ" -> return identity(e, env, k)
+            "kotlin.internal.ir.CHECK_NOT_NULL" -> return e.arguments[0]!!.let { a ->
+                expr(a, env) { v, env1 -> if (a.type.isMarkedNullable()) bindEffect(at(e, Prim(PrimOp.NOT_NULL, mode.notNull, listOf(v))), env1, k) else k(v, env1) }
+            }
+            "kotlin.String.plus" -> return concatenation(e, e.arguments.map { it!! }, env, k)
+            "kotlin.text.plus" -> if (e.arguments[0]!!.type.classFqName?.asString() == "kotlin.Char") return concatenation(e, e.arguments.map { it!! }, env, k)
             "kotlin.internal.ir.less", "kotlin.internal.ir.lessOrEqual",
             "kotlin.internal.ir.greater", "kotlin.internal.ir.greaterOrEqual" -> return comparison(e, fq, env, k)
         }
@@ -574,7 +660,7 @@ class FunctionTranslator(
 
         if (fq == Models.GRID_LITERAL) types.gridElement(e.type)?.let { return gridLiteral(e, it, env, k) }
 
-        if (mode == Mode.PURE && Models.isArraySet(callee)) return arrayWrite(e, env, k)
+        if (mode == Mode.PURE && Models.isArraySet(callee)) return if (changesPlace(e.arguments[0]!!, env)) change(e, env, false) { _, _, env1 -> k(AExpr.unit, env1) } else arrayWrite(e, env, k)
 
         // A default accessor of a property of a user class: a field of the object or value.
         val property = callee.correspondingPropertySymbol?.owner
@@ -597,9 +683,11 @@ class FunctionTranslator(
         }
 
         program.functionRef(callee)?.let { ref ->
+            if (mode == Mode.PURE && program.returnedParams(callee).any { changesPlace(e.arguments[it]!!, env) }) return placesCall(e, ref, callee, env, k)
             return args(e, env) { vs, env1 -> userCall(e, ref, callee, vs, env1, k) }
         }
 
+        if (mode == Mode.PURE) collectionCall(e, env, true, k)?.let { return it }
         val model = Models.find(callee, mode)
             ?: throw Unsupported(e, "call to ${Models.signature(callee)}: no model in kotlin-shared")
         return args(e, env) { vs, env1 ->
@@ -667,11 +755,12 @@ class FunctionTranslator(
             return args(e, env) { vs, env1 -> k(if (positions.isEmpty()) ref else App(ref, positions.map { vs[it] }), env1) }
         }
         program.constructorRef(ctor)?.let { ref ->
-            if (mode == Mode.PURE) throw Unsupported(e, "internal: a heap object built in code without a heap")
+            if (mode == Mode.PURE) throw Unsupported(e, "an object of ${ctor.parentAsClass.name}, a class with mutable fields, lives in a heap, and arrays of arrays and collections are supported only in functions that need no heap (kt2ard README, \"State passing\")")
             return args(e, env) { vs, env1 -> bindEffect(AExpr.Call(ref, Id(fuel), vs, constructor = true), env1, k) }
         }
         Models.arrayInits[Models.signature(ctor)]?.let { (element, con) -> return arrayInit(e, element, con, env, k) }
         if (Models.signature(ctor) == Models.GRID_INIT) types.gridElement(e.type)?.let { return gridInit(e, it, env, k) }
+        if (types.isCollection(e.type)) return constructCollection(e, env, k)
         val model = Models.find(ctor, mode)
             ?: throw Unsupported(e, "constructor ${Models.signature(ctor)}: no model in kotlin-shared")
         return args(e, env) { vs, env1 ->
@@ -885,6 +974,7 @@ class FunctionTranslator(
         Rep.CharRep -> Id("ceq")
         Rep.BoolRep -> Id("beq")
         Rep.StringRep -> Id("sEq")
+        is Rep.ListRep -> Collections.equality(rep) ?: throw Unsupported(at, "== on lists of these elements compares references, or is not supported yet")
         is Rep.RefRep -> when (rep.kind) {
             is RefKind.UserClass, is RefKind.Array -> Id("eqN")
         }
@@ -909,6 +999,8 @@ class FunctionTranslator(
     private fun typeOperator(e: IrTypeOperatorCall, env: Env, k: ValueK): AExpr = when (e.operator) {
         IrTypeOperator.IMPLICIT_COERCION_TO_UNIT -> when (val arg = e.argument) {
             is IrWhen -> whenExpr(arg, env, { _, env1 -> k(AExpr.unit, env1) }, asStatement = true)
+            is IrCall -> (if (mode == Mode.PURE && program.functionRef(arg.symbol.owner) == null) collectionCall(arg, env, false) { _, env1 -> k(AExpr.unit, env1) } else null)
+                ?: expr(arg, env) { _, env1 -> k(AExpr.unit, env1) }
             else -> expr(arg, env) { _, env1 -> k(AExpr.unit, env1) }
         }
         IrTypeOperator.IMPLICIT_INTEGER_COERCION -> expr(e.argument, env, k)
@@ -918,9 +1010,272 @@ class FunctionTranslator(
             } else {
                 expr(e.argument, env, k)
             }
-        IrTypeOperator.IMPLICIT_NOTNULL ->
+        IrTypeOperator.IMPLICIT_NOTNULL -> if (!e.argument.type.isMarkedNullable()) expr(e.argument, env, k) else
             expr(e.argument, env) { v, env1 -> bindEffect(Prim(PrimOp.NOT_NULL, mode.notNull, listOf(v)), env1, k) }
         else -> throw Unsupported(e, "type operator ${e.operator} is not supported yet")
+    }
+
+    // Collections (Collections, Sharing)
+
+    /** Whether a change of [e] is one of a part of a collection, or of a variable that names a part. */
+    private fun changesPlace(e: IrExpression, env: Env): Boolean = when (e) {
+        is IrGetValue -> arrayRoot(e.symbol.owner).symbol in env.borrows
+        is IrCall -> !Models.isRowRead(e.symbol.owner) || e.arguments[0].let { it !is IrGetValue || changesPlace(it, env) || !types.isArray(it.type) }
+        else -> true
+    }
+
+    /** Evaluates [e], a place that holds a collection, or a new collection. */
+    private fun place(e: IrExpression, env: Env, k: (Place, Env) -> AExpr): AExpr {
+        val v = (e as? IrGetValue)?.symbol?.owner?.let(::arrayRoot)
+        if (v != null) return k(variablePlace(v), env)
+        if (e is IrTypeOperatorCall && (e.operator == IrTypeOperator.IMPLICIT_CAST || e.operator == IrTypeOperator.IMPLICIT_NOTNULL)) return place(e.argument, env) { p, env1 ->
+            if (!p.nullable || e.typeOperand.isMarkedNullable()) k(p, env1)
+            else unwrapped(p, if (e.operator == IrTypeOperator.IMPLICIT_CAST) Prim(PrimOp.SMART_CAST, mode.smartCast, listOf(p.value(env1))) else Prim(PrimOp.NOT_NULL, mode.notNull, listOf(p.value(env1))), env1, k)
+        }
+        if (e is IrContainerExpression && e !is IrReturnableBlock && e.statements.isNotEmpty() && Sharing.placeRoot(e) != null) {
+            return stmts(e.statements.dropLast(1), env) { env1 -> place(e.statements.last() as IrExpression, env1, k) }
+        }
+        if (e is IrCall) {
+            val f = e.symbol.owner
+            if (Sharing.isNotNull(f)) return place(e.arguments[0]!!, env) { p, env1 ->
+                if (p.nullable) unwrapped(p, at(e, Prim(PrimOp.NOT_NULL, mode.notNull, listOf(p.value(env1)))), env1, k) else k(p, env1)
+            }
+            if (Sharing.placeRoot(e) != null) return if (Sharing.isChange(program, e)) change(e, env, false) { p, _, env1 -> k(p, env1) } else elementPlace(e, env, k)
+        }
+        return expr(e, env) { value, env1 -> k(newPlace(value, e.type.isMarkedNullable()), env1) }
+    }
+
+    /** A place of its own for a value that nothing else refers to. */
+    private fun newPlace(v: AExpr, nullable: Boolean = false): Place = Place(nullable, { v }) { n, env, k -> k(newPlace(n), env) }
+
+    private fun variablePlace(v: IrValueDeclaration): Place {
+        val nullable = v.type.isMarkedNullable()
+        return Place(nullable, { env -> env.vars.getValue(v.symbol) }) { n, env, k ->
+            val from = env.borrows[v.symbol]
+            // Through a borrow the new collection goes to two places.
+            if (from == null) bindVar(v, if (nullable) AExpr.app("just", n) else n, env) { env1 -> k(variablePlace(v), env1) }
+            else bindValue(v.name.asString(), n, rep(v.type.makeNotNull()), env) { x, env1 ->
+                bindVar(v, if (nullable) AExpr.app("just", x) else x, env1) { env2 ->
+                    from.write(x, env2) { p, env3 -> k(variablePlace(v), env3.copy(borrows = env3.borrows + (v.symbol to p))) }
+                }
+            }
+        }
+    }
+
+    /** The place [p] once its value is known not to be `null`, which [check] finds out. */
+    private fun unwrapped(p: Place, check: AExpr, env: Env, k: (Place, Env) -> AExpr): AExpr {
+        fun at(p: Place, v: AExpr): Place = Place(false, { v }) { n, env1, k1 -> p.write(n, env1) { p2, env2 -> k1(at(p2, n), env2) } }
+        return bindEffect(check, env) { v, env1 -> k(at(p, v), env1) }
+    }
+
+    /** `xs[i]`, `m[k]`, `xs.last()`: the part [read] of what [e]'s receiver holds, put back by [put]. */
+    private fun elementPlace(e: IrCall, env: Env, k: (Place, Env) -> AExpr): AExpr = place(e.arguments[0]!!, env) { p, env1 ->
+        operands(e, env1) { rest, env2 ->
+            fun go(key: AExpr?, env3: Env): AExpr {
+                val container = p.value(env3)
+                val r = rep(e.arguments[0]!!.type.makeNotNull())
+                val args = listOf(container) + listOfNotNull(key)
+                val isArray = r is Rep.ArrRep || r is Rep.GridRep || r is Rep.BoxedRep
+                val read = if (r is Rep.GridRep) Collections.Value(Rep.ArrRep(r.element), AExpr.App(Id("aGet"), args), effectful = true)
+                    else Collections.operation(e.symbol.owner, args, listOf(r) + List(args.size - 1) { rep(operandType(e, it + 1)) }, rep(e.type))?.result
+                        ?: throw Unsupported(e, "a change of ${Models.signature(e.symbol.owner)} in place is not supported")
+                val put: (AExpr, AExpr) -> AExpr = { c, n ->
+                    when {
+                        isArray -> AExpr.app("aPut", c, key!!, n)
+                        r is Rep.MapRep -> AExpr.app("mapPut", Collections.key(r.key)!!, c, key!!, n)
+                        else -> AExpr.app("listPut", c, key ?: if (Collections.nameIs(e.symbol.owner, "last")) AExpr.app("listLastIndex", c) else Id("0"), n)
+                    }
+                }
+                fun element(p: Place, v: AExpr, nullable: Boolean): Place = Place(nullable, { v }) { n, env4, k4 ->
+                    p.write(put(p.value(env4), n), env4) { p2, env5 -> k4(element(p2, n, false), env5) }
+                }
+                val nullable = read.rep is Rep.NullableRep
+                return if (read.effectful) bindEffect(read.code, env3) { v, env4 -> k(element(p, v, nullable), env4) }
+                    else bindValue("part", read.code, read.rep, env3) { v, env4 -> k(element(p, v, nullable), env4) }
+            }
+            if (rest.isEmpty()) go(null, env2) else bindValue("key", rest[0], rep(operandType(e, 1)), env2) { key, env3 -> go(key, env3) }
+        }
+    }
+
+    /** What argument [i] of a collection's operation is converted to. */
+    private fun operandType(e: IrCall, i: Int): IrType = Sharing.argumentType(program, e.symbol.owner, i, e.arguments[0]!!.type, e.arguments[i]!!.type)
+
+    /** Evaluates the arguments of an operation after its receiver; those left to their defaults are not among them. */
+    private fun operands(e: IrCall, env: Env, k: (List<AExpr>, Env) -> AExpr): AExpr {
+        val given = (1 until e.arguments.size).filter { e.arguments[it] != null }
+        fun go(j: Int, env1: Env, acc: List<AExpr>): AExpr {
+            if (j == given.size) return k(acc.mapIndexed { n, v -> currentArray(e.arguments[given[n]], env1) ?: v }, env1)
+            val arg = e.arguments[given[j]]!!
+            if (arg is IrVararg || arg is IrFunctionExpression) throw Unsupported(arg, "call to ${Models.signature(e.symbol.owner)}: a ${if (arg is IrVararg) "vararg" else "lambda"} is not supported here")
+            return expr(arg, env1) { v, env2 -> coerceK(v, arg.type, operandType(e, given[j]), env2) { cv, env3 -> go(j + 1, env3, acc + cv) } }
+        }
+        return go(0, env, emptyList())
+    }
+
+    private fun operation(e: IrCall, receiver: AExpr, rest: List<AExpr>): Collections.Operation? {
+        val given = (1 until e.arguments.size).filter { e.arguments[it] != null }
+        val args = MutableList<AExpr?>(e.arguments.size) { null }
+        val reps = MutableList<Rep?>(e.arguments.size) { null }
+        args[0] = receiver
+        reps[0] = rep(e.arguments[0]!!.type.makeNotNull())
+        given.forEachIndexed { j, i -> args[i] = rest[j]; reps[i] = rep(operandType(e, i)) }
+        return Collections.operation(e.symbol.owner, args, reps, Sharing.resultRep(program, e))
+    }
+
+    /** The operation [e] of a collection, string or array that [Collections] knows, or null if it is none. Its value is needed only if [used]. */
+    private fun collectionCall(e: IrCall, env: Env, used: Boolean, k: ValueK): AExpr? {
+        val f = e.symbol.owner
+        val fq = f.fqNameWhenAvailable?.asString()
+        if (fq in Collections.literals && e.arguments.isNotEmpty()) return collectionLiteral(e, f.name.asString(), env, k)
+        if (fq == "kotlin.text.split") return split(e, env, k)
+        val dummy = Id("_")
+        if (e.arguments.isEmpty()) return Collections.operation(f, emptyList(), emptyList(), Sharing.resultRep(program, e))?.let { k(it.result!!.code, env) }
+        if (e.arguments[0] == null || e.arguments.any { it is IrVararg || it is IrFunctionExpression }) return null
+        val known = operation(e, dummy, e.arguments.drop(1).filterNotNull().map { dummy }) ?: return null
+        if (known.update != null) return change(e, env, used) { p, v, env1 -> k(if (known.self && used) p.value(env1) else v, env1) }
+        return expr(e.arguments[0]!!, env) { x, env1 ->
+            coerceK(x, e.arguments[0]!!.type, e.arguments[0]!!.type.makeNotNull(), env1) { cx, env2 ->
+                bindValue("receiver", cx, rep(e.arguments[0]!!.type.makeNotNull()), env2) { r, env3 ->
+                    operands(e, env3) { rest, env4 ->
+                        val value = operation(e, currentArray(e.arguments[0], env4) ?: r, rest)!!.result!!
+                        result(e, value, env4, k)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Passes [value] on as the value of [e], whose type may be nullable where [value] is not (as Java's are). */
+    private fun result(e: IrCall, value: Collections.Value, env: Env, k: ValueK): AExpr {
+        val expected = rep(e.type)
+        val adapt: ValueK = { v, env1 ->
+            when (expected) {
+                value.rep -> k(v, env1)
+                Rep.NullableRep(value.rep) -> k(AExpr.app("just", v), env1)
+                else -> throw Unsupported(e, "the result of ${Models.signature(e.symbol.owner)} has another representation (${e.type.render()}) than expected")
+            }
+        }
+        return if (value.effectful) bindEffect(value.code, env, adapt) else adapt(value.code, env)
+    }
+
+    /** An operation that changes its receiver: passes the changed place and the operation's value on. */
+    private fun change(e: IrCall, env: Env, isUsed: Boolean, k: (Place, AExpr, Env) -> AExpr): AExpr = place(e.arguments[0]!!, env) { p0, env0 ->
+        val used = isUsed && !isUnitOrNothing(e.type)
+        fun go(p: Place, env1: Env): AExpr = operands(e, env1) { rest, env2 ->
+            // The operands are used more than once: in the result, in the update and in the place's own update.
+            named(e, rest, env2) { operands, env3 ->
+                val old = p.value(env3)
+                val op = if (Models.isArraySet(e.symbol.owner)) Collections.Operation(null, Collections.Value(rep(e.arguments[0]!!.type), AExpr.App(Id("aSet"), listOf(old) + operands), effectful = true))
+                    else operation(e, old, operands)!!
+                fun write(v: AExpr, env4: Env): AExpr {
+                    val update = op.update!!
+                    val store = { n: AExpr, env5: Env -> p.write(n, env5) { p2, env6 -> k(p2, v, env6) } }
+                    return if (update.effectful) bindEffect(update.code, env4, store)
+                        else if (Sharing.placeRoot(e.arguments[0])?.symbol in env4.borrows || e.arguments[0] !is IrGetValue) bindValue("changed", update.code, update.rep, env4, store)
+                        else store(update.code, env4)
+                }
+                val value = op.result
+                when {
+                    value == null -> {
+                        if (used && !op.self) throw Unsupported(e, "the result of ${Models.signature(e.symbol.owner)} is not modelled")
+                        write(AExpr.unit, env3)
+                    }
+                    value.effectful -> if (used) result(e, value, env3, ::write) else bindEffect(value.code, env3) { _, env4 -> write(AExpr.unit, env4) }
+                    used -> result(e, value, env3) { v, env4 -> bindValue("old", v, rep(e.type), env4, ::write) }
+                    else -> write(AExpr.unit, env3)
+                }
+            }
+        }
+        if (p0.nullable) unwrapped(p0, Prim(PrimOp.SMART_CAST, mode.smartCast, listOf(p0.value(env0))), env0, ::go) else go(p0, env0)
+    }
+
+    private fun named(e: IrCall, values: List<AExpr>, env: Env, k: (List<AExpr>, Env) -> AExpr): AExpr {
+        val given = (1 until e.arguments.size).filter { e.arguments[it] != null }
+        fun go(i: Int, env1: Env, acc: List<AExpr>): AExpr {
+            if (i == values.size) return k(acc, env1)
+            val v = values[i]
+            // Constants need no name.
+            return if (e.arguments[given[i]] is IrConst) go(i + 1, env1, acc + v)
+                else bindValue("arg", v, rep(operandType(e, given[i])), env1) { x, env2 -> go(i + 1, env2, acc + x) }
+        }
+        return go(0, env, emptyList())
+    }
+
+    /** A call that changes parts of collections: `fill(rows[i])`, or a variable that names such a part. */
+    private fun placesCall(e: IrCall, ref: String, callee: IrSimpleFunction, env: Env, k: ValueK): AExpr {
+        val changed = program.returnedParams(callee)
+        val places = mutableMapOf<Int, Place>()
+        fun go(i: Int, env1: Env, acc: List<AExpr>): AExpr {
+            if (i == e.arguments.size) {
+                val vs = acc.mapIndexed { j, v -> places[j]?.value?.invoke(env1) ?: currentArray(e.arguments[j], env1) ?: v }
+                return bindEffect(at(e, AExpr.Call(ref, Id(fuel), vs)), env1) { r, env2 ->
+                    val hasValue = StateResult.hasValue(callee)
+                    fun part(n: Int) = if (!hasValue && changed.size == 1) r else AExpr.Proj(r, n + 1)
+                    fun store(n: Int, env3: Env): AExpr {
+                        if (n == changed.size) return k(if (hasValue) part(0) else AExpr.unit, env3)
+                        // Nothing can read what became of an argument that was built for the call.
+                        if (Sharing.placeRoot(e.arguments[changed[n]]) == null) return store(n + 1, env3)
+                        return bindValue("changed", part(n + (if (hasValue) 1 else 0)), rep(callee.parameters[changed[n]].type), env3) { v, env4 ->
+                            places.getValue(changed[n]).write(v, env4) { _, env5 -> store(n + 1, env5) }
+                        }
+                    }
+                    store(0, env2)
+                }
+            }
+            val arg = e.arguments[i] ?: throw Unsupported(e, "default arguments are not supported yet")
+            val type = callee.parameters[i].type
+            if (i in changed) return place(arg, env1) { p, env2 ->
+                if (p.nullable || type.isMarkedNullable()) throw Unsupported(arg, "a nullable collection passed to a function that changes it is not supported yet")
+                places[i] = p
+                go(i + 1, env2, acc + p.value(env2))
+            }
+            return expr(arg, env1) { v, env2 -> coerceK(v, arg.type, type, env2) { cv, env3 -> go(i + 1, env3, acc + cv) } }
+        }
+        return go(0, env, emptyList())
+    }
+
+    private fun collectionLiteral(e: IrCall, name: String, env: Env, k: ValueK): AExpr? {
+        val arg = e.arguments.singleOrNull() ?: return null
+        val items = if (arg is IrVararg) arg.elements.map { it as? IrExpression ?: throw Unsupported(e, "spread arguments are not supported") } else listOf(arg)
+        val type = types.typeArgument(e.type, 0) ?: return null
+        fun go(i: Int, env1: Env, acc: List<AExpr>): AExpr {
+            if (i < items.size) return expr(items[i], env1) { v, env2 -> coerceK(v, items[i].type, type, env2) { cv, env3 -> go(i + 1, env3, acc + cv) } }
+            return k(Collections.literalOf(name, acc, rep(e.type)) ?: throw Unsupported(e, "$name(...) of these elements is not supported yet"), env1)
+        }
+        return go(0, env, emptyList())
+    }
+
+    /** `s.split(",")`, for a separator that is a constant of one character. */
+    private fun split(e: IrCall, env: Env, k: ValueK): AExpr {
+        val separator = ((e.arguments[1] as? IrVararg)?.elements?.singleOrNull() as? IrConst)?.value
+        val c = (separator as? Char) ?: (separator as? String)?.singleOrNull()
+        if (c == null || e.arguments.drop(2).any { it != null }) throw Unsupported(e, "split is supported only for one separator, a constant of one character")
+        return expr(e.arguments[0]!!, env) { s, env1 -> k(AExpr.app("sSplit", s, Id("${c.code}")), env1) }
+    }
+
+    private fun constructCollection(e: IrConstructorCall, env: Env, k: ValueK): AExpr {
+        val fq = e.symbol.owner.parentAsClass.fqNameWhenAvailable?.asString() ?: "?"
+        val given = e.arguments.filterNotNull()
+        fun go(i: Int, env1: Env, acc: List<AExpr>): AExpr {
+            if (i < given.size) return expr(given[i], env1) { v, env2 -> coerceK(v, given[i].type, given[i].type.makeNotNull(), env2) { cv, env3 -> go(i + 1, env3, acc + cv) } }
+            val value = Collections.constructor(fq, acc, given.map { rep(it.type.makeNotNull()) }, rep(e.type))
+                ?: throw Unsupported(e, "constructor ${Models.signature(e.symbol.owner)}: no model in kotlin-shared")
+            return if (value.effectful) bindEffect(value.code, env1, k) else k(value.code, env1)
+        }
+        return go(0, env, emptyList())
+    }
+
+    /** `a + b` of strings and `"$a$b"`: the values as strings, one after the other. */
+    private fun concatenation(e: IrExpression, parts: List<IrExpression>, env: Env, k: ValueK): AExpr {
+        fun go(i: Int, env1: Env, acc: List<AExpr>): AExpr {
+            if (i == parts.size) return k(acc.reduceRightOrNull { a, b -> AExpr.app("sAppend", a, b) } ?: stringConst(""), env1)
+            return expr(parts[i], env1) { v, env2 ->
+                val s = Collections.string(rep(parts[i].type), v)
+                    ?: throw Unsupported(parts[i], "a value of type ${parts[i].type.render()} in a string is not supported yet")
+                go(i + 1, env2, acc + s)
+            }
+        }
+        return go(0, env, emptyList())
     }
 
     // Helpers
@@ -943,7 +1298,9 @@ class FunctionTranslator(
             }
             override fun visitCall(expression: IrCall) {
                 expression.acceptChildrenVoid(this)
-                if (mode == Mode.PURE) result += Ownership.changedVariables(expression, program::returnedParams).filter { it.symbol in env.vars }
+                if (mode == Mode.PURE && program.usesCollections.isNotEmpty()) {
+                    result += Sharing.changes(program, expression, program::returnedParams).flatten().filter { it.symbol in env.vars }
+                } else if (mode == Mode.PURE) result += Ownership.changedVariables(expression, program::returnedParams).filter { it.symbol in env.vars }
             }
         })
         return result.toList()

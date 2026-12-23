@@ -1,0 +1,380 @@
+-- | Facts about lists, maps and sets (Kt.Collections) for proofs.
+--
+-- Lists: `listAddAll` is the way to write what a list is made of, so `xs.add(x)` is `xs + [x]`
+-- (`listAdd-append`), and there are facts about lengths, about where the elements are (`listAt`), and
+-- about `for` loops over a list (`forElementsR-returns`).
+--
+-- Maps and sets: what a lookup finds after a change. `m[k]` after `m[k] = v` is `v` (`mapGet-put-same`)
+-- and nothing else changes (`mapGet-put-other`), in every order of iteration and whether or not the hash
+-- table grows. The keys need an `==` that is `=` (`LawfulKey`), as those of `Int`, `Char` and `String` are.
+-- That a removed key is gone also needs that no key is there twice (`UniqueKeys`), which every operation keeps.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Control
+\import Kt.Strings
+\import Kt.Collections
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Arrays
+\import Kt.Ring
+\import Kt.Loops
+\import Kt.StringLemmas
+
+-- Lists
+
+\func list-cons-eq {A : \Type} {x y : A} {xs ys : Array A} (p : x = y) (q : xs = ys) : (x :: xs) = {Array A} (y :: ys)
+  => pmap2 {A} {Array A} {Array A} (\lam z zs => z :: zs) p q
+
+\func listAddAll-nil {A : \Type} (xs : Array A) : listAddAll xs nil = xs \elim xs
+  | nil => idp
+  | x :: xs => list-cons-eq idp (listAddAll-nil xs)
+
+\func listAddAll-assoc {A : \Type} (xs ys zs : Array A) : listAddAll (listAddAll xs ys) zs = listAddAll xs (listAddAll ys zs) \elim xs
+  | nil => idp
+  | x :: xs => list-cons-eq idp (listAddAll-assoc xs ys zs)
+
+-- | `xs.add(x)` is `xs + [x]`.
+\func listAdd-append {A : \Type} (xs : Array A) (x : A) : listAdd xs x = listAddAll xs (x :: nil) \elim xs
+  | nil => idp
+  | y :: xs => list-cons-eq idp (listAdd-append xs x)
+
+\func listAddAll-len {A : \Type} (xs ys : Array A) : DArray.len {listAddAll xs ys} = {Nat} xs.len Nat.+ ys.len \elim xs
+  | nil => inv (plus-0-l ys.len)
+  | _ :: xs => pmap suc (listAddAll-len xs ys) *> inv (plus-suc-l xs.len ys.len)
+
+\func listAdd-len {A : \Type} (xs : Array A) (x : A) : DArray.len {listAdd xs x} = {Nat} suc xs.len \elim xs
+  | nil => idp
+  | _ :: xs => pmap suc (listAdd-len xs x)
+
+-- | `xs.size`, if it is below 2^32 (as it is on the JVM).
+\func listSize-small {A : \Type} {xs : Array A} (p : ltN xs.len 4294967296 = true) : listSize xs = {Nat} xs.len => mod-small p
+
+-- | There is an element at each index below the length, and none above.
+\func listAt-in {A : \Type} (xs : Array A) (n : Nat) (p : ltN n xs.len = true) : \Sigma (x : A) (listAt xs n = just x) \elim xs, n
+  | nil, n => absurd (false/=true (inv (ltN-0-right {n}) *> p))
+  | x :: _, 0 => (x, idp)
+  | _ :: xs, suc n => listAt-in xs n p
+
+\func listAt-bound {A : \Type} (xs : Array A) (n : Nat) {x : A} (e : listAt xs n = just x) : ltN n xs.len = true \elim xs, n
+  | nil, n => absurd (nothing/=just e)
+  | _ :: _, 0 => idp
+  | _ :: xs, suc n => listAt-bound xs n e
+
+-- | `xs[i]` returns the element that is there.
+\func listGet-ok {A : \Type} {xs : Array A} {i : Int32} {x : A} (e : listAt xs i = just x) : listGet xs i = rOk x
+  => pmap (orThrow IndexOutOfBoundsException) e
+
+-- | The elements of `xs + ys`: first those of `xs`, then those of `ys`.
+\func listAt-left {A : \Type} (xs ys : Array A) (n : Nat) (p : ltN n xs.len = true) : listAt (listAddAll xs ys) n = listAt xs n \elim xs, n
+  | nil, n => absurd (false/=true (inv (ltN-0-right {n}) *> p))
+  | _ :: _, 0 => idp
+  | _ :: xs, suc n => listAt-left xs ys n p
+
+\func listAt-right {A : \Type} (xs ys : Array A) (n : Nat) : listAt (listAddAll xs ys) (xs.len Nat.+ n) = listAt ys n \elim xs
+  | nil => pmap (listAt ys) (plus-0-l n)
+  | x :: xs => pmap (listAt (x :: listAddAll xs ys)) (plus-suc-l xs.len n) *> listAt-right xs ys n
+
+-- | After `xs.add(x)` the old elements are where they were, and `x` is at the end.
+\func listAt-add-old {A : \Type} (xs : Array A) (x : A) (n : Nat) (p : ltN n xs.len = true) : listAt (listAdd xs x) n = listAt xs n
+  => pmap (\lam l => listAt l n) (listAdd-append xs x) *> listAt-left xs (x :: nil) n p
+
+\func listAt-add-new {A : \Type} (xs : Array A) (x : A) : listAt (listAdd xs x) xs.len = just x \elim xs
+  | nil => idp
+  | _ :: xs => listAt-add-new xs x
+
+-- | `xs[n] = x` changes element `n` and nothing else.
+\func listPut-len {A : \Type} (xs : Array A) (n : Nat) (x : A) : DArray.len {listPut xs n x} = {Nat} xs.len \elim xs, n
+  | nil, _ => idp
+  | _ :: _, 0 => idp
+  | _ :: xs, suc n => pmap suc (listPut-len xs n x)
+
+\func listAt-put-same {A : \Type} (xs : Array A) (n : Nat) (x : A) (p : ltN n xs.len = true) : listAt (listPut xs n x) n = just x \elim xs, n
+  | nil, n => absurd (false/=true (inv (ltN-0-right {n}) *> p))
+  | _ :: _, 0 => idp
+  | _ :: xs, suc n => listAt-put-same xs n x p
+
+\func listAt-put-other {A : \Type} (xs : Array A) (n m : Nat) (x : A) (ne : eqN n m = false) : listAt (listPut xs n x) m = listAt xs m \elim xs, n, m
+  | nil, _, _ => idp
+  | _ :: _, 0, 0 => absurd (false/=true (inv ne))
+  | _ :: _, 0, suc _ => idp
+  | _ :: _, suc _, 0 => idp
+  | _ :: xs, suc n, suc m => listAt-put-other xs n m x ne
+
+-- | `xs.add(x)`, and then `xs.last()` or `xs.removeLast()`, as backtracking code does.
+\func listLast-add {A : \Type} (xs : Array A) (x : A) : listLast (listAdd xs x) = rOk x
+  => pmap (orThrow NoSuchElementException) (last xs x)
+  \where
+    \func last {A : \Type} (xs : Array A) (x : A) : listLastOrNull (listAdd xs x) = just x \elim xs
+      | nil => idp
+      | _ :: nil => idp
+      | _ :: y :: xs => last (y :: xs) x
+
+\func listInit-add {A : \Type} (xs : Array A) (x : A) : listInit (listAdd xs x) = xs \elim xs
+  | nil => idp
+  | _ :: nil => idp
+  | y :: z :: xs => list-cons-eq idp (listInit-add (z :: xs) x)
+
+-- | `x in xs + ys`
+\func listHas-addAll {A : \Type} (eq : A -> A -> Bool) (xs ys : Array A) (x : A) : listHas eq (listAddAll xs ys) x = (listHas eq xs x or listHas eq ys x) \elim xs
+  | nil => idp
+  | y :: xs => pmap (eq y x or) (listHas-addAll eq xs ys x) *> or-assoc (eq y x)
+  \where
+    \func or-assoc (a : Bool) {b c : Bool} : (a or (b or c)) = ((a or b) or c) \elim a
+      | true => idp
+      | false => idp
+
+-- | A `for` loop over a list returns a value that satisfies `P` if, with an invariant `I` of the elements
+-- that are left and the state, each iteration does, given that every state it goes on with satisfies `I` for
+-- the elements after this one; and so does the code after the loop, with none left.
+\func forElementsR-returns {S R A : \Type} (I : Array A -> S -> \Type) (P : R -> \Type)
+  {body : A -> S -> (S -> Result R) -> Result R} {exit : S -> Result R}
+  (iteration : \Pi (x : A) (xs : Array A) (s : S) (again : S -> Result R) -> I (x :: xs) s
+    -> (\Pi (s' : S) -> I xs s' -> Returns P (again s'))
+    -> Returns P (body x s again))
+  (done : \Pi (s : S) -> I nil s -> Returns P (exit s))
+  (xs : Array A) (s : S) (start : I xs s)
+  : Returns P (forElementsR xs s body exit) \elim xs
+  | nil => done s start
+  | x :: xs => iteration x xs s _ start (\lam s' next => forElementsR-returns I P iteration done xs s' next)
+
+-- Keys
+
+-- | Keys whose `==` is `=`.
+\record LawfulKey {K : \Type} (key : Key K)
+  | key-refl : \Pi (a : K) -> keyEq key a a = true
+  | key-eq : \Pi (a b : K) -> keyEq key a b = true -> a = b
+
+\func intKey-lawful : LawfulKey intKey \cowith
+  | key-refl a => eqN-refl {a}
+  | key-eq a b p => fin-eqN {4294967296} {a} {b} p
+
+\func charKey-lawful : LawfulKey charKey \cowith
+  | key-refl a => eqN-refl {a}
+  | key-eq a b p => ceq-eq p
+
+\func stringKey-lawful : LawfulKey stringKey \cowith
+  | key-refl => sEq-refl
+  | key-eq => sEq-eq
+
+-- | Two keys that are not equal to a third in the same way: if `a == b` and `a != c`, then `b != c`.
+\func key-apart {K : \Type} {key : Key K} (L : LawfulKey key) {a b c : K} (p : keyEq key a b = true) (q : keyEq key a c = false) : keyEq key b c = false
+  => transport (\lam z => keyEq key z c = false) (L.key-eq a b p) q
+
+\func key-sym-false {K : \Type} {key : Key K} (L : LawfulKey key) {a b : K} (q : keyEq key a b = false) : keyEq key b a = false
+  => \case keyEq key b a \as e, idp : keyEq key b a = e \return e = false \with {
+    | false, _ => idp
+    | true, p => absurd (false/=true (inv q *> transport (\lam z => keyEq key a z = true) (inv (L.key-eq b a p)) (L.key-refl a)))
+  }
+
+-- Maps
+
+-- | The first value, or else the second one.
+\func or-else {V : \Type} (a b : Maybe V) : Maybe V \elim a
+  | nothing => b
+  | just v => just v
+
+\func find-key {K V : \Type} (key : Key K) (es : Array (Entry K V)) (k : K) : Maybe V => mapGet.find-entry (keyEq key) es k
+
+\func find-add {K V : \Type} (key : Key K) (es : Array (Entry K V)) (e : Entry K V) (k : K)
+  : find-key key (listAdd es e) k = or-else (find-key key es k) (if (keyEq key (entryKey e) k) (just (entryValue e)) nothing) \elim es
+  | nil => idp
+  | d :: es => \case keyEq key (entryKey d) k \as b \return if b (just (entryValue d)) (find-key key (listAdd es e) k)
+                      = or-else (if b (just (entryValue d)) (find-key key es k)) (if (keyEq key (entryKey e) k) (just (entryValue e)) nothing) \with {
+    | true => idp
+    | false => find-add key es e k
+  }
+
+-- | Whatever the order is and whether or not a table grows, a new key's entry goes to the end.
+\func added-entries {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V)
+  : \Sigma (h : Nat) (mapEntries (mapPut.added (keyHash key) m k v) = listAdd (mapEntries m) (mkEntry h k v)) \elim m
+  | kmap inserted mods es => (0, idp)
+  | kmap treed mods es => (0, idp)
+  | kmap (hashed cap) mods es => (spread (keyHash key k), grown-entries (mapPut.atLeast16 cap) (spread (keyHash key k)) es (suc mods) (listAdd es (mkEntry (spread (keyHash key k)) k v)))
+  \where
+    \func grown-entries {K V : \Type} (cap h : Nat) (old : Array (Entry K V)) (mods : Nat) (es : Array (Entry K V))
+      : mapEntries (mapPut.grown cap h old mods es) = es
+      => if-cases {KMap K V} {\lam m => mapEntries m = es} _
+           (\lam _ => if-cases {KMap K V} {\lam m => mapEntries m = es} _ (\lam _ => idp) (\lam _ => idp))
+           (\lam _ => idp)
+
+\func is-nothing {A : \Type} {m : Maybe A} (c : isNothing m = true) : m = nothing \elim m
+  | nothing => idp
+  | just _ => absurd (false/=true c)
+
+\func mapHas-get {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (p : mapHas key m k = false) : mapGet key m k = nothing
+  => is-nothing (not-false p)
+
+\func find-replace {K V : \Type} (key : Key K) (L : LawfulKey key) (es : Array (Entry K V)) (k : K) (v : V) (j : K) (h : isNothing (find-key key es k) = false)
+  : find-key key (mapPut.replace-value (keyEq key) es k v) j = if (keyEq key k j) (just v) (find-key key es j) \elim es
+  | nil => absurd (false/=true (inv h))
+  | d :: es => \case keyEq key (entryKey d) k \as b, idp : keyEq key (entryKey d) k = b \return
+        find-key key (if b (mkEntry (entryHash d) (entryKey d) v :: es) (d :: mapPut.replace-value (keyEq key) es k v)) j
+          = if (keyEq key k j) (just v) (find-key key (d :: es) j) \with {
+    | true, q => \let e => L.key-eq (entryKey d) k q
+                 \in transport (\lam z => if (keyEq key z j) (just v) (find-key key es j) = if (keyEq key k j) (just v) (if (keyEq key z j) (just (entryValue d)) (find-key key es j))) (inv e)
+                       (twice (keyEq key k j))
+    | false, q => \let ih => find-replace key L es k v j (inv (pmap isNothing (if-else {Maybe V} {keyEq key (entryKey d) k} {just (entryValue d)} {find-key key es k} q)) *> h)
+                  \in \case keyEq key (entryKey d) j \as c, idp : keyEq key (entryKey d) j = c \return
+                        if c (just (entryValue d)) (find-key key (mapPut.replace-value (keyEq key) es k v) j) = if (keyEq key k j) (just v) (if c (just (entryValue d)) (find-key key es j)) \with {
+                    | true, r => inv (if-else (key-sym-false L (key-apart L r q)))
+                    | false, _ => ih
+                  }
+  }
+  \where
+    \func twice {A : \Type} (b : Bool) {x y z : A} : if b x z = if b x (if b y z) \elim b
+      | true => idp
+      | false => idp
+
+-- | `m[j]` after `m[k] = v`
+\func mapGet-put {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k : K) (v : V) (j : K)
+  : mapGet key (mapPut key m k v) j = if (keyEq key k j) (just v) (mapGet key m j)
+  => if-cases {KMap K V} {\lam m' => mapGet key m' j = if (keyEq key k j) (just v) (mapGet key m j)} (mapHas key m k)
+       (\lam h => find-replace key L (mapEntries m) k v j (not-true h))
+       (\lam h => \let a => added-entries key m k v
+                  \in pmap (\lam es => find-key key es j) a.2 *> find-add key (mapEntries m) (mkEntry a.1 k v) j
+                      *> new-key L (keyEq key k j) idp (mapHas-get key m k h))
+  \where
+    \func new-key {K V : \Type} {key : Key K} {m : KMap K V} {k j : K} {v : V} (L : LawfulKey key) (b : Bool) (q : keyEq key k j = b) (h : mapGet key m k = nothing)
+      : or-else (mapGet key m j) (if b (just v) nothing) = if b (just v) (mapGet key m j) \elim b
+      | true => pmap (\lam o => or-else o (just v)) (transport (\lam z => mapGet key m z = nothing) (L.key-eq k j q) h)
+      | false => or-nothing (mapGet key m j)
+
+    \func or-nothing {V : \Type} (o : Maybe V) : or-else o nothing = o \elim o
+      | nothing => idp
+      | just _ => idp
+
+\func mapGet-put-same {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k : K) (v : V) : mapGet key (mapPut key m k v) k = just v
+  => mapGet-put key L m k v k *> if-then (L.key-refl k)
+
+\func mapGet-put-other {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k : K) (v : V) (j : K) (ne : keyEq key k j = false)
+  : mapGet key (mapPut key m k v) j = mapGet key m j
+  => mapGet-put key L m k v j *> if-else ne
+
+-- | No key is there twice.
+\func UniqueEntries {K V : \Type} (key : Key K) (es : Array (Entry K V)) : Bool \elim es
+  | nil => true
+  | e :: es => isNothing (find-key key es (entryKey e)) and UniqueEntries key es
+
+\func UniqueKeys {K V : \Type} (key : Key K) (m : KMap K V) : Bool => UniqueEntries key (mapEntries m)
+
+\func find-without-other {K V : \Type} (key : Key K) (L : LawfulKey key) (es : Array (Entry K V)) (k j : K) (ne : keyEq key k j = false)
+  : find-key key (mapRemove.without (keyEq key) es k) j = find-key key es j \elim es
+  | nil => idp
+  | d :: es => \case keyEq key (entryKey d) k \as b, idp : keyEq key (entryKey d) k = b \return
+        find-key key (if b es (d :: mapRemove.without (keyEq key) es k)) j = find-key key (d :: es) j \with {
+    | true, q => inv (if-else (transport (\lam z => keyEq key z j = false) (inv (L.key-eq (entryKey d) k q)) ne))
+    | false, _ => pmap (if (keyEq key (entryKey d) j) (just (entryValue d))) (find-without-other key L es k j ne)
+  }
+
+\func find-without-same {K V : \Type} (key : Key K) (L : LawfulKey key) (es : Array (Entry K V)) (k : K) (u : UniqueEntries key es = true)
+  : find-key key (mapRemove.without (keyEq key) es k) k = nothing \elim es
+  | nil => idp
+  | d :: es => \case keyEq key (entryKey d) k \as b, idp : keyEq key (entryKey d) k = b \return
+        find-key key (if b es (d :: mapRemove.without (keyEq key) es k)) k = nothing \with {
+    | true, q => transport (\lam z => find-key key es z = nothing) (L.key-eq (entryKey d) k q) (is-nothing (and-true u).1)
+    | false, q => if-else q *> find-without-same key L es k (and-true u).2
+  }
+
+-- | `m[j]` after `m.remove(k)`
+\func mapGet-remove-other {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k j : K) (ne : keyEq key k j = false)
+  : mapGet key (mapRemove key m k) j = mapGet key m j
+  => if-cases {KMap K V} {\lam m' => mapGet key m' j = mapGet key m j} (mapHas key m k)
+       (\lam _ => find-without-other key L (mapEntries m) k j ne) (\lam _ => idp)
+
+\func mapGet-remove-same {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k : K) (u : UniqueKeys key m = true)
+  : mapGet key (mapRemove key m k) k = nothing
+  => if-cases {KMap K V} {\lam m' => mapGet key m' k = nothing} (mapHas key m k)
+       (\lam _ => find-without-same key L (mapEntries m) k u) (\lam h => mapHas-get key m k h)
+
+-- | Every change keeps the keys unique.
+\func unique-put {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k : K) (v : V) (u : UniqueKeys key m = true) : UniqueKeys key (mapPut key m k v) = true
+  => if-cases {KMap K V} {\lam m => UniqueKeys key m = true} (mapHas key m k)
+       (\lam h => replaced (mapEntries m) u)
+       (\lam h => unique-added key L m k v u (mapHas-get key m k h))
+  \where {
+    \func replaced {K V : \Type} {key : Key K} {k : K} {v : V} (es : Array (Entry K V)) (u : UniqueEntries key es = true) : UniqueEntries key (mapPut.replace-value (keyEq key) es k v) = true \elim es
+      | nil => idp
+      | d :: es => if-cases {Array (Entry K V)} {\lam es => UniqueEntries key es = true} (keyEq key (entryKey d) k)
+          (\lam _ => u)
+          (\lam _ => true-and (pmap isNothing (none es (entryKey d) (is-nothing (and-true u).1))) (replaced es (and-true u).2))
+
+    \func none {K V : \Type} {key : Key K} {k : K} {v : V} (es : Array (Entry K V)) (j : K) (n : find-key key es j = nothing)
+      : find-key key (mapPut.replace-value (keyEq key) es k v) j = nothing \elim es
+      | nil => idp
+      | d :: es => \case keyEq key (entryKey d) j \as c, idp : keyEq key (entryKey d) j = c \with {
+        | true, q => absurd (nothing/=just (inv n *> if-then q))
+        | false, q => if-cases {Array (Entry K V)} {\lam l => find-key key l j = nothing} (keyEq key (entryKey d) k)
+            (\lam _ => if-else q *> inv (if-else q) *> n)
+            (\lam _ => if-else q *> none es j (inv (if-else q) *> n))
+      }
+  }
+
+\func unique-added {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k : K) (v : V) (u : UniqueKeys key m = true) (n : mapGet key m k = nothing)
+  : UniqueKeys key (mapPut.added (keyHash key) m k v) = true
+  => \let a => added-entries key m k v \in transport (\lam es => UniqueEntries key es = true) (inv a.2) (at-end L (mapEntries m) a.1 u n)
+  \where {
+    \func at-end {K V : \Type} {key : Key K} (L : LawfulKey key) {k : K} {v : V} (es : Array (Entry K V)) (h : Nat) (u : UniqueEntries key es = true) (n : find-key key es k = nothing)
+      : UniqueEntries key (listAdd es (mkEntry h k v)) = true \elim es
+      | nil => idp
+      | d :: es => \let apart : keyEq key (entryKey d) k = false => not-first n
+                   \in true-and (pmap isNothing (find-add key es (mkEntry h k v) (entryKey d) *> pmap2 or-else (is-nothing (and-true u).1) (if-else (key-sym-false L apart))))
+                          (at-end L es h (and-true u).2 (inv (if-else apart) *> n))
+
+    \func not-first {V : \Type} {b : Bool} {v : V} {o : Maybe V} (n : if b (just v) o = nothing) : b = false \elim b
+      | true => absurd (nothing/=just (inv n))
+      | false => idp
+  }
+
+\func unique-remove {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k : K) (u : UniqueKeys key m = true) : UniqueKeys key (mapRemove key m k) = true
+  => if-cases {KMap K V} {\lam m => UniqueKeys key m = true} (mapHas key m k) (\lam _ => shorter (mapEntries m) u) (\lam _ => u)
+  \where {
+    \func shorter {K V : \Type} {key : Key K} {k : K} (es : Array (Entry K V)) (u : UniqueEntries key es = true) : UniqueEntries key (mapRemove.without (keyEq key) es k) = true \elim es
+      | nil => idp
+      | d :: es => if-cases {Array (Entry K V)} {\lam es => UniqueEntries key es = true} (keyEq key (entryKey d) k)
+          (\lam _ => (and-true u).2)
+          (\lam _ => true-and (pmap isNothing (none es (entryKey d) (is-nothing (and-true u).1))) (shorter es (and-true u).2))
+
+    \func none {K V : \Type} {key : Key K} {k : K} (es : Array (Entry K V)) (j : K) (n : find-key key es j = nothing)
+      : find-key key (mapRemove.without (keyEq key) es k) j = nothing \elim es
+      | nil => idp
+      | d :: es => \case keyEq key (entryKey d) j \as c, idp : keyEq key (entryKey d) j = c \with {
+        | true, q => absurd (nothing/=just (inv n *> if-then q))
+        | false, q => if-cases {Array (Entry K V)} {\lam l => find-key key l j = nothing} (keyEq key (entryKey d) k)
+            (\lam _ => inv (if-else q) *> n)
+            (\lam _ => if-else q *> none es j (inv (if-else q) *> n))
+      }
+  }
+
+-- Sets
+
+-- | `y in s` after `s.add(x)`
+\func setHas-add {A : \Type} (key : Key A) (L : LawfulKey key) (s : KSet A) (x y : A) : setHas key (setAdd key s x) y = (keyEq key x y or setHas key s y)
+  => if-cases {KSet A} {\lam s' => setHas key s' y = (keyEq key x y or setHas key s y)} (setHas key s x)
+       (\lam h => there L (keyEq key x y) idp h)
+       (\lam h => \let a => added-entries key s x ()
+                  \in pmap (\lam es => not (isNothing (find-key key es y))) a.2 *> pmap (\lam o => not (isNothing o)) (find-add key (mapEntries s) (mkEntry a.1 x ()) y)
+                      *> either (mapGet key s y) (keyEq key x y))
+  \where {
+    \func there {A : \Type} {key : Key A} (L : LawfulKey key) {s : KSet A} {x y : A} (b : Bool) (q : keyEq key x y = b) (h : setHas key s x = true)
+      : setHas key s y = (b or setHas key s y) \elim b
+      | true => transport (\lam z => setHas key s z = true) (L.key-eq x y q) h
+      | false => idp
+
+    \func either (o : Maybe (\Sigma)) (b : Bool) : not (isNothing (or-else o (if b (just ()) nothing))) = (b or not (isNothing o)) \elim o, b
+      | nothing, true => idp
+      | nothing, false => idp
+      | just _, true => idp
+      | just _, false => idp
+  }
+
+-- | `y in s` after `s.remove(x)`
+\func setHas-remove-same {A : \Type} (key : Key A) (L : LawfulKey key) (s : KSet A) (x : A) (u : UniqueKeys key s = true) : setHas key (setRemove key s x) x = false
+  => pmap (\lam o => not (isNothing o)) (mapGet-remove-same key L s x u)
+
+\func setHas-remove-other {A : \Type} (key : Key A) (L : LawfulKey key) (s : KSet A) (x y : A) (ne : keyEq key x y = false) : setHas key (setRemove key s x) y = setHas key s y
+  => pmap (\lam o => not (isNothing o)) (mapGet-remove-other key L s x y ne)
+
+\func unique-setAdd {A : \Type} (key : Key A) (L : LawfulKey key) (s : KSet A) (x : A) (u : UniqueKeys key s = true) : UniqueKeys key (setAdd key s x) = true
+  => if-cases {KSet A} {\lam m => UniqueKeys key m = true} (setHas key s x) (\lam _ => u) (\lam h => unique-added key L s x () u (mapHas-get key s x h))

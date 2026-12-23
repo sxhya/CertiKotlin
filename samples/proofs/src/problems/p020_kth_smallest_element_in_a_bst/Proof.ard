@@ -1,0 +1,228 @@
+-- | Proof of 020's statement: `kthSmallest` returns the `k`-th smallest value of the tree (Spec.ard).
+--
+-- The code walks through the tree in order: a node is on the stack while its left subtree is visited.
+-- So at any time the values still to come are those of `current`, in order, and then for each node on the
+-- stack its value and those of its right subtree (`pending`). Going left moves a node onto the stack and
+-- does not change `pending`; popping one takes the first value off. The answer stays the element
+-- `remaining - 1` of `pending` (the loop's invariant), and `pending` gets shorter, so the loop ends.
+--
+-- The rest is about trees: the values of a search tree are sorted in this order (`inorder-sorted`), and
+-- the element `i` of a sorted list has `i` smaller ones (`count-at`).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Loops
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import problems.p020_kth_smallest_element_in_a_bst.Solution
+\import problems.p020_kth_smallest_element_in_a_bst.Spec
+
+-- The values in order
+
+\func inorder (t : Maybe TreeNode) : Array Int32 \elim t
+  | nothing => nil
+  | just (mkTreeNode v l r) => listAddAll (inorder l) (v :: inorder r)
+
+\func inorder-len (t : Maybe TreeNode) : DArray.len {inorder t} = {Nat} nodeCount t \elim t
+  | nothing => idp
+  | just (mkTreeNode v l r) => listAddAll-len (inorder l) (v :: inorder r) *> pmap suc (pmap2 (Nat.+) (inorder-len l) (inorder-len r))
+
+-- | The values that the nodes on the stack still stand for.
+\func stacked (stack : Array TreeNode) : Array Int32 \elim stack
+  | nil => nil
+  | n :: stack => TreeNode.val n :: listAddAll (inorder (TreeNode.right n)) (stacked stack)
+
+\func pending (current : Maybe TreeNode) (stack : Array TreeNode) : Array Int32 => listAddAll (inorder current) (stacked stack)
+
+\func pending-push (n : TreeNode) (stack : Array TreeNode) : pending (TreeNode.left n) (n :: stack) = pending (just n) stack \elim n
+  | mkTreeNode v l r => inv (listAddAll-assoc (inorder l) (v :: inorder r) (stacked stack))
+
+\func left-smaller (n : TreeNode) : ltN (nodeCount (TreeNode.left n)) (nodeCount (just n)) = true \elim n
+  | mkTreeNode v l r => ltN-plus-l (nodeCount l) (nodeCount r)
+
+\func current-le (current : Maybe TreeNode) (stack : Array TreeNode) : leN (nodeCount current) (DArray.len {pending current stack}) = true
+  => transport (\lam z => leN (nodeCount current) z = true) (inv (listAddAll-len (inorder current) (stacked stack)))
+       (transport (\lam z => leN z (DArray.len {inorder current} Nat.+ DArray.len {stacked stack}) = true) (inorder-len current)
+         (leN-plus-r {DArray.len {inorder current}} {DArray.len {stacked stack}}))
+
+-- The code
+
+\func is-just {A : \Type} {m : Maybe A} (c : not (isNothing m) = true) : \Sigma (a : A) (m = just a) \elim m
+  | nothing => absurd (false/=true c)
+  | just a => (a, idp)
+
+-- | If a value is still to come and `current` is `null`, the stack is not empty.
+\func top (stack : Array TreeNode) (i : Nat) {r : Int32} (e : listAt (stacked stack) i = just r)
+  : \Sigma (n : TreeNode) (listFirst stack = rOk n)
+           (stacked stack = TreeNode.val n :: pending (TreeNode.right n) (listTail stack)) \elim stack
+  | nil => absurd (nothing/=just e)
+  | n :: stack => (n, idp, idp)
+
+\func listAt-first {A : \Type} {x y : A} (xs : Array A) {i : Nat} (z : i = 0) (e : listAt (x :: xs) i = just y) : x = y
+  => pmap (maybe x (\lam v => v)) (inv (pmap (listAt (x :: xs)) z) *> e)
+
+\func listAt-later {A : \Type} {x : A} {xs : Array A} {y : A} (i : Nat) (pos : ltN 0 i = true) (e : listAt (x :: xs) i = just y) : listAt xs (natPred i) = just y \elim i
+  | 0 => absurd (false/=true pos)
+  | suc i => e
+
+-- | The loop returns `r` if that is the element `remaining - 1` of the values to come.
+\func kth-ok {r : Int32} (fuel : Nat) (root : Maybe TreeNode) (k : Int32) (k1 : leN 1 k = true)
+  (e : listAt (inorder root) (natPred k) = just r) (enough : ltN (nodeCount root) fuel = true)
+  : Returns (\lam x => x = r) (Solution.kthSmallest (suc fuel) mkSolution root k)
+  => loopR-returns {\Sigma (Array TreeNode) (Maybe TreeNode) Int32} {Int32}
+       (\lam s => \Sigma (leN 1 s.3 = true) (listAt (pending s.2 s.1) (natPred s.3) = just r) (ltN (DArray.len {pending s.2 s.1}) fuel = true))
+       (\lam x => x = r)
+       (\lam s => DArray.len {pending s.2 s.1})
+       (\lam s again inv1 next => loopR-returns {\Sigma (Array TreeNode) (Maybe TreeNode)} {Int32}
+          (\lam s' => pending s'.2 s'.1 = pending s.2 s.1)
+          (\lam x => x = r)
+          (\lam s' => nodeCount s'.2)
+          (\lam s' again' same next' => returns-if
+             (\lam c => \let | n => is-just c
+                              | cast : smartCastR s'.2 = rOk n.1 => pmap smartCastR n.2
+                         \in returns-bind cast (returns-bind cast
+                               (next' (n.1 :: s'.1, TreeNode.left n.1)
+                                  (pending-push n.1 s'.1 *> pmap (\lam c => pending c s'.1) (inv n.2) *> same)
+                                  (transport (\lam c => ltN (nodeCount (TreeNode.left n.1)) (nodeCount c) = true) (inv n.2) (left-smaller n.1)))))
+             (\lam c => \let | none : s'.2 = nothing => is-nothing (not-false c)
+                              | rest : stacked s'.1 = pending s.2 s.1 => pmap (\lam c => pending c s'.1) (inv none) *> same
+                              | here : listAt (stacked s'.1) (natPred s.3) = just r => pmap (\lam l => listAt l (natPred s.3)) rest *> inv1.2
+                              | t => top s'.1 (natPred s.3) here
+                              | here' : listAt (TreeNode.val t.1 :: pending (TreeNode.right t.1) (listTail s'.1)) (natPred s.3) = just r
+                                  => pmap (\lam l => listAt l (natPred s.3)) (inv t.3) *> here
+                              | less : idec s.3 = {Nat} natPred s.3 => idec-small {s.3} (leN-to-ltN {0} {s.3} inv1.1)
+                              | shorter : DArray.len {pending s.2 s.1} = {Nat} suc (DArray.len {pending (TreeNode.right t.1) (listTail s'.1)})
+                                  => pmap (\lam (l : Array Int32) => l.len) (inv rest *> t.3)
+                         \in returns-bind t.2 (returns-if
+                               (\lam z => returns-pure (listAt-first (pending (TreeNode.right t.1) (listTail s'.1)) (inv less *> eqN-eq z) here'))
+                               (\lam z => \let | pos : ltN 0 (idec s.3) = true => leN-neq-lt {0} {idec s.3} (leN-0 {idec s.3}) (eqN-sym {0} {idec s.3} *> z)
+                                                | down : ltN (DArray.len {pending (TreeNode.right t.1) (listTail s'.1)}) (DArray.len {pending s.2 s.1}) = true
+                                                    => transport (\lam z => ltN (DArray.len {pending (TreeNode.right t.1) (listTail s'.1)}) z = true) (inv shorter) (ltN-suc _)
+                                           \in next (listTail s'.1, TreeNode.right t.1, idec s.3)
+                                                 (ltN-to-leN {0} {idec s.3} pos,
+                                                  pmap (\lam (i : Nat) => listAt (pending (TreeNode.right t.1) (listTail s'.1)) (natPred i)) less
+                                                    *> listAt-later (natPred s.3) (transport (\lam (i : Nat) => ltN 0 i = true) less pos) here',
+                                                  ltN-trans down inv1.3)
+                                                 down))))
+          fuel (s.1, s.2) idp (leN-ltN-trans (current-le s.2 s.1) inv1.3))
+       fuel (nil, root, k)
+       (k1,
+        pmap (\lam l => listAt l (natPred k)) (listAddAll-nil (inorder root)) *> e,
+        transport (\lam (z : Nat) => ltN z fuel = true) (inv (pmap (\lam (l : Array Int32) => l.len) (listAddAll-nil (inorder root)) *> inorder-len root)) enough)
+       (transport (\lam (z : Nat) => ltN z fuel = true) (inv (pmap (\lam (l : Array Int32) => l.len) (listAddAll-nil (inorder root)) *> inorder-len root)) enough)
+
+-- Search trees are sorted
+
+\func All (p : Int32 -> Bool) (xs : Array Int32) : Bool \elim xs
+  | nil => true
+  | x :: xs => p x and All p xs
+
+\func all-append {p : Int32 -> Bool} (xs ys : Array Int32) (a : All p xs = true) (b : All p ys = true) : All p (listAddAll xs ys) = true \elim xs
+  | nil => b
+  | x :: xs => true-and (and-true a).1 (all-append xs ys (and-true a).2 b)
+
+\func all-mono {p q : Int32 -> Bool} (f : \Pi (x : Int32) -> p x = true -> q x = true) (xs : Array Int32) (a : All p xs = true) : All q xs = true \elim xs
+  | nil => idp
+  | x :: xs => true-and (f x (and-true a).1) (all-mono f xs (and-true a).2)
+
+\func all-at {p : Int32 -> Bool} (xs : Array Int32) (i : Nat) {r : Int32} (a : All p xs = true) (e : listAt xs i = just r) : p r = true \elim xs, i
+  | nil, i => absurd (nothing/=just e)
+  | x :: xs, 0 => transport (\lam z => p z = true) (listAt-first xs idp e) (and-true a).1
+  | x :: xs, suc i => all-at xs i (and-true a).2 e
+
+\func Sorted (xs : Array Int32) : Bool \elim xs
+  | nil => true
+  | x :: xs => All (ilt x) xs and Sorted xs
+
+\func sorted-append (xs : Array Int32) (v : Int32) (ys : Array Int32) (a : All (\lam x => ilt x v) xs = true) (sx : Sorted xs = true) (sy : Sorted (v :: ys) = true)
+  : Sorted (listAddAll xs (v :: ys)) = true \elim xs
+  | nil => sy
+  | x :: xs => \let xv : ilt x v = true => (and-true a).1
+               \in true-and (all-append xs (v :: ys) (and-true sx).1 (true-and xv (all-mono (\lam y vy => ilt-trans {x} {v} {y} xv vy) ys (and-true sy).1)))
+                            (sorted-append xs v ys (and-true a).2 (and-true sx).2 sy)
+
+\func every-all {p : Int32 -> Bool} (t : Maybe TreeNode) (a : everyValue t p = true) : All p (inorder t) = true \elim t
+  | nothing => idp
+  | just (mkTreeNode v l r) => \let | vl-r => and-true {p v and everyValue l p} a
+                                    | v-l => and-true {p v} vl-r.1
+                               \in all-append (inorder l) (v :: inorder r) (every-all l v-l.2) (true-and v-l.1 (every-all r vl-r.2))
+
+\func inorder-sorted (t : Maybe TreeNode) (b : validBST t = true) : Sorted (inorder t) = true \elim t
+  | nothing => idp
+  | just (mkTreeNode v l r) =>
+      \let | b1 => and-true {everyValue l (\lam x => ilt x v) and everyValue r (\lam x => igt x v) and validBST l} b
+           | b2 => and-true {everyValue l (\lam x => ilt x v) and everyValue r (\lam x => igt x v)} b1.1
+           | b3 => and-true {everyValue l (\lam x => ilt x v)} b2.1
+      \in sorted-append (inorder l) v (inorder r) (every-all l b3.1) (inorder-sorted l b2.2) (true-and (every-all r b3.2) (inorder-sorted r b1.2))
+
+-- Counting
+
+\func count (p : Int32 -> Bool) (xs : Array Int32) : Nat \elim xs
+  | nil => 0
+  | x :: xs => if (p x) 1 0 Nat.+ count p xs
+
+\func count-append (p : Int32 -> Bool) (xs ys : Array Int32) : count p (listAddAll xs ys) = count p xs Nat.+ count p ys \elim xs
+  | nil => inv (zero-plus (count p ys))
+  | x :: xs => pmap (if (p x) 1 0 Nat.+) (count-append p xs ys) *> inv (plus-assoc (if (p x) 1 0) (count p xs) (count p ys))
+  \where
+    \func zero-plus (n : Nat) : 0 Nat.+ n = n => plus-comm 0 n
+
+\func count-inorder (p : Int32 -> Bool) (t : Maybe TreeNode) : count p (inorder t) = countValues t p \elim t
+  | nothing => idp
+  | just (mkTreeNode v l r) => count-append p (inorder l) (v :: inorder r)
+      *> pmap2 (\lam a b => a Nat.+ (if (p v) 1 0 Nat.+ b)) (count-inorder p l) (count-inorder p r)
+      *> inv (plus-assoc (countValues l p) (if (p v) 1 0) (countValues r p))
+      *> pmap (Nat.+ countValues r p) (plus-comm (countValues l p) (if (p v) 1 0))
+
+\func ilt-irrefl (x : Int32) : ilt x x = false => same (isNeg x) *> ltN-irrefl {x}
+  \where
+    \func same (s : Bool) {u : Bool} : iltSign s s u = u \elim s
+      | true => idp
+      | false => idp
+
+\func ilt-not {x y : Int32} (p : ilt x y = true) : ilt y x = false
+  => \case ilt y x \as b, idp : ilt y x = b \return b = false \with {
+    | false, _ => idp
+    | true, q => absurd (false/=true (inv (ilt-irrefl x) *> ilt-trans {x} {y} {x} p q))
+  }
+
+\func count-none {r : Int32} (xs : Array Int32) (a : All (ilt r) xs = true) : count (\lam x => ilt x r) xs = 0 \elim xs
+  | nil => idp
+  | x :: xs => pmap2 (Nat.+) (if-else {Nat} {ilt x r} {1} {0} (ilt-not {r} {x} (and-true a).1)) (count-none xs (and-true a).2)
+
+-- | Element `i` of a sorted list has `i` smaller ones.
+\func count-at (xs : Array Int32) (i : Nat) {r : Int32} (s : Sorted xs = true) (e : listAt xs i = just r) : count (\lam x => ilt x r) xs = i \elim xs, i
+  | nil, i => absurd (nothing/=just e)
+  | x :: xs, 0 => transport (\lam r => count (\lam x => ilt x r) (x :: xs) = 0) (listAt-first xs idp e)
+                    (pmap2 (Nat.+) (if-else {Nat} {ilt x x} {1} {0} (ilt-irrefl x)) (count-none xs (and-true s).1))
+  | x :: xs, suc i => pmap2 (Nat.+) (if-then {Nat} {ilt x r} {1} {0} (all-at xs i (and-true s).1 e)) (count-at xs i (and-true s).2 e) *> plus-1-l i
+
+\func has-inorder (t : Maybe TreeNode) (x : Int32) : listHas ieq (inorder t) x = hasValue t x \elim t
+  | nothing => idp
+  | just (mkTreeNode v l r) => listHas-addAll ieq (inorder l) (v :: inorder r) x
+      *> pmap2 (\lam a b => a or (ieq v x or b)) (has-inorder l x) (has-inorder r x) *> or-swap (hasValue l x) (ieq v x)
+  \where
+    \func or-swap (a b : Bool) {c : Bool} : (a or (b or c)) = (b or a or c) \elim a, b
+      | true, true => idp
+      | true, false => idp
+      | false, true => idp
+      | false, false => idp
+
+\func has-at (xs : Array Int32) (i : Nat) {r : Int32} (e : listAt xs i = just r) : listHas ieq xs r = true \elim xs, i
+  | nil, i => absurd (nothing/=just e)
+  | x :: xs, 0 => pmap (__ or listHas ieq xs r) (transport (\lam z => ieq x z = true) (listAt-first xs idp e) (eqN-refl {x}))
+  | x :: xs, suc i => pmap (ieq x r or) (has-at xs i e) *> or-true
+
+\func statement-proof : statement
+  => \lam root k (bst, _, _, k1, kn, _) =>
+      \let | pos : ltN 0 k = true => leN-to-ltN {0} {k} k1
+           | in-list : ltN (natPred k) (DArray.len {inorder root}) = true
+               => transport (\lam (z : Nat) => ltN (natPred k) z = true) (inv (inorder-len root)) (ltN-leN-trans (natPred-lt pos) kn)
+           | r => listAt-in (inorder root) (natPred k) in-list
+           | run => kth-ok (suc (nodeCount root)) root k k1 r.2 (ltN-suc (nodeCount root))
+      \in (r.1, (suc (suc (nodeCount root)), run.2 *> pmap rOk run.3),
+           (inv (has-inorder root r.1) *> has-at (inorder root) (natPred k) r.2,
+            pmap suc (inv (count-inorder (\lam x => ilt x r.1) root) *> count-at (inorder root) (natPred k) (inorder-sorted root bst) r.2) *> suc-natPred-pos pos))

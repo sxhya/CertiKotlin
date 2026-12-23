@@ -1,0 +1,94 @@
+-- | Tests of Kt.Collections. The expected orders of iteration are those of the JVM (OpenJDK).
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Strings
+\import Kt.Control
+\import Kt.Collections
+\import Kt.Run
+
+\func sameInts (r : Result (Array Int32)) (xs : Array Int32) : Bool => sameResult (listEq ieq) r (rOk xs)
+
+-- Lists
+
+\func xs : Array Int32 => 5 :: 6 :: 7 :: nil
+\func size : listSize {Int32} xs = 3 => idp
+\func get : listGet {Int32} xs 2 = rOk 7 => idp
+\func get-computed : listGet {Int32} xs (isub 2 1) = rOk 6 => idp
+\func get-end : sameResult ieq (listGet {Int32} xs 3) (rThrown IndexOutOfBoundsException) = true => idp
+\func get-negative : sameResult ieq (listGet {Int32} xs (neg32 1)) (rThrown IndexOutOfBoundsException) = true => idp
+\func add : listEq ieq (listAdd {Int32} xs 8) (5 :: 6 :: 7 :: 8 :: nil) = true => idp
+\func set : sameInts (listSet {Int32} xs 1 9) (5 :: 9 :: 7 :: nil) = true => idp
+\func set-end : sameResult (listEq ieq) (listSet {Int32} xs 3 9) (rThrown IndexOutOfBoundsException) = true => idp
+\func insert-front : sameInts (listInsert {Int32} xs 0 9) (9 :: 5 :: 6 :: 7 :: nil) = true => idp
+\func insert-end : sameInts (listInsert {Int32} xs 3 9) (5 :: 6 :: 7 :: 9 :: nil) = true => idp
+\func insert-out : sameResult (listEq ieq) (listInsert {Int32} xs 4 9) (rThrown IndexOutOfBoundsException) = true => idp
+\func drop-at : listEq ieq (listDropAt {Int32} xs 1) (5 :: 7 :: nil) = true => idp
+\func init : listEq ieq (listInit {Int32} xs) (5 :: 6 :: nil) = true => idp
+\func last : listLast {Int32} xs = rOk 7 => idp
+\func last-empty : sameResult ieq (listLast {Int32} nil) (rThrown NoSuchElementException) = true => idp
+\func has : listHas {Int32} ieq xs 6 = true => idp
+\func index-of : listIndexOf ieq xs 7 = 2 => idp
+\func index-of-absent : listIndexOf ieq xs 8 = neg32 1 => idp
+\func remove-first-equal : listEq ieq (listRemove ieq (5 :: 6 :: 5 :: nil) 5) (6 :: 5 :: nil) = true => idp
+\func reverse : listEq ieq (listReverse {Int32} xs) (7 :: 6 :: 5 :: nil) = true => idp
+\func sort : listEq ieq (listSort ile (3 :: neg32 1 :: 2 :: neg32 5 :: 3 :: 0 :: nil)) (neg32 5 :: neg32 1 :: 0 :: 2 :: 3 :: 3 :: nil) = true => idp
+\func fill-negative : sameResult (listEq ieq) (listFill {Int32} (neg32 1) 0) (rThrown IllegalArgumentException) = true => idp
+\func char-range : listEq ceq (charRange 97 101) (97 :: 98 :: 99 :: 100 :: 101 :: nil) = true => idp
+\func char-range-empty : listEq ceq (charRange 98 97) nil = true => idp
+\func ints-to-string : sEq (intsToString (1 :: neg32 20 :: 3 :: nil) (44 :: 32 :: nil)) (49 :: 44 :: 32 :: 45 :: 50 :: 48 :: 44 :: 32 :: 51 :: nil) = true => idp
+-- A list that is changed and read many times: each change is evaluated once.
+\func doubling (n : Nat) (\strict xs : Array Int32) : Result (Array Int32) \elim n
+  | 0 => rOk xs
+  | suc n => listGet xs 0 >>=R \lam a => listGet xs 0 >>=R \lam b => listSet xs 0 (imax a b) >>=R doubling n
+\func stored-evaluated : sameInts (doubling 40 xs) xs = true => idp
+
+-- Iteration over sets
+
+\func hashedInts (xs : Array Int32) : KMap Int32 (\Sigma) => setAddAll intKey hashMap xs
+\func hash-order-0 : sameInts (setList (hashedInts (17 :: 1 :: 33 :: neg32 1 :: 100000 :: 70000 :: 5 :: nil))) (neg32 1 :: 17 :: 1 :: 33 :: 100000 :: 70000 :: 5 :: nil) = true => idp
+\func hash-from-0 : sameInts (setList (hashSetFrom intKey (17 :: 1 :: 33 :: neg32 1 :: 100000 :: 70000 :: 5 :: nil))) (neg32 1 :: 17 :: 1 :: 33 :: 100000 :: 70000 :: 5 :: nil) = true => idp
+\func hash-order-1 : sameInts (setList (hashedInts (0 :: 123 :: 246 :: 66 :: 189 :: 9 :: 132 :: 255 :: 75 :: 198 :: 18 :: 141 :: 264 :: nil))) (0 :: 66 :: 132 :: 198 :: 264 :: 9 :: 75 :: 141 :: 18 :: 246 :: 123 :: 189 :: 255 :: nil) = true => idp
+\func hash-from-1 : sameInts (setList (hashSetFrom intKey (0 :: 123 :: 246 :: 66 :: 189 :: 9 :: 132 :: 255 :: 75 :: 198 :: 18 :: 141 :: 264 :: nil))) (0 :: 66 :: 132 :: 198 :: 264 :: 9 :: 75 :: 141 :: 18 :: 246 :: 123 :: 189 :: 255 :: nil) = true => idp
+\func hash-order-2 : sameInts (setList (hashedInts (neg32 5 :: neg32 6 :: 65536 :: 131072 :: 16 :: 0 :: 32 :: nil))) (16 :: 0 :: 32 :: 65536 :: 131072 :: neg32 5 :: neg32 6 :: nil) = true => idp
+\func hash-from-2 : sameInts (setList (hashSetFrom intKey (neg32 5 :: neg32 6 :: 65536 :: 131072 :: 16 :: 0 :: 32 :: nil))) (16 :: 0 :: 32 :: 65536 :: 131072 :: neg32 5 :: neg32 6 :: nil) = true => idp
+\func hash-order-3 : sameInts (setList (hashedInts (0 :: 64 :: 128 :: 192 :: 256 :: 320 :: 384 :: 448 :: 512 :: nil))) (0 :: 64 :: 128 :: 192 :: 256 :: 320 :: 384 :: 448 :: 512 :: nil) = true => idp
+\func hash-from-3 : sameInts (setList (hashSetFrom intKey (0 :: 64 :: 128 :: 192 :: 256 :: 320 :: 384 :: 448 :: 512 :: nil))) (0 :: 64 :: 128 :: 192 :: 256 :: 320 :: 384 :: 448 :: 512 :: nil) = true => idp
+\func hash-order-4 : sameInts (setList (hashedInts (0 :: 65 :: 130 :: 192 :: 257 :: 322 :: 384 :: 449 :: 514 :: 576 :: nil))) (0 :: 192 :: 384 :: 576 :: 65 :: 257 :: 449 :: 130 :: 322 :: 514 :: nil) = true => idp
+\func hash-from-4 : sameInts (setList (hashSetFrom intKey (0 :: 65 :: 130 :: 192 :: 257 :: 322 :: 384 :: 449 :: 514 :: 576 :: nil))) (0 :: 192 :: 384 :: 576 :: 65 :: 257 :: 449 :: 130 :: 322 :: 514 :: nil) = true => idp
+\func hash-of-4 : sameInts (setList (hashSetOf intKey (9 :: 4 :: 25 :: 2 :: nil))) (9 :: 25 :: 2 :: 4 :: nil) = true => idp
+\func hash-of-4b : sameInts (setList (hashSetOf intKey (3 :: 2 :: 1 :: 16 :: nil))) (16 :: 1 :: 2 :: 3 :: nil) = true => idp
+\func hash-removed : sameInts (setList (setAdd intKey (setRemove intKey (setRemove intKey (hashedInts (0 :: 5 :: 10 :: 15 :: 20 :: 25 :: 30 :: 35 :: 40 :: 45 :: 50 :: 55 :: 60 :: 65 :: 70 :: 75 :: 80 :: 85 :: 90 :: 95 :: 100 :: nil)) 35) 1) 35)) (0 :: 65 :: 35 :: 100 :: 5 :: 70 :: 40 :: 10 :: 75 :: 45 :: 15 :: 80 :: 50 :: 20 :: 85 :: 55 :: 25 :: 90 :: 60 :: 30 :: 95 :: nil) = true => idp
+\func hash-tree : sameInts (setList (hashedInts (0 :: 1024 :: 2048 :: 3072 :: 4096 :: 5120 :: 6144 :: 7168 :: 8192 :: 9216 :: 10240 :: 11264 :: nil))) nil = false => idp
+\func hash-tree-unsupported : sameResult (listEq ieq) (setList (hashedInts (0 :: 1024 :: 2048 :: 3072 :: 4096 :: 5120 :: 6144 :: 7168 :: 8192 :: 9216 :: 10240 :: 11264 :: nil))) (rUnsupported treeBucket) = true => idp
+\func words : Array KString => (101 :: 97 :: 116 :: nil : KString) :: (116 :: 101 :: 97 :: nil : KString) :: (116 :: 97 :: 110 :: nil : KString) :: (97 :: 116 :: 101 :: nil : KString) :: (110 :: 97 :: 116 :: nil : KString) :: (98 :: 97 :: 116 :: nil : KString) :: (nil : KString) :: (97 :: 98 :: 99 :: nil : KString) :: (104 :: 101 :: 108 :: 108 :: 111 :: 32 :: 119 :: 111 :: 114 :: 108 :: 100 :: nil : KString) :: nil
+\func hash-words : sameResult (listEq sEq) (setList (setAddAll stringKey hashMap words)) (rOk ((116 :: 97 :: 110 :: nil : KString) :: (110 :: 97 :: 116 :: nil : KString) :: (nil : KString) :: (116 :: 101 :: 97 :: nil : KString) :: (97 :: 116 :: 101 :: nil : KString) :: (97 :: 98 :: 99 :: nil : KString) :: (98 :: 97 :: 116 :: nil : KString) :: (101 :: 97 :: 116 :: nil : KString) :: (104 :: 101 :: 108 :: 108 :: 111 :: 32 :: 119 :: 111 :: 114 :: 108 :: 100 :: nil : KString) :: nil)) = true => idp
+\func hash-lists : sameResult (listEq (listEq ieq)) (setList (setAddAll (listKey intKey) hashMap ((1 :: 2 :: nil) :: (2 :: 1 :: nil) :: (neg32 3 :: nil) :: nil :: nil))) (rOk ((2 :: 1 :: nil) :: nil :: (1 :: 2 :: nil) :: (neg32 3 :: nil) :: nil)) = true => idp
+\func hash-chars : sameResult (listEq ceq) (setList (setAddAll charKey hashMap (122 :: 101 :: 98 :: 114 :: 97 :: 126 :: 33 :: nil))) (rOk (97 :: 33 :: 98 :: 114 :: 101 :: 122 :: 126 :: nil)) = true => idp
+\func hash-booleans : sameResult (listEq beq) (setList (setAddAll boolKey hashMap (true :: false :: nil))) (rOk (false :: true :: nil)) = true => idp
+\func linked-order : sameInts (setList (linkedSetOf intKey (17 :: 1 :: 33 :: 1 :: neg32 1 :: nil))) (17 :: 1 :: 33 :: neg32 1 :: nil) = true => idp
+
+-- Maps
+
+\func m : KMap Int32 Int32 => mapPut intKey (mapPut intKey (mapPut intKey hashMap 17 1) 1 2) 17 3
+\func map-get : mapGet intKey m 17 = just 3 => idp
+\func map-absent : mapGet intKey m 2 = nothing => idp
+\func map-get-or : mapGetOr intKey m 2 7 = 7 => idp
+\func map-size : mapSize m = 2 => idp
+\func map-keeps-place : sameInts (mapValues m) (3 :: 2 :: nil) = true => idp
+\func map-mods : mapMods m = 2 => idp
+\func map-remove : sameInts (mapValues (mapRemove intKey m 17)) (2 :: nil) = true => idp
+\func map-remove-mods : mapMods (mapRemove intKey m 17) = 3 => idp
+\func map-remove-absent-mods : mapMods (mapRemove intKey m 5) = 2 => idp
+\func map-keys : setHas intKey (mapKeys m) 1 = true => idp
+\func map-clear : mapIsEmpty (mapClear m) = true => idp
+
+-- Loops
+
+\func sum (xs : Array Int32) : Result Int32 => forElementsR {Int32} {Int32} xs 0 (\lam x s again => again (iadd s x)) rOk
+\func loop-sum : sum xs = rOk 18 => idp
+-- `for (k in m.keys) m[k] = 0` is allowed, and `for (k in m.keys) m[k + 100] = 0` is not.
+\func changing (f : Int32 -> Int32) : Result (KMap Int32 Int32) => setList m >>=R \lam ks =>
+  forElementsR {KMap Int32 Int32} {KMap Int32 Int32} ks m (\lam k s again => unchangedR (mapMods m) (mapMods s) (again (mapPut intKey s (f k) 0))) rOk
+\func loop-values : sameInts (changing (\lam k => k) >>=R mapValues) (0 :: 0 :: nil) = true => idp
+\func loop-keys : sameResult (\lam _ _ => true) (changing (iadd 100)) (rThrown ConcurrentModificationException) = true => idp

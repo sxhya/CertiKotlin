@@ -1,0 +1,98 @@
+-- | Proof of 018's statement: `deserialize(serialize(root))` is `root` (Spec.ard).
+--
+-- A tree is written in preorder, each node as a token and a comma. `text t rest` is that text in front
+-- of `rest`, and `tokens t rest` the tokens in front of others:
+--
+-- 1. `serialize` appends `text t` to its `StringBuilder` (`serialize-ok`);
+-- 2. `split(",")` turns `text t` into `tokens t`, since no token has a comma (`split-text`);
+-- 3. `deserialize` takes the tokens of one tree off the queue, whatever follows them, and returns the tree
+--    (`deserialize-ok`): a printed number is not "null", and `toInt` reads it back.
+--
+-- Both recursions go by induction on fuel above the number of nodes.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Strings
+\import Kt.StringLemmas
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import problems.p018_serialize_and_deserialize_binary_tree.Solution
+\import problems.p018_serialize_and_deserialize_binary_tree.Spec
+
+-- | A run of `m >>=R k` goes on with what `m` returns.
+\func then {A B : \Type} {m : Result A} {a : A} {k : A -> Result B} {o : Result B} (e : m = rOk a) (h : k a = o) : (m >>=R k) = o
+  => transport (\lam m' => (m' >>=R k) = o) (inv e) h
+
+\func null-token : KString => 110 :: 117 :: 108 :: 108 :: nil
+
+-- 1. Writing
+
+\func text (t : Maybe TreeNode) (rest : KString) : KString \elim t
+  | nothing => sAppend null-token (44 :: rest)
+  | just (mkTreeNode v l r) => sAppend (sOfInt v) (44 :: text l (text r rest))
+
+\func text-append (t : Maybe TreeNode) (a b : KString) : sAppend (text t a) b = text t (sAppend a b) \elim t
+  | nothing => idp
+  | just (mkTreeNode v l r) => sAppend-assoc (sOfInt v) (44 :: text l (text r a)) b
+      *> pmap (sAppend (sOfInt v)) (cons-eq idp (text-append l (text r a) b *> pmap (text l) (text-append r a b)))
+
+-- | What the code appends for a node: the number, a comma, the left subtree and the right one.
+\func text-node (sb : KString) (v : Int32) (l r : Maybe TreeNode)
+  : sAppend (sAppend (sAppend (sAppend sb (sOfInt v)) (44 :: nil)) (text l nil)) (text r nil) = sAppend sb (text (just (mkTreeNode v l r)) nil)
+  => sAppend-assoc (sAppend (sAppend sb (sOfInt v)) (44 :: nil)) (text l nil) (text r nil)
+     *> pmap (sAppend (sAppend (sAppend sb (sOfInt v)) (44 :: nil))) (text-append l nil (text r nil))
+     *> sAppend-assoc (sAppend sb (sOfInt v)) (44 :: nil) (text l (text r nil))
+     *> sAppend-assoc sb (sOfInt v) (44 :: text l (text r nil))
+
+\func serialize-ok (fuel : Nat) (t : Maybe TreeNode) (sb : KString) (enough : ltN (nodeCount t) fuel = true)
+  : Codec'.serialize'2 fuel mkCodec' t sb = rOk (sAppend sb (text t nil)) \elim fuel, t
+  | 0, t => absurd (false/=true (inv (no-fuel (nodeCount t)) *> enough))
+  | suc f, nothing => idp
+  | suc f, just (mkTreeNode v l r) =>
+      then (serialize-ok f l (sAppend (sAppend sb (sOfInt v)) (44 :: nil)) (ltN-below (ltN-plus-l (nodeCount l) (nodeCount r)) enough))
+        (then (serialize-ok f r _ (ltN-below (ltN-plus-r (nodeCount l) (nodeCount r)) enough))
+          (pmap rOk (text-node sb v l r)))
+
+\func no-fuel (n : Nat) : ltN n 0 = false \elim n
+  | 0 => idp
+  | suc _ => idp
+
+-- 2. Splitting
+
+\func tokens (t : Maybe TreeNode) (rest : Array KString) : Array KString \elim t
+  | nothing => null-token :: rest
+  | just (mkTreeNode v l r) => sOfInt v :: tokens l (tokens r rest)
+
+\func split-text (t : Maybe TreeNode) (rest : KString) : sSplit (text t rest) 44 = {Array KString} tokens t (sSplit rest 44) \elim t
+  | nothing => sSplit-first null-token rest 44 (idp, (idp, (idp, (idp, ()))))
+  | just (mkTreeNode v l r) => sSplit-first (sOfInt v) (text l (text r rest)) 44 (print-no-comma v)
+      *> list-cons-eq idp (split-text l (text r rest) *> pmap (tokens l) (split-text r rest))
+
+-- 3. Reading
+
+-- | A printed number is not "null", which `toInt` would not read.
+\func not-null (v : Int32) : sEq (sOfInt v) null-token = false
+  => \case sEq (sOfInt v) null-token \as b, idp : sEq (sOfInt v) null-token = b \return b = false \with {
+    | false, _ => idp
+    | true, q => absurd (notOkR (pmap sToInt (inv (sEq-eq (sOfInt v) null-token q)) *> toInt-print v) idp)
+  }
+
+\func deserialize-ok (fuel : Nat) (t : Maybe TreeNode) (rest : Array KString) (enough : ltN (nodeCount t) fuel = true)
+  : Codec'.deserialize'2 fuel mkCodec' (tokens t rest) = rOk (t, rest) \elim fuel, t
+  | 0, t => absurd (false/=true (inv (no-fuel (nodeCount t)) *> enough))
+  | suc f, nothing => idp
+  | suc f, just (mkTreeNode v l r) =>
+      if-else (not-null v)
+      *> then (toInt-print v)
+          (then (deserialize-ok f l (tokens r rest) (ltN-below (ltN-plus-l (nodeCount l) (nodeCount r)) enough))
+            (then (deserialize-ok f r rest (ltN-below (ltN-plus-r (nodeCount l) (nodeCount r)) enough)) idp))
+
+\func statement-proof : statement
+  => \lam root _ =>
+      \let fuel : ltN (nodeCount root) (suc (nodeCount root)) = true => ltN-suc (nodeCount root)
+      \in (text root nil,
+           then (serialize-ok (suc (nodeCount root)) root nil fuel) idp,
+           then (pmap (Codec'.deserialize'2 (suc (nodeCount root)) mkCodec') (split-text root nil) *> deserialize-ok (suc (nodeCount root)) root (nil :: nil) fuel) idp)

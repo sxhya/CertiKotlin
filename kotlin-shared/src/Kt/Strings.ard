@@ -63,6 +63,30 @@
   | true => rOk (sTake (natSub to from) (sDrop from s))
   | false => rThrown StringIndexOutOfBoundsException
 
+-- | `s.substring(from)`
+\func sSubstringFrom (s : KString) (\strict from : Int32) : Result KString
+  => if (leN from s.len) (rOk (sDrop from s)) (rThrown StringIndexOutOfBoundsException)
+
+-- | `sb.deleteCharAt(i)`
+\func sDeleteAt (s : KString) (\strict i : Int32) : Result KString
+  => if (ltN i s.len) (rOk (sAppend (sTake i s) (sDrop (suc i) s))) (rThrown StringIndexOutOfBoundsException)
+
+-- | `sb.setLength(n)`: cut, or filled up with characters of code 0.
+\func sSetLength (s : KString) (\strict n : Int32) : Result KString
+  => if (isNeg n) (rThrown StringIndexOutOfBoundsException) (rOk (resized s n))
+  \where
+    \func resized (s : KString) (n : Nat) : KString \elim s, n
+      | _, 0 => nil
+      | nil, suc n => 0 :: resized nil n
+      | c :: s, suc n => c :: resized s n
+
+-- | `s.reversed()`, `sb.reverse()`. The JVM keeps pairs of surrogates in order, which is not modelled.
+\func sReverse (s : KString) : Result KString => onto s nil
+  \where
+    \func onto (s : KString) (\strict r : KString) : Result KString \elim s
+      | nil => rOk r
+      | c :: s => if (leN 55296 c and ltN c 57344) (rUnsupported notAscii) (onto s (c :: r))
+
 -- | `s.toCharArray()`
 \func sToChars (s : KString) : Arr Char16 => aOf {Char16} 0 s
 
@@ -92,7 +116,17 @@
   | x :: nil => x
   | x :: y :: xs => sAppend x (sAppend sep (sJoin (y :: xs) sep))
 
--- Numbers
+-- Values as strings
+
+-- | `c.toString()`, `b.toString()`, and `sb.append(s)` for an `s` that may be `null`
+\func sOfChar (c : Char16) : KString => c :: nil
+\func sOfBool (b : Bool) : KString \elim b
+  | true => 116 :: 114 :: 117 :: 101 :: nil
+  | false => 102 :: 97 :: 108 :: 115 :: 101 :: nil
+\func sOrNull (s : Maybe KString) : KString \elim s
+  | nothing => 110 :: 117 :: 108 :: 108 :: nil
+  | just s => s
+
 
 -- | `n.toString()`, `sb.append(n)`
 \func sOfInt (\strict n : Int32) : KString => if (isNeg n) (45 :: digits 10 (natSub 4294967296 n) nil) (digits 10 n nil)

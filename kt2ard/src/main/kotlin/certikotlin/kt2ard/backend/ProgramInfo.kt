@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.declarations.IrValueDeclaration
+import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrMemberAccessExpression
 import org.jetbrains.kotlin.ir.declarations.name
@@ -97,6 +98,15 @@ class ProgramInfo(module: IrModuleFragment) {
 
     fun arendName(f: IrFunction): String = arendNames.getValue(f)
 
+    /** The functions that use lists, sets, maps or other things that only code without a heap has ([Sharing]). */
+    val usesCollections: Set<IrFunction> by lazy { arendNames.keys.filterTo(mutableSetOf()) { Sharing.needsValues(this, it) } }
+
+    /** The variables that hold a part of a map which is put back after it has changed. */
+    val detached: Set<IrVariable> by lazy { arendNames.keys.flatMapTo(mutableSetOf()) { Sharing.detached(types, it) } }
+
+    /** Why functions that use collections cannot be translated. */
+    val violations = mutableMapOf<IrFunction, Unsupported>()
+
     /** The effect of every user function. */
     val effects: Map<IrFunction, FunctionEffects> by lazy {
         Ownership.statePassing(this, Effects.tiers(this, arendNames.keys.filterIsInstance<IrSimpleFunction>()))
@@ -180,7 +190,7 @@ class ProgramInfo(module: IrModuleFragment) {
     fun usesStrings(file: IrFile): Boolean {
         var found = false
         fun type(t: org.jetbrains.kotlin.ir.types.IrType) {
-            if (t.classFqName?.asString() == "kotlin.String") found = true
+            if (t.classFqName?.asString().let { it == "kotlin.String" || it == Collections.BUILDER }) found = true
         }
         file.acceptVoid(object : IrVisitorVoid() {
             override fun visitElement(element: IrElement) {
@@ -193,6 +203,9 @@ class ProgramInfo(module: IrModuleFragment) {
         })
         return found
     }
+
+    /** Whether [file]'s code uses collections, so that its module imports kotlin-shared's Kt.Collections. */
+    fun usesCollections(file: IrFile): Boolean = usesCollections.any { it.fileOrNull == file }
 
     fun modulePath(file: IrFile): List<String> =
         file.packageFqName.pathSegments().map { it.asString() } + file.name.removeSuffix(".kt")

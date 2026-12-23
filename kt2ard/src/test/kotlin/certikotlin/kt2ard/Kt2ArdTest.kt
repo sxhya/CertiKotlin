@@ -1488,9 +1488,46 @@ class Kt2ArdTest {
         assertTrue(messages.any { "compares references" in it }, messages.joinToString("\n"))
     }
 
+    /** Lists, sets, maps and `StringBuilder`s compute what they compute on the JVM (`collections/Accepted.kt`). */
+    @Test
+    fun `collections are values that compute what the JVM computes`() {
+        val source = resource("collections/Accepted.kt")
+        val (result, messages) = compile(kotlinFile("src/demo/Accepted.kt", source))
+        assertIs<ArendBackendPipelineArtifact>(result, messages.joinToString("\n"))
+        val cases = Regex("// (=> |throws )(.*)\nfun (\\w+)\\(").findAll(source).map { it.destructured }.toList()
+        assertEquals(97, cases.size)
+        val checks = cases.joinToString("\n") { (kind, value, name) ->
+            val expected = if (kind == "throws ") "(rThrown $value)" else "(rOk (${(value.map { "${it.code}" } + "nil").joinToString(" :: ")}))"
+            "\\func $name-ok : sameResult sEq ($name 200) $expected = true => idp"
+        }
+        val arend = arendCli()
+        out.resolve("demo/Check.ard").writeText(
+            listOf("Kt.Base", "Kt.Int32", "Kt.Pure", "Kt.Strings", "Kt.Run", "demo.Accepted").joinToString("\n") { "\\import $it" } + "\n" + checks + "\n",
+        )
+        assertArendAccepts(arend)
+    }
+
+    /** What would give a collection that changes two names is an error at that function (`collections/Rejected.kt`). */
+    @Test
+    fun `rejects collections that change while something else refers to them`() {
+        val source = resource("collections/Rejected.kt")
+        val (result, messages) = compile(kotlinFile("src/demo/Rejected.kt", source))
+        assertEquals(ExitCode.COMPILATION_ERROR, result.exitCode)
+        val reasons = source.lines().filter { it.startsWith("// rejected: ") }.map { it.removePrefix("// rejected: ") }
+        val errors = messages.filter { it.startsWith("ERROR: ") }
+        assertEquals(reasons.size, errors.size, errors.joinToString("\n"))
+        for ((reason, error) in reasons.zip(errors)) assertTrue(reason in error, "no `$reason` in `$error`")
+        assertNoOutput()
+    }
+
+    private fun resource(path: String): String = javaClass.classLoader.getResource(path)!!.readText()
+
     @Test
     fun `translates the supported samples and reports the rest without crashing`() {
-        val supported = setOf("004", "005", "006", "007", "008", "009", "012", "016", "017", "019", "030")
+        val supported = setOf(
+            "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012",
+            "015", "016", "017", "018", "019", "020", "021", "022", "023", "028", "030",
+        )
         val samples = File(System.getProperty("certikotlin.samples")).listFiles { d -> d.resolve("Solution.kt").isFile }!!.sorted()
         assertEquals(30, samples.size)
         for (dir in samples) {

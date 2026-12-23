@@ -163,6 +163,7 @@ object Effects {
         private var usesHeap = false
 
         fun run(): FunctionEffects {
+            if (f in program.usesCollections) return collectionEffects()
             f.parameters.forEachIndexed { i, p -> if (isHeapValue(p.type)) origins[p.symbol] = setOf(Origin.Param(i)) }
             val body = f.body ?: return FunctionEffects(2, emptySet(), setOf(Origin.Unknown))
             // Assignments in loops can come after the uses they reach, so repeat until stable.
@@ -183,6 +184,24 @@ object Effects {
                 else -> 0
             }
             return FunctionEffects(tier, mutatedParams, resultOrigins)
+        }
+
+        /** A function that uses collections changes them only through its variables ([Sharing]). */
+        private fun collectionEffects(): FunctionEffects {
+            val changed = mutableSetOf<IrValueDeclaration>()
+            f.body?.acceptVoid(object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+                override fun visitSetValue(expression: IrSetValue) {
+                    changed += expression.symbol.owner
+                    visitElement(expression)
+                }
+                override fun visitCall(expression: IrCall) {
+                    changed += Sharing.changes(program, expression) { effects[it]?.mutatedParams.orEmpty() }.flatten()
+                    visitElement(expression)
+                }
+            })
+            val mutated = f.parameters.indices.filterTo(mutableSetOf()) { f.parameters[it] in changed }
+            return FunctionEffects(if (mutated.isEmpty()) 0 else 2, mutated, if (isHeapValue(f.returnType)) setOf(Origin.Fresh) else emptySet())
         }
 
         private val visitor = object : IrVisitorVoid() {
@@ -285,7 +304,7 @@ object Effects {
         }
 
         /** An array, or an instance of a user class that is not a value class. */
-        private fun isHeapValue(t: IrType): Boolean = program.types.isArray(t) || isObject(t)
+        private fun isHeapValue(t: IrType): Boolean = program.types.isMutable(t) || isObject(t)
 
         private fun isObject(t: IrType): Boolean = program.types.userClass(t)?.let { !program.isValueClass(it) } == true
     }

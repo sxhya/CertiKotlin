@@ -1,0 +1,27 @@
+-- The specification of problem 018 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Strings
+\import problems.p018_serialize_and_deserialize_binary_tree.Solution
+
+-- The number of nodes.
+\func nodeCount (t : Maybe TreeNode) : Nat \elim t
+  | nothing => 0
+  | just (mkTreeNode _ l r) => suc (nodeCount l Nat.+ nodeCount r)
+
+-- What problem.md guarantees of the input (Constraints). The values of the nodes are any `Int`s.
+\func Input (root : Maybe TreeNode) : \Type =>
+  leN (nodeCount root) 10000
+
+-- The statement: for every tree that problem.md allows, `serialize` returns a string from which
+-- `deserialize` returns that tree: `deserialize(serialize(root))` is `root`. Each does so with at most
+-- `nodeCount root + 2` nested calls, which is how deep its stack grows (see SUBSET.md 13.8).
+\func statement : \Type =>
+  \Pi (root : Maybe TreeNode) -> Input root
+    -> \Sigma (data : KString)
+              (Codec'.serialize-returns-in (nodeCount root Nat.+ 2) root data)
+              (Codec'.deserialize-returns-in (nodeCount root Nat.+ 2) data root)

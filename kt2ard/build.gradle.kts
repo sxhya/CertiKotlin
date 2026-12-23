@@ -145,7 +145,7 @@ tasks.register<Exec>("testKotlinShared") {
     outputs.file(marker).withPropertyName("marker")
     dependsOn(typecheckKotlinShared)
     executable = arendExecutable.get()
-    args("--no-daemon", kotlinSharedDir.asFile.path, "-t", "Kt.Int32Test", "Kt.PureTest", "Kt.StringsTest", "Kt.SymbolicTest")
+    args("--no-daemon", kotlinSharedDir.asFile.path, "-t", "Kt.Int32Test", "Kt.PureTest", "Kt.StringsTest", "Kt.CollectionsTest", "Kt.SymbolicTest")
     timeout = arendTimeout.map { Duration.ofSeconds(it) }
     isIgnoreExitValue = true
     standardOutput = ByteArrayOutputStream()

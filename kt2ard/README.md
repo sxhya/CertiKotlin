@@ -9,11 +9,21 @@ and `for` over `Int` ranges and over primitive arrays; `break`, `continue` and e
 `?:`, `!!` and smart casts; final classes with properties, and value classes as Arend data types;
 recursion; primitive arrays, including `IntArray(n) { v }` with an initializer that does not use
 the index and cannot throw, and `max()`; arrays of primitive arrays, in code that needs no heap; and
-`String` with `length`, `s[i]`, `substring(a, b)`, `isEmpty`, `==` and constants. Each function is translated by its
-[effect tier](#effect-tiers). **11 of the 30 samples translate** (004, 005, 006, 007, 008, 009, 012,
-016, 017, 019, 030), and 68 of their 69 test cases are proved in Arend; the other one, 007's
-`large-coin-values`, is checked on the JVM only (see [Usage](#usage)). The other 19 samples stop with a
-diagnostic naming the first missing type or model.
+`String` and `StringBuilder`; and lists, sets and maps ([below](#collections)), with the lambdas of
+`map`, `forEach`, `let` and the like, and local functions. Each function is translated by its
+[effect tier](#effect-tiers). **23 of the 30 samples translate** (all but 013, 014, 024, 025, 026, 027
+and 029), and 143 of their 145 test cases are proved in Arend; the other two, 007's
+`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). Thirteen of them have
+specifications, all proved; ten of the twelve that use collections have none yet. The other 7 samples stop
+with a diagnostic naming the first thing that is missing:
+
+| Sample | Missing |
+|---|---|
+| 013 | objects with identity and mutable fields (`Node`) in collections |
+| 014, 029 | `PriorityQueue`, which SUBSET.md 13.3 leaves out |
+| 024, 025 | mutable fields of `Solution`, next to an `Array<CharArray>` that changes |
+| 026 | a list that shares its rows with the argument, and `sortBy` |
+| 027 | `Double` |
 
 ## Pipeline
 
@@ -33,6 +43,9 @@ ArendBackendPipelinePhase       IR → one Arend module per Kotlin file   (ours)
 | `pipeline/` | the phase chain; files are written only if translation reported no errors |
 | `backend/ArendBackend.kt` | per-file modules: top-level `\func`s, a data type per value class, a `\module` per other class with its constructor `new` |
 | `backend/Effects.kt` | value classes, and the effect tier of each function |
+| `backend/Lowering.kt` | runs first: inlines the lambdas of stdlib functions into loops and blocks, and turns local functions into private ones |
+| `backend/Collections.kt` | what each operation on strings, lists, sets and maps means in kotlin-shared |
+| `backend/Sharing.kt` | checks that a collection that changes has one owner ([Collections](#collections)) |
 | `backend/Ownership.kt` | which functions change only arrays that nothing else refers to, and so are translated by [state passing](#state-passing) |
 | `backend/FunctionTranslator.kt` | the translation of function bodies (below), in heap or pure mode |
 | `backend/Models.kt` | the model table: what each library call means in kotlin-shared |
@@ -123,8 +136,8 @@ SUBSET.md 13.7):
   `liftR`, freezing each array argument into a value first and thawing an array result into a new
   heap array. This is exact: such a callee neither changes its arguments nor keeps them, and its array
   result is fresh. Code without a heap never calls tier 2, since then it would be of tier 1.
-- **In the samples.** 005, 009, 016, 017 and 030 change nothing, and 008, 012 and 019 go by state passing: all are
-  of tier 0. 004, 006 and 007 (they fill a new array) are of tier 1. None is of tier 2.
+- **In the samples.** 005, 009, 016, 017 and 030 change nothing, and 008, 012, 019 and the twelve that use
+  collections go by state passing: all are of tier 0. 004, 006 and 007 (they fill a new array) are of tier 1. None is of tier 2.
 
 ### State passing
 
@@ -171,7 +184,52 @@ Where one fails, the function stays on the heap (tier 2, or 1), and so do the fu
 arrays. A function of tier 1 that calls no such function also stays as it is. This check is part of
 the translator, so it is trusted, like the rest of it. A function that throws loses the state it had
 reached; nothing can see that, since `try` is not translated, and translating it will need `rThrown` to
-carry the state. Collections and objects with `var`s are not passed as state yet.
+carry the state. Objects with `var`s are not passed as state yet.
+
+### Collections
+
+Lists, sets, maps and `StringBuilder`s are values too (kotlin-shared's `Kt.Collections`), and there is no
+heap version of them. A function that uses one is always of tier 0, by state passing: `list.add(x)` binds
+`list` to the longer list in the code that follows, and a function that changes a collection parameter
+returns the new collection with its result. Where `Ownership.kt` falls back to the heap, `Sharing.kt`
+reports an error, since nothing else would be exact.
+
+**What is translated.** `List`/`MutableList` and the classes used as lists (`ArrayList`, `LinkedList`,
+`ArrayDeque`, `Queue`), `Set` and `Map` with their hash and linked classes, and `Map.Entry`. The
+operations are a table by name in `Collections.kt`; one that is not there is an error. Lambdas are
+supported as arguments of the stdlib functions that `Lowering.kt` inlines: `let`, `run`, `with`, `also`,
+`apply`, `repeat`, `forEach`, `map`, `filter`, `all`, `any`, `none`, `find`, `count`, `sumOf`, `fold`,
+`getOrPut`, `List(n) { }`, `Array(n) { }` and a few variants. A local function becomes a private function that takes the
+variables it captures as further parameters, last, and returns the ones it assigns.
+
+**What is checked.** The translation is exact if no change to a collection can be seen under another name:
+
+- *Owners.* Each collection that changes is held by one variable, or by one place in another collection.
+  Giving it to something else (`res.add(list)`, `m[k] = list`, `val b = a`) is a move: the variable
+  cannot be used afterwards, unless it gets a new value first. To go on changing it, add a copy
+  (`res.add(ArrayList(list))`, `list.toList()`). Copying a list of lists copies only the outer one.
+- *Borrows.* `val r = g[i]` and `m[k]!!` name a part of `g` or `m`. A change through `r` is written back to its
+  place, and while `r` is used later, nothing else may change `g`.
+- *Parts taken out.* `val l = m.getOrDefault(k, new)` or `m[k] ?: new`, changed and then put back by
+  `m[k] = l` on every path.
+- *Loops.* `for (x in xs)` needs `xs` to stay as it is, as does an operation whose later argument changes it.
+  A loop over a map or a set whose keys change throws `ConcurrentModificationException`, as on the JVM.
+- *Parameters.* A returned collection is a new one, not an argument or a part of one. If a function changes a
+  parameter that could be part of another one, it must be private, so that all its calls are checked.
+
+`src/test/resources/collections/` has programs for each rule: `Accepted.kt`, whose results are those of
+the JVM and are proved in Arend, and `Rejected.kt`, with the message for each. Like `Ownership.kt`, the
+check is trusted.
+
+**Assumptions.** As with rows of arrays, nothing checks that the collections inside an argument from
+outside the program are different objects. Hash maps and sets iterate in the JVM's order (SUBSET.md 13.6); a run
+that iterates one whose table holds a tree bucket ends in `rUnsupported treeBucket`. An index out of
+bounds in a list from `listOf(a, b, ...)` throws `IndexOutOfBoundsException`, where the JVM throws its
+subclass for arrays.
+
+**Not yet.** Goals (below) are not generated for functions whose code uses `for` over a collection or
+operations that have no step lemma; such a function keeps its views and contract, and statements about
+it are proved from the code.
 
 ## Specifications
 
@@ -425,6 +483,16 @@ specifications are on non-negative values.
 
 Values stay small: the bounds of the specification (at most 100 houses of 1000, 100000 lines of
 10000, 20000 bars of 100000) keep every sum and product below 2^31, so no operation wraps.
+
+**018 and 020 are proved** directly from their code, with the facts of kotlin-shared's
+`Kt.CollectionLemmas` and `Kt.StringLemmas`, since goals do not cover collections yet.
+
+- **018**: `deserialize(serialize(root))` is `root`, for every tree. `serialize` appends the tree in preorder,
+  a token and a comma for each node; `split(",")` finds these tokens, since none has a comma; and
+  `deserialize` takes the tokens of one tree off the queue, whatever follows them.
+- **020**: `kthSmallest` returns a value of the tree with `k - 1` smaller ones. `current` and the stack stand for
+  the values still to come, in order (`pending`): going left does not change them, and a pop takes the
+  first one off. In a search tree that order is ascending.
 
 **019 is proved** with contracts and generated goals. By state passing its code has no heap:
 `maxGain` returns the value of `best` with its result.

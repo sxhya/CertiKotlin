@@ -338,7 +338,7 @@ Hash codes are those of the JVM: `Int` and `Char` hash to their value, `Boolean`
 insertion order, as Kotlin documents.
 
 **Corpus:** `002`, `021`, `028` and `029` iterate hash maps with `String`, `Int` and `Char` keys, all
-covered without edits. This rule replaces the earlier proposal (AREND_PLAN §2.2 #1) to require
+covered without edits (kt2ard translates `002`, `021` and `028`). This rule replaces the earlier proposal (AREND_PLAN §2.2 #1) to require
 `mutableMapOf` in those four files.
 
 ### 13.7 Value classes and effect tiers
@@ -358,7 +358,7 @@ A function's **effect tier** is what it changes that its caller can see:
 
 | Tier | The function may change | How a checker can treat it |
 |---|---|---|
-| 0 | nothing, or only arrays that nothing else can refer to | a function of values, which returns the new values of its caller's arrays that it changes |
+| 0 | nothing, or only arrays and collections that nothing else can refer to | a function of values, which returns the new values of its caller's arrays and collections that it changes |
 | 1 | only arrays and objects it allocates, which it may return | a function of values, whose body uses a private heap |
 | 2 | its caller's arrays or objects, which something else may refer to | a function of the heap, with frame conditions |
 
@@ -377,7 +377,9 @@ build each node with its children instead of assigning them after construction. 
 `016`, `017` and `030` change nothing (tier 0); `019`'s `maxGain` changes its `best` argument, an array
 that only `maxPathSum` holds, so both are of tier 0 by state passing, as are `008`, which fills its own
 table, and `012`, whose `dfs` changes the grid; `004`, `006` and `007` are of tier
-1. Among the others, `024`
+1. The twelve that use lists, sets, maps or `StringBuilder`s (`001`, `002`, `003`, `010`, `011`, `015`,
+`018`, `020`–`023`, `028`) are of tier 0 by state passing: kt2ard has no heap version of collections, and
+rejects code where a collection that changes has a second name (kt2ard README, "Collections"). Among the others, `024`
 and `025` change their input board in place, and `013` builds a mutable, cyclic
 graph of `Node`s.
 

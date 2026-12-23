@@ -20,7 +20,7 @@ object Models {
     class Model(val effectful: Boolean, val build: (Call) -> AExpr)
 
     fun signature(f: IrFunction): String =
-        "${f.fqNameWhenAvailable}(" + f.parameters.joinToString(",") { it.type.classFqName?.asString() ?: "?" } + ")"
+        if (Collections.isIntrinsic(f)) "<${f.name}>" else "${f.fqNameWhenAvailable}(" + f.parameters.joinToString(",") { it.type.classFqName?.asString() ?: "?" } + ")"
 
     fun find(f: IrFunction, mode: Mode = Mode.HEAP): Model? = signature(f).let { common[it] ?: (if (mode == Mode.PURE) pure else heap)[it] }
 
@@ -41,6 +41,7 @@ object Models {
     private val stringReads = mapOf(
         "$STRING.get($STRING,$INT)" to "sGet",
         "kotlin.text.substring($STRING,$INT,$INT)" to "sSubstring",
+        "kotlin.text.substring($STRING,$INT)" to "sSubstringFrom",
     )
 
     private val primitiveArrays = listOf(
@@ -68,6 +69,8 @@ object Models {
         put("$CHAR.plus($CHAR,$INT)", pure("cplus"))
         put("$CHAR.minus($CHAR,$INT)", pure("cminus"))
         put("$CHAR.<get-code>($CHAR)", pure("ccode"))
+        put("$INT.toString($INT)", pure("sOfInt"))
+        put("$CHAR.toString($CHAR)", pure("sOfChar"))
 
         // Strings (Kt.Strings)
         put("$STRING.<get-length>($STRING)", pure("sLength"))
@@ -154,6 +157,9 @@ object Models {
         s in arraySets || s in arrayIterators || s in indices || (s in pure && primitiveArrays.any { "(${it.first}" in s })
     }
 
+    /** `a[i]` on a primitive array. */
+    fun isArrayRead(f: IrFunction): Boolean = signature(f).let { s -> primitiveArrays.any { s == "${it.first}.get(${it.first},$INT)" } }
+
     /** Whether a call of [f] is a plain function of values in both modes: total, and without effects. */
     fun isTotalAndPure(f: IrFunction): Boolean = signature(f) in common
 
@@ -173,6 +179,12 @@ object Models {
 
     /** `for (x in arr)` over a primitive array: the iterator a `for` loop asks the array for, by element kind. */
     val arrayIterators: Map<String, ArrayElement> = primitiveArrays.associate { "${it.first}.iterator(${it.first})" to it.third }
+
+    /** `a..b` over `Char`, which a `for` loop goes through as a list. */
+    val charRange = "$CHAR.rangeTo($CHAR,$CHAR)"
+
+    /** `0 until n` in code that [Lowering] writes. */
+    const val INTRINSIC_UNTIL = "<until>"
 
     /** Progressions that `for` loops iterate without allocating them. */
     val rangeTo = "$INT.rangeTo($INT,$INT)"

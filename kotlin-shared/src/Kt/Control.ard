@@ -29,6 +29,12 @@
     | true => body i s (\lam s' => forProgression f (iadd i step) (not (ieq i last)) last step s' body exit)
   }
 
+-- | `for (x in xs)` over the elements of a list; see `forElementsR`.
+\func forElements {S R A : \Type} (xs : Array A) (\strict s : S)
+  (body : A -> S -> (S -> KM R) -> KM R) (exit : S -> KM R) : KM R \elim xs
+  | nil => exit s
+  | x :: xs => body x s (\lam s' => forElements xs s' body exit)
+
 -- | `!!`, and the implicit check on a platform-typed value (SUBSET.md 13.3).
 \func notNull {A : \Type} (m : Maybe A) : KM A \elim m
   | nothing => throw NullPointerException
@@ -63,6 +69,14 @@
     | false => exit s
     | true => body i s (\lam s' => forProgressionR f (iadd i step) (not (ieq i last)) last step s' body exit)
   }
+
+-- | `for (x in xs)` over the elements of a list: `body x s again` for each `x`, where `again s'` goes on
+-- with the next element and state `s'`; and `exit s` after the last. It recurses on the list, so it
+-- takes no fuel.
+\func forElementsR {S R A : \Type} (xs : Array A) (\strict s : S)
+  (body : A -> S -> (S -> Result R) -> Result R) (exit : S -> Result R) : Result R \elim xs
+  | nil => exit s
+  | x :: xs => body x s (\lam s' => forElementsR xs s' body exit)
 
 \func notNullR {A : \Type} (m : Maybe A) : Result A \elim m
   | nothing => throwR NullPointerException

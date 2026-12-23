@@ -64,16 +64,24 @@ object Ownership {
             if (d is IrProperty) passing -= calledFunctions(d.backingField?.initializer)
             if (d is IrAnonymousInitializer) passing -= calledFunctions(d.body)
         }
-        fun callers() = functions.filter { f -> callees.getValue(f).any { it in passing } }
+        // Collections are values whatever happens: a function that cannot be translated so is an error ([Sharing]).
+        val values = functions.filter { it in program.usesCollections }.toSet()
+        passing += values
+        fun callers() = functions.filter { f -> f !in values && callees.getValue(f).any { it in passing } }
         while (true) {
-            val failing = (passing + callers()).filterIsInstance<IrSimpleFunction>()
+            val failing = (passing - values + callers()).filterIsInstance<IrSimpleFunction>()
                 .filter { !Checker(program, it, effects, passing).check() }
             val before = passing.size
             for (f in failing) {
                 passing -= f
-                passing -= callees.getValue(f)
+                passing -= callees.getValue(f) - values
             }
             if (passing.size == before) break
+        }
+        for (f in values) try {
+            Sharing.check(program, f, effects, passing)
+        } catch (e: Unsupported) {
+            program.violations[f] = e
         }
         val pure = passing + callers()
         return effects.mapValues { (f, e) -> if (f in pure) FunctionEffects(0, e.mutatedParams, emptySet(), statePassing = true) else e }
@@ -110,10 +118,13 @@ object Ownership {
         while (true) {
             if (x !is IrVariable || x.isVar) return x
             val named = (x.initializer as? IrGetValue)?.symbol?.owner ?: return x
-            if (named is IrVariable && named.isVar || named.type != x.type) return x
+            if (isReassigned(named) || named.type != x.type && !Collections.sameKind(named.type, x.type)) return x
             x = named
         }
     }
+
+    /** Whether [v] may get another value: a `var`, or a parameter that stands for one ([Lowering]). */
+    fun isReassigned(v: IrValueDeclaration): Boolean = v is IrVariable && v.isVar || v is IrValueParameter && v.isAssignable
 
     /** The variable that holds the array [e], or the array of arrays that [e] is a row of. */
     fun holder(e: IrExpression?): IrValueDeclaration? = when (e) {

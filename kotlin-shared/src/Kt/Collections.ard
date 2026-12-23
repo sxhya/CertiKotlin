@@ -1,0 +1,429 @@
+-- | Kotlin's lists, sets and maps as values (SUBSET.md section 8 and 13.6). kt2ard translates code that
+-- changes them by state passing: an operation that changes a collection returns the new one.
+--
+-- A list of any class (`ArrayList`, `LinkedList`, `ArrayDeque`, `Queue`, `listOf(...)`) is the Arend
+-- `Array` of its elements. The classes differ in what operations cost, which is not modelled. An index
+-- out of bounds throws `IndexOutOfBoundsException`; for lists from `listOf(a, b, ...)` the JVM throws
+-- its subclass for arrays.
+--
+-- Sets and maps are lists of entries in the order in which their keys were added, with what else their
+-- iteration order depends on (`Order`): `HashMap` and `HashSet` iterate in the order of the JVM's hash
+-- table, by bucket. A map also counts the changes to its set of keys, as the JVM does (`mods`), which is
+-- how a loop over a map notices that the map changed under it.
+--
+-- Data that an operation returns is evaluated (`cons`, and `\strict` in the data types): Arend does not
+-- share the results of pending computations, so a collection that held some would compute them again at
+-- every read.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Strings
+
+-- Lists
+
+\func KList (A : \Type) => Array A
+
+-- | `x :: xs`, evaluated.
+\func cons {A : \Type} (\strict x : A) (\strict xs : Array A) : Array A => x :: xs
+
+-- | `xs.size`
+\func listSize {A : \Type} (xs : Array A) : Int32 => xs.len Nat.mod 4294967296
+\func listIsEmpty {A : \Type} (xs : Array A) : Bool \elim xs
+  | nil => true
+  | _ :: _ => false
+\func listLastIndex {A : \Type} (xs : Array A) : Int32 => isub (listSize xs) 1
+
+-- | Element `n`, if there is one.
+\func listAt {A : \Type} (xs : Array A) (n : Nat) : Maybe A \elim xs, n
+  | nil, _ => nothing
+  | x :: _, 0 => just x
+  | _ :: xs, suc n => listAt xs n
+
+-- | `xs[i]`. As in `aGet`, a negative index is above every size.
+\func listGet {A : \Type} (xs : Array A) (\strict i : Int32) : Result A => orThrow IndexOutOfBoundsException (listAt xs i)
+
+\func orThrow {A : \Type} (e : Exn) (m : Maybe A) : Result A \elim m
+  | nothing => rThrown e
+  | just a => rOk a
+
+-- | `xs.first()`, `queue.remove()`, `deque.pop()` without the removal
+\func listFirst {A : \Type} (xs : Array A) : Result A => orThrow NoSuchElementException (listFirstOrNull xs)
+\func listLast {A : \Type} (xs : Array A) : Result A => orThrow NoSuchElementException (listLastOrNull xs)
+
+-- | `xs.firstOrNull()`, `queue.peek()`
+\func listFirstOrNull {A : \Type} (xs : Array A) : Maybe A \elim xs
+  | nil => nothing
+  | x :: _ => just x
+
+\func listLastOrNull {A : \Type} (xs : Array A) : Maybe A \elim xs
+  | nil => nothing
+  | x :: nil => just x
+  | _ :: y :: xs => listLastOrNull (y :: xs)
+
+-- | `xs.add(x)`, `xs + x`
+\func listAdd {A : \Type} (xs : Array A) (\strict x : A) : Array A \elim xs
+  | nil => x :: nil
+  | y :: xs => cons y (listAdd xs x)
+
+-- | `xs.addAll(ys)`, `xs + ys`
+\func listAddAll {A : \Type} (xs ys : Array A) : Array A \elim xs
+  | nil => ys
+  | x :: xs => cons x (listAddAll xs ys)
+
+-- | `xs[i] = x`
+\func listSet {A : \Type} (xs : Array A) (\strict i : Int32) (\strict x : A) : Result (Array A)
+  => if (ltN i xs.len) (rOk (listPut xs i x)) (rThrown IndexOutOfBoundsException)
+
+-- | The list with `x` for element `n`; unchanged if it has no element `n`.
+\func listPut {A : \Type} (xs : Array A) (n : Nat) (\strict x : A) : Array A \elim xs, n
+  | nil, _ => nil
+  | _ :: xs, 0 => x :: xs
+  | y :: xs, suc n => cons y (listPut xs n x)
+
+-- | `xs.add(i, x)`
+\func listInsert {A : \Type} (xs : Array A) (\strict i : Int32) (\strict x : A) : Result (Array A)
+  => if (leN i xs.len) (rOk (insert-at xs i x)) (rThrown IndexOutOfBoundsException)
+  \where
+    \func insert-at {A : \Type} (xs : Array A) (n : Nat) (\strict x : A) : Array A \elim xs, n
+      | xs, 0 => x :: xs
+      | nil, suc _ => x :: nil
+      | y :: xs, suc n => cons y (insert-at xs n x)
+
+-- | The list without element `n`: `xs.removeAt(n)`, which returns the element (`listGet`).
+\func listDropAt {A : \Type} (xs : Array A) (n : Nat) : Array A \elim xs, n
+  | nil, _ => nil
+  | _ :: xs, 0 => xs
+  | x :: xs, suc n => cons x (listDropAt xs n)
+
+-- | The list without its first element, or its last one.
+\func listTail {A : \Type} (xs : Array A) : Array A \elim xs
+  | nil => nil
+  | _ :: xs => xs
+
+\func listInit {A : \Type} (xs : Array A) : Array A \elim xs
+  | nil => nil
+  | _ :: nil => nil
+  | x :: y :: xs => cons x (listInit (y :: xs))
+
+-- | `x in xs`, where `eq` is `==` on the elements.
+\func listHas {A : \Type} (eq : A -> A -> Bool) (xs : Array A) (\strict x : A) : Bool \elim xs
+  | nil => false
+  | y :: xs => eq y x or listHas eq xs x
+
+-- | The list without the first element equal to `x`: `xs.remove(x)`, which returns whether there was one (`listHas`).
+\func listRemove {A : \Type} (eq : A -> A -> Bool) (xs : Array A) (\strict x : A) : Array A \elim xs
+  | nil => nil
+  | y :: xs => if (eq y x) xs (cons y (listRemove eq xs x))
+
+-- | `xs.indexOf(x)`
+\func listIndexOf {A : \Type} (eq : A -> A -> Bool) (xs : Array A) (\strict x : A) : Int32 => index-from eq xs x 0
+  \where
+    \func index-from {A : \Type} (eq : A -> A -> Bool) (xs : Array A) (\strict x : A) (\strict n : Nat) : Int32 \elim xs
+      | nil => neg32 1
+      | y :: xs => if (eq y x) (n Nat.mod 4294967296) (index-from eq xs x (suc n))
+
+-- | `xs == ys`
+\func listEq {A : \Type} (eq : A -> A -> Bool) (xs ys : Array A) : Bool \elim xs, ys
+  | nil, nil => true
+  | x :: xs, y :: ys => eq x y and listEq eq xs ys
+  | _, _ => false
+
+-- | `xs.reversed()`
+\func listReverse {A : \Type} (xs : Array A) : Array A => onto xs nil
+  \where
+    \func onto {A : \Type} (xs ys : Array A) : Array A \elim xs
+      | nil => ys
+      | x :: xs => onto xs (x :: ys)
+
+\func listMap {A B : \Type} (f : A -> B) (xs : Array A) : Array B \elim xs
+  | nil => nil
+  | x :: xs => cons (f x) (listMap f xs)
+
+-- | The elements in ascending order of `le`; equal ones stay in their order.
+\func listSort {A : \Type} (le : A -> A -> Bool) (xs : Array A) : Array A \elim xs
+  | nil => nil
+  | x :: xs => sorted-insert le x (listSort le xs)
+  \where
+    \func sorted-insert {A : \Type} (le : A -> A -> Bool) (\strict x : A) (\strict xs : Array A) : Array A \elim xs
+      | nil => x :: nil
+      | y :: ys => if (le x y) (x :: y :: ys) (cons y (sorted-insert le x ys))
+
+-- | `MutableList(n) { x }`, for an `x` that is the same for each element or a new object each time.
+\func listFill {A : \Type} (\strict n : Int32) (\strict x : A) : Result (Array A)
+  => if (isNeg n) (rThrown IllegalArgumentException) (rOk (copies n x))
+  \where
+    \func copies {A : \Type} (n : Nat) (\strict x : A) : Array A \elim n
+      | 0 => nil
+      | suc n => cons x (copies n x)
+
+-- | `n` elements from the start of the list, and the others: `xs.take(n)`, `xs.drop(n)` for `n >= 0`.
+\func listTake {A : \Type} (xs : Array A) (\strict n : Int32) : Result (Array A)
+  => if (isNeg n) (rThrown IllegalArgumentException) (rOk (take-n xs n))
+  \where
+    \func take-n {A : \Type} (xs : Array A) (n : Nat) : Array A \elim xs, n
+      | nil, _ => nil
+      | _ :: _, 0 => nil
+      | x :: xs, suc n => cons x (take-n xs n)
+
+\func listDrop {A : \Type} (xs : Array A) (\strict n : Int32) : Result (Array A)
+  => if (isNeg n) (rThrown IllegalArgumentException) (rOk (drop-n xs n))
+  \where
+    \func drop-n {A : \Type} (xs : Array A) (n : Nat) : Array A \elim xs, n
+      | nil, _ => nil
+      | x :: xs, 0 => x :: xs
+      | _ :: xs, suc n => drop-n xs n
+
+-- | `ArrayList(n)`, `List(n) { ... }` before its first element: an empty list for `n` elements
+\func newListOf {A : \Type} (\strict n : Int32) : Result (Array A) => if (isNeg n) (rThrown IllegalArgumentException) (rOk nil)
+
+-- | `xs.sum()`, `xs.max()`, `xs.min()`
+\func listSum (xs : Array Int32) : Int32 => sum-from xs 0
+  \where
+    \func sum-from (xs : Array Int32) (\strict s : Int32) : Int32 \elim xs
+      | nil => s
+      | x :: xs => sum-from xs (iadd s x)
+
+\func listMax (xs : Array Int32) : Result Int32 => best imax xs
+  \where {
+    \func best (choose : Int32 -> Int32 -> Int32) (xs : Array Int32) : Result Int32 \elim xs
+      | nil => rThrown NoSuchElementException
+      | x :: xs => rOk (best-from choose xs x)
+    \func best-from (choose : Int32 -> Int32 -> Int32) (xs : Array Int32) (\strict m : Int32) : Int32 \elim xs
+      | nil => m
+      | x :: xs => best-from choose xs (choose m x)
+  }
+\func listMin (xs : Array Int32) : Result Int32 => listMax.best imin xs
+
+-- Lists and arrays
+
+-- | The size of `Array(n) { ... }`.
+\func arraySize (\strict n : Int32) : Result Int32 => if (isNeg n) (rThrown NegativeArraySizeException) (rOk n)
+
+-- | `arr.toList()`, `arr.toMutableList()`
+\func listOfArr {A : \Type} (xs : Arr A) : Array A => elements-from xs 0 (alen xs)
+  \where
+    -- The `n` elements from `i` on.
+    \func elements-from {A : \Type} (xs : Arr A) (\strict i : Nat) (n : Nat) : Array A \elim n
+      | 0 => nil
+      | suc n => cons (nth xs i) (elements-from xs (suc i) n)
+
+-- | `ints.sort()`, `chars.sort()`: for elements ordered by `le`, `d` the JVM's default for them
+\func aSort {A : \Type} (d : A) (le : A -> A -> Bool) (xs : Arr A) : Arr A => aOf d (listSort le (listOfArr xs))
+
+-- | `arr.fill(v)`
+\func aFillAll {A : \Type} (d : A) (xs : Arr A) (\strict v : A) : Arr A => aOf d (listFill.copies (alen xs) v)
+
+-- | `a..b` over `Char`, as the list of its characters.
+\func charRange (\strict a b : Char16) : Array Char16 => chars-from a (natSub (suc b) a)
+  \where
+    \func chars-from (\strict a : Nat) (n : Nat) : Array Char16 \elim n
+      | 0 => nil
+      | suc n => cons {Char16} (a Nat.mod 65536) (chars-from (suc a) n)
+
+-- | `xs.joinToString()` of numbers
+\func intsToString (xs : Array Int32) (sep : KString) : KString => sJoin (listMap {Int32} {KString} sOfInt xs) sep
+
+-- | `xs.joinToString()` of characters
+\func charsToString (xs : Array Char16) (sep : KString) : KString => sJoin (listMap {Char16} {KString} sOfChar xs) sep
+
+-- Keys of sets and maps
+
+-- | `==` and `hashCode()` of a type of keys.
+\data Key (K : \Type) | keyed (K -> K -> Bool) (K -> Int32)
+
+\func keyEq {K : \Type} (k : Key K) : K -> K -> Bool \elim k
+  | keyed eq _ => eq
+
+\func keyHash {K : \Type} (k : Key K) : K -> Int32 \elim k
+  | keyed _ h => h
+
+\func intKey : Key Int32 => keyed ieq (\lam n => n)
+\func charKey : Key Char16 => keyed ceq ccode
+\func boolKey : Key Bool => keyed beq (\lam b => if {Int32} b 1231 1237)
+\func stringKey : Key KString => keyed sEq (hashOver {Char16} ccode 0)
+\func listKey {A : \Type} (k : Key A) : Key (Array A) => keyed (listEq (keyEq k)) (hashOver (keyHash k) 1)
+
+-- | `31 * h + e` over the elements' hash codes `e`, from `h` on.
+\func hashOver {A : \Type} (hash : A -> Int32) (\strict h : Nat) (xs : Array A) : Int32 \elim xs
+  | nil => h Nat.mod 4294967296
+  | x :: xs => hashOver hash ((31 Nat.* h Nat.+ hash x) Nat.mod 4294967296) xs
+
+-- Maps
+
+-- | What the iteration order of a set or map is.
+\data Order
+  | inserted           -- `LinkedHashMap`, `mutableMapOf()`, `toMutableSet()`: the order in which keys were added
+  | hashed (\strict cap : Nat) -- `HashMap`, `HashSet`: by bucket of a table with `cap` buckets, 0 before the first key
+  | treed              -- a hash table with a bucket that the JVM made a tree: not modelled
+
+-- | An entry; `hash` is its key's hash code as the hash table uses it, or 0 where no order depends on it.
+\data Entry (K V : \Type) | mkEntry (\strict hash : Nat) (\strict k : K) (\strict v : V)
+
+\data KMap (K V : \Type) | kmap (order : Order) (\strict mods : Nat) (\strict entries : Array (Entry K V))
+
+\func entryKey {K V : \Type} (e : Entry K V) : K \elim e
+  | mkEntry _ k _ => k
+\func entryValue {K V : \Type} (e : Entry K V) : V \elim e
+  | mkEntry _ _ v => v
+\func entryHash {K V : \Type} (e : Entry K V) : Nat \elim e
+  | mkEntry h _ _ => h
+
+\func mapOrder {K V : \Type} (m : KMap K V) : Order \elim m
+  | kmap o _ _ => o
+\func mapMods {K V : \Type} (m : KMap K V) : Nat \elim m
+  | kmap _ n _ => n
+\func mapEntries {K V : \Type} (m : KMap K V) : Array (Entry K V) \elim m
+  | kmap _ _ es => es
+
+-- | `mutableMapOf()` and `HashMap()`
+\func linkedMap {K V : \Type} : KMap K V => kmap inserted 0 nil
+\func hashMap {K V : \Type} : KMap K V => kmap (hashed 0) 0 nil
+
+\func mapSize {K V : \Type} (m : KMap K V) : Int32 => listSize (mapEntries m)
+\func mapIsEmpty {K V : \Type} (m : KMap K V) : Bool => listIsEmpty (mapEntries m)
+
+-- | `m[k]`
+\func mapGet {K V : \Type} (key : Key K) (m : KMap K V) (\strict k : K) : Maybe V => find-entry (keyEq key) (mapEntries m) k
+  \where
+    \func find-entry {K V : \Type} (eq : K -> K -> Bool) (es : Array (Entry K V)) (\strict k : K) : Maybe V \elim es
+      | nil => nothing
+      | e :: es => if (eq (entryKey e) k) (just (entryValue e)) (find-entry eq es k)
+
+-- | `k in m`, `m.containsKey(k)`
+\func mapHas {K V : \Type} (key : Key K) (m : KMap K V) (\strict k : K) : Bool => not (isNothing (mapGet key m k))
+
+-- | `m.getOrDefault(k, d)`
+\func mapGetOr {K V : \Type} (key : Key K) (m : KMap K V) (\strict k : K) (\strict d : V) : V => maybe d (\lam v => v) (mapGet key m k)
+
+-- | `m[k] = v`: a key that is there keeps its place and does not count as a change.
+\func mapPut {K V : \Type} (key : Key K) (\strict m : KMap K V) (\strict k : K) (\strict v : V) : KMap K V
+  => if (mapHas key m k) (kmap (mapOrder m) (mapMods m) (replace-value (keyEq key) (mapEntries m) k v)) (added (keyHash key) m k v)
+  \where {
+    \func replace-value {K V : \Type} (eq : K -> K -> Bool) (es : Array (Entry K V)) (\strict k : K) (\strict v : V) : Array (Entry K V) \elim es
+      | nil => nil
+      | e :: es => if (eq (entryKey e) k) (cons (mkEntry (entryHash e) (entryKey e) v) es) (cons e (replace-value eq es k v))
+
+    -- The map with a key it did not have.
+    \func added {K V : \Type} (hash : K -> Int32) (m : KMap K V) (\strict k : K) (\strict v : V) : KMap K V \elim m
+      | kmap inserted mods es => kmap inserted (suc mods) (listAdd es (mkEntry 0 k v))
+      | kmap treed mods es => kmap treed (suc mods) (listAdd es (mkEntry 0 k v))
+      | kmap (hashed cap) mods es => grown (atLeast16 cap) (spread (hash k)) es
+          (suc mods) (listAdd es (mkEntry (spread (hash k)) k v))
+
+    -- `HashMap()` gets its table of 16 buckets with its first key.
+    \func atLeast16 (cap : Nat) : Nat \elim cap
+      | 0 => 16
+      | suc n => suc n
+
+    -- What the JVM does to its table when a key with hash `h` joins `old`: a bucket that gets a ninth key
+    -- becomes a tree, or the table grows if it has fewer than 64 buckets; and then it grows if there are
+    -- more keys than three quarters of the buckets.
+    \func grown {K V : \Type} (\strict cap h : Nat) (old : Array (Entry K V)) (mods : Nat) (\strict es : Array (Entry K V)) : KMap K V
+      => if (leN 8 (in-bucket cap (h Nat.mod cap) old))
+            (if (ltN cap 64) (fitted (2 Nat.* cap) mods es) (kmap treed mods es))
+            (fitted cap mods es)
+
+    \func fitted {K V : \Type} (\strict cap : Nat) (mods : Nat) (\strict es : Array (Entry K V)) : KMap K V
+      => kmap (hashed (if (ltN (3 Nat.* cap Nat.div 4) es.len) (2 Nat.* cap) cap)) mods es
+
+    -- The number of keys in bucket `b` of `cap`.
+    \func in-bucket {K V : \Type} (\strict cap b : Nat) (es : Array (Entry K V)) : Nat \elim es
+      | nil => 0
+      | e :: es => if (eqN (entryHash e Nat.mod cap) b) (suc (in-bucket cap b es)) (in-bucket cap b es)
+  }
+
+-- | `h xor (h ushr 16)`: the bucket of a key is this modulo the number of buckets.
+\func spread (\strict h : Int32) : Nat => low-xor h (h Nat.div 65536)
+  \where {
+    \func low-xor (h : Nat) (\strict hi : Nat) : Nat \elim hi
+      | 0 => h
+      | suc q => suc q Nat.* 65536 Nat.+ natXor 16 (h Nat.mod 65536) (suc q)
+
+    -- Bitwise `xor` of numbers below `2 ^ bits`.
+    \func natXor (bits : Nat) (\strict a b : Nat) : Nat \elim bits
+      | 0 => 0
+      | suc bits => (a Nat.+ b) Nat.mod 2 Nat.+ 2 Nat.* natXor bits (a Nat.div 2) (b Nat.div 2)
+  }
+
+-- | The map without the key `k`: `m.remove(k)`, which returns the value (`mapGet`).
+\func mapRemove {K V : \Type} (key : Key K) (\strict m : KMap K V) (\strict k : K) : KMap K V
+  => if (mapHas key m k) (kmap (mapOrder m) (suc (mapMods m)) (without (keyEq key) (mapEntries m) k)) m
+  \where
+    \func without {K V : \Type} (eq : K -> K -> Bool) (es : Array (Entry K V)) (\strict k : K) : Array (Entry K V) \elim es
+      | nil => nil
+      | e :: es => if (eq (entryKey e) k) es (cons e (without eq es k))
+
+-- | `m.clear()`. A hash table keeps its size, and counts this as a change even when it was empty.
+\func mapClear {K V : \Type} (m : KMap K V) : KMap K V \elim m
+  | kmap treed mods _ => kmap treed (suc mods) nil
+  | kmap o mods _ => kmap o (suc mods) nil
+
+-- Iteration
+
+-- | The entries in the order of iteration.
+\func mapOrdered {K V : \Type} (m : KMap K V) : Result (Array (Entry K V)) \elim m
+  | kmap inserted _ es => rOk es
+  | kmap (hashed cap) _ es => rOk (listSort (before cap) es)
+  | kmap treed _ _ => rUnsupported treeBucket
+  \where
+    -- Whether `a`, which was added before `b`, comes before it.
+    \func before {K V : \Type} (cap : Nat) (a b : Entry K V) : Bool => leN (entryHash a Nat.mod cap) (entryHash b Nat.mod cap)
+
+-- | `for ((k, v) in m)`, `m.entries`: the pairs of a map
+\func mapPairs {K V : \Type} (m : KMap K V) : Result (Array (\Sigma K V)) => mapOrdered m >>=R \lam es => rOk (listMap pair-of es)
+  \where
+    \func pair-of {K V : \Type} (e : Entry K V) : \Sigma K V \elim e
+      | mkEntry _ k v => (k, v)
+
+-- | `m.values`
+\func mapValues {K V : \Type} (m : KMap K V) : Result (Array V) => mapOrdered m >>=R \lam es => rOk (listMap entryValue es)
+
+-- | A change of a map's set of keys since a loop over it began, before the loop takes another key.
+\func unchangedR {R : \Type} (\strict before now : Nat) (go : Result R) : Result R
+  => if (eqN before now) go (rThrown ConcurrentModificationException)
+
+-- Sets
+
+-- | A set is a map from its elements to nothing, as in the JVM.
+\func KSet (A : \Type) => KMap A (\Sigma)
+
+\func setHas {A : \Type} (key : Key A) (s : KMap A (\Sigma)) (\strict x : A) : Bool => mapHas key s x
+
+-- | `s.add(x)`, which returns whether `x` was new (`setHas`); and `s.remove(x)`
+\func setAdd {A : \Type} (key : Key A) (\strict s : KMap A (\Sigma)) (\strict x : A) : KMap A (\Sigma)
+  => if (setHas key s x) s (mapPut.added (keyHash key) s x ())
+\func setRemove {A : \Type} (key : Key A) (\strict s : KMap A (\Sigma)) (\strict x : A) : KMap A (\Sigma) => mapRemove key s x
+
+-- | `s.addAll(xs)`
+\func setAddAll {A : \Type} (key : Key A) (\strict s : KMap A (\Sigma)) (xs : Array A) : KMap A (\Sigma) \elim xs
+  | nil => s
+  | x :: xs => setAddAll key (setAdd key s x) xs
+
+-- | `xs.toMutableSet()`, `xs.toSet()`, `setOf(...)`
+\func linkedSetOf {A : \Type} (key : Key A) (xs : Array A) : KMap A (\Sigma) => setAddAll key linkedMap xs
+
+-- | `HashSet(xs)`, and `xs.toHashSet()` or `hashSetOf(...)`: hash tables that are large enough from the start.
+\func hashSetFrom {A : \Type} (key : Key A) (xs : Array A) : KMap A (\Sigma) => sized key (atLeast16 (suc (4 Nat.* xs.len Nat.div 3))) xs
+  \where {
+    \func atLeast16 (n : Nat) : Nat => if (ltN n 16) 16 n
+
+    -- The elements in a table for `n` keys: its size is the smallest power of 2 that is at least `n`.
+    \func sized {A : \Type} (key : Key A) (n : Nat) (xs : Array A) : KMap A (\Sigma) => setAddAll key (kmap (hashed (doubled 31 1 n)) 0 nil) xs
+
+    \func doubled (steps : Nat) (\strict cap : Nat) (n : Nat) : Nat \elim steps
+      | 0 => cap
+      | suc steps => if (ltN cap n) (doubled steps (2 Nat.* cap) n) cap
+  }
+
+\func hashSetOf {A : \Type} (key : Key A) (xs : Array A) : KMap A (\Sigma)
+  => hashSetFrom.sized key (if (ltN xs.len 3) (suc xs.len) (suc (4 Nat.* xs.len Nat.div 3))) xs
+
+-- | The elements in the order of iteration; `s.toList()`
+\func setList {A V : \Type} (s : KMap A V) : Result (Array A) => mapOrdered s >>=R \lam es => rOk (listMap entryKey es)
+
+-- | `m.keys`
+\func mapKeys {K V : \Type} (m : KMap K V) : KMap K (\Sigma) \elim m
+  | kmap o mods es => kmap o mods (listMap key-only es)
+  \where
+    \func key-only {K V : \Type} (e : Entry K V) : Entry K (\Sigma) \elim e
+      | mkEntry h k _ => mkEntry h k ()

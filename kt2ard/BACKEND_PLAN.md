@@ -5,8 +5,8 @@ Status (2026-12-21): partly implemented. kt2ard translates the SnaKt-like core (
 plan in two places: there is no separate intermediate form, because the translation goes from IR
 straight to continuation-passing Arend, with join points and variables carried as explicit state;
 and tests compare with `sameResult` instead of `=` (kt2ard README, "Arend pitfalls"). Not done
-yet: strings, `Array<T>`, collections and the JVM `HashMap` order of SUBSET.md 13.6, lambdas and
-local functions, exceptions, `Double`, and the proofs of §6.
+at that date: strings, `Array<T>`, collections and the JVM `HashMap` order of SUBSET.md 13.6, lambdas and
+local functions (all done since, for 23 samples: `kt2ard/README.md` has the current state), exceptions, `Double`, and the proofs of §6.
 
 Original status: plan only, nothing here is implemented. It builds on `samples/SUBSET.md` (what the subset
 is) and `samples/AREND_PLAN.md` (the choice-free semantics: `KM`, `Outcome`, `Heap`, fuel). Where
@@ -322,8 +322,9 @@ Proposals for the translator and the proofs, after goal generation for loops and
    Have it match once on `node` after the null check and use the payload from then on.
 2. **State passing, as Aeneas does.** Done for primitive arrays with one owner (kt2ard README,
    "State passing"), and for arrays of them, with an assumption about the input where one comes from
-   outside: 008, 012 and 019 have no heap code, and are proved. Next: objects with `var` fields of
-   these types (024), rows with a name (`g[i][j] += v`), and collections and `StringBuilder` (018, 020, 022). Tier 1 functions
+   outside: 008, 012 and 019 have no heap code, and are proved. Done also for lists, sets, maps and
+   `StringBuilder` (kt2ard README, "Collections"). 018 and 020, which use them, are
+   proved, with the lemmas of `Kt.CollectionLemmas`. Next: specifications for the other ten, goals for loops over collections, and objects with `var` fields (024, 025). Tier 1 functions
    that fill their own arrays (004, 006, 007) could move to it too, which would replace the array
    models of `Kt.Models`, but their proofs are against today's goals.
 3. **A Hoare/WP layer over `KM`.** Triples with exceptional postconditions, like seL4's `validE`

@@ -1,0 +1,55 @@
+-- The specification of problem 020 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p020_kth_smallest_element_in_a_bst.Solution
+
+-- The number of nodes.
+\func nodeCount (t : Maybe TreeNode) : Nat \elim t
+  | nothing => 0
+  | just (mkTreeNode _ l r) => suc (nodeCount l Nat.+ nodeCount r)
+
+-- Every value in the tree satisfies `p`.
+\func everyValue (t : Maybe TreeNode) (p : Int32 -> Bool) : Bool \elim t
+  | nothing => true
+  | just (mkTreeNode v l r) => p v and everyValue l p and everyValue r p
+
+-- Some value in the tree is `x`.
+\func hasValue (t : Maybe TreeNode) (x : Int32) : Bool \elim t
+  | nothing => false
+  | just (mkTreeNode v l r) => ieq v x or hasValue l x or hasValue r x
+
+-- The number of nodes whose value satisfies `p`.
+\func countValues (t : Maybe TreeNode) (p : Int32 -> Bool) : Nat \elim t
+  | nothing => 0
+  | just (mkTreeNode v l r) => if (p v) 1 0 Nat.+ countValues l p Nat.+ countValues r p
+
+-- A binary search tree: for every node, every value in its left subtree is less than the node's
+-- value, every value in its right subtree is greater, and both subtrees are binary search trees. (So
+-- no value is there twice.)
+\func validBST (t : Maybe TreeNode) : Bool \elim t
+  | nothing => true
+  | just (mkTreeNode v l r) => everyValue l (\lam x => ilt x v) and everyValue r (\lam x => igt x v) and validBST l and validBST r
+
+-- What problem.md guarantees of the input (Statement and Constraints).
+\func Input (root : Maybe TreeNode) (k : Int32) : \Type =>
+  \Sigma (validBST root)
+         (leN 1 (nodeCount root))
+         (leN (nodeCount root) 10000)
+         (leN 1 k)
+         (leN k (nodeCount root))
+         (everyValue root (between 0 10000))
+
+-- What problem.md asks of the answer `result`, the `k`-th smallest value: it is a value of the tree, and
+-- `k - 1` values are smaller.
+\func Answer (root : Maybe TreeNode) (k result : Int32) : \Type =>
+  \Sigma (hasValue root result)
+         (suc (countValues root (\lam x => ilt x result)) = {Nat} k)
+
+-- The statement: on every input that problem.md allows, `kthSmallest` returns an answer.
+\func statement : \Type =>
+  \Pi (root : Maybe TreeNode) (k : Int32) -> Input root k
+    -> \Sigma (result : Int32) (Solution.kthSmallest-returns root k result) (Answer root k result)

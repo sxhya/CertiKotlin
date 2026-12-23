@@ -6,6 +6,8 @@
 \import Kt.Int32
 \import Kt.Pure
 \import Kt.Heap
+\import Kt.Strings
+\import Kt.Collections
 \import Kt.Run
 \import problems.p008_edit_distance.Harness
 

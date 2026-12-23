@@ -22,6 +22,7 @@
   | IllegalStateException
   | NumberFormatException
   | NegativeArraySizeException
+  | ConcurrentModificationException
 
 -- | Why a run left the modelled semantics. None of these are Kotlin behaviours: each is a state
 -- that a well-typed translation can be shown never to reach.
@@ -31,6 +32,7 @@
   | badField     -- an instance without the requested field
   | unreachable  -- control reached a point Kotlin's type checker rules out
   | notAscii     -- text whose meaning depends on Unicode tables, which are not modelled (Kt.Strings)
+  | treeBucket   -- iteration over a hash table with 9 or more keys in a bucket, whose order is not modelled (Kt.Collections)
 
 -- | How a computation without a heap ends.
 \data Result (A : \Type)

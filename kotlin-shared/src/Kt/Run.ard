@@ -27,3 +27,4 @@
   | IllegalStateException => 7
   | NumberFormatException => 8
   | NegativeArraySizeException => 9
+  | ConcurrentModificationException => 10

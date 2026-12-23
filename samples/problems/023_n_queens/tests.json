@@ -30,6 +30,7 @@
   },
   {
     "name": "n8-solution-count",
+    "arend": false,
     "mode": "count",
     "input": { "n": 8 },
     "expected": 92

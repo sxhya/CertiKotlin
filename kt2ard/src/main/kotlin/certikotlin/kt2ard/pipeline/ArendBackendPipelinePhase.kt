@@ -30,7 +30,7 @@ class ArendBackendPipelinePhase(private val specs: List<File>) : PipelinePhase<J
         val configuration = input.configuration
         val messageCollector = configuration.messageCollector
 
-        val modules = ArendBackend(messageCollector, specs).generate(input.result.irModuleFragment)
+        val modules = ArendBackend(messageCollector, specs).generate(input.result.irModuleFragment, input.result.irBuiltIns)
         // Returning null stops the pipeline; AbstractCliPipeline turns the reported errors into an exit code.
         if (messageCollector.hasErrors()) return null
 

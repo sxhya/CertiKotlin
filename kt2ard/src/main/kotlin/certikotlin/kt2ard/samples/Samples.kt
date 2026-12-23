@@ -376,7 +376,7 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
             appendLine("-- Each case states that the translated program computes what the JVM computed. They compare")
             appendLine("-- with `sameResult` rather than `=` so that a failing case reports quickly (see Kt.Run).")
             appendLine()
-            for (m in listOf("Kt.Base", "Kt.Int32", "Kt.Pure", "Kt.Heap", "Kt.Run")) appendLine("\\import $m")
+            for (m in listOf("Kt.Base", "Kt.Int32", "Kt.Pure", "Kt.Heap", "Kt.Strings", "Kt.Collections", "Kt.Run")) appendLine("\\import $m")
             appendLine("\\import ${(modulePath + "Harness").joinToString(".")}")
             // A case builds its input and calls the solution, so it is of tier 0 or 1 (a `Result`)
             // unless it works on heap objects, and then it is run from the empty heap.
@@ -462,6 +462,16 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
         )
     }
 
+    private fun elementType(type: String): String = type.removePrefix("List<").removeSuffix(">")
+
+    private fun arendType(type: String): String = when {
+        type.endsWith("?") -> "(Maybe ${arendType(type.dropLast(1))})"
+        type.startsWith("List<") -> "(KList ${arendType(elementType(type))})"
+        type == "String" -> "KString"
+        type == "Int" -> "Int32"
+        else -> throw UnsupportedInput("result type $type")
+    }
+
     private fun arendResult(type: String, r: JvmResult): String = when (r) {
         is JvmResult.Threw -> "(rThrown ${r.exception})"
         is JvmResult.Value -> "(rOk ${arendValue(type, r.value)})"
@@ -471,6 +481,8 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
         type.endsWith("?") -> "(eqMaybe ${arendEquality(type.dropLast(1))})"
         type == "Int" -> "ieq"
         type == "Boolean" -> "beq"
+        type == "String" -> "sEq"
+        type.startsWith("List<") -> "(listEq ${arendEquality(elementType(type))})"
         else -> throw UnsupportedInput("result type $type")
     }
 
@@ -478,6 +490,8 @@ private class SampleRun(val dir: File, val out: File, val arendSrc: File, val pr
         type.endsWith("?") -> if (v == null) "nothing" else "(just ${arendValue(type.dropLast(1), v)})"
         type == "Int" -> (v as Int).let { if (it >= 0) "$it" else "(neg32 ${-it.toLong()})" }
         type == "Boolean" -> if (v as Boolean) "true" else "false"
+        type == "String" -> (v as String).map { "${it.code}" }.plus("nil").joinToString(" :: ", "(", " : KString)")
+        type.startsWith("List<") -> (v as List<*>).map { arendValue(elementType(type), it) }.plus("nil").joinToString(" :: ", "(", " : ${arendType(type)})")
         else -> throw UnsupportedInput("result type $type")
     }
 }
