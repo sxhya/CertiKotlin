@@ -422,7 +422,10 @@ class FunctionTranslator(
             return elementIteration(iterable, loop, env, k)
         }
         if ((iterable as? IrCall)?.symbol?.owner?.let(Models::signature) == Models.charRange) return args(iterable, env) { vs, env1 ->
-            iterateElements(loop, AExpr.App(Id("charRange"), vs), Rep.CharRep, null, env1, k)
+            // Without a heap the range takes fuel, like the loops over `Int` ranges, so that proofs need not unfold it.
+            if (mode == Mode.PURE) bindEffect(AExpr.App(Id("charRangeR"), listOf(Id(fuel)) + vs), env1) { cs, env2 ->
+                iterateElements(loop, cs, Rep.CharRep, null, env2, k)
+            } else iterateElements(loop, AExpr.App(Id("charRange"), vs), Rep.CharRep, null, env1, k)
         }
         return progression(iterable, env) { first, more, last, step, env1 -> iterate(loop, first, more, last, step, null, env1, k) }
     }

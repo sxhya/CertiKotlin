@@ -42,6 +42,12 @@
 
 -- Appending and substrings
 
+-- | There is nothing outside a string.
+\func sAt-outside (s : KString) (n : Nat) (p : leN s.len n = true) : sAt s n = 0 \elim s, n
+  | nil, _ => idp
+  | c :: s, 0 => absurd (false/=true p)
+  | c :: s, suc n => sAt-outside s n p
+
 \func sAppend-nil (a : KString) : sAppend a nil = a \elim a
   | nil => idp
   | c :: a => cons-eq idp (sAppend-nil a)

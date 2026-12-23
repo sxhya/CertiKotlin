@@ -1,0 +1,59 @@
+-- The specification of problem 023 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Strings
+\import problems.p023_n_queens.Solution
+
+-- A board: a string for each row, with 'Q' (character 81) for a queen and '.' (46) for an empty square.
+\func Board : \Set0 => Array KString
+
+-- Row `r` (empty outside the board).
+\func row-at (b : Board) (r : Nat) : KString \elim b, r
+  | nil, _ => nil
+  | s :: _, 0 => s
+  | _ :: b, suc r => row-at b r
+
+\func Queen (b : Board) (r c : Nat) : \Set0 => sAt (row-at b r) c = {Nat} 81
+
+-- The number of queens in a row, and on the board.
+\func queens-in (s : KString) : Nat \elim s
+  | nil => 0
+  | c :: s => if (eqN c 81) 1 0 Nat.+ queens-in s
+
+\func queens (b : Board) : Nat \elim b
+  | nil => 0
+  | s :: b => queens-in s Nat.+ queens b
+
+-- Queens on the squares (r, c) and (r', c') attack each other.
+\data Attack (r c r' c' : Nat)
+  | same-row (r = r')
+  | same-column (c = c')
+  | same-diagonal (r Nat.+ c = r' Nat.+ c')
+  | same-antidiagonal (r Nat.+ c' = r' Nat.+ c)
+
+-- A way to place `n` queens on an `n` x `n` board such that no two of them attack each other.
+\func Placement (n : Nat) (b : Board) : \Set0 =>
+  \Sigma (b.len = {Nat} n)
+         (\Pi (r : Nat) -> ltN r n = true -> DArray.len {row-at b r} = {Nat} n)
+         (\Pi (r c : Nat) -> ltN r n = true -> ltN c n = true -> Or (sAt (row-at b r) c = {Nat} 46) (Queen b r c))
+         (queens b = n)
+         (\Pi (r c r' c' : Nat) -> Queen b r c -> Queen b r' c' -> Attack r c r' c' -> \Sigma (r = r') (c = c'))
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (n : Int32) : \Type => between (pos 1) (pos 9) n
+
+-- What problem.md asks of the answer `result`: its elements are such placements, every one is there, and none
+-- is there twice.
+\func Answer (n : Int32) (result : Array Board) : \Type =>
+  \Sigma (\Pi (i : Fin result.len) -> Placement n (result i))
+         (\Pi (b : Board) -> Placement n b -> \Sigma (i : Fin result.len) (result i = b))
+         (\Pi (i j : Fin result.len) -> result i = result j -> i = {Nat} j)
+
+-- The statement: on every input that problem.md allows, `solveNQueens` returns an answer.
+\func statement : \Type =>
+  \Pi (n : Int32) -> Input n
+    -> \Sigma (result : Array Board) (Solution.solveNQueens-returns n result) (Answer n result)

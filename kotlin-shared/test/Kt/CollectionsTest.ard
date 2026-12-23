@@ -36,6 +36,8 @@
 \func fill-negative : sameResult (listEq ieq) (listFill {Int32} (neg32 1) 0) (rThrown IllegalArgumentException) = true => idp
 \func char-range : listEq ceq (charRange 97 101) (97 :: 98 :: 99 :: 100 :: 101 :: nil) = true => idp
 \func char-range-empty : listEq ceq (charRange 98 97) nil = true => idp
+\func char-range-fuel : charRangeR 4 97 99 = rOk (97 :: 98 :: 99 :: nil) => idp
+\func char-range-no-fuel : charRangeR 3 97 99 = rOutOfFuel => idp
 \func ints-to-string : sEq (intsToString (1 :: neg32 20 :: 3 :: nil) (44 :: 32 :: nil)) (49 :: 44 :: 32 :: 45 :: 50 :: 48 :: 44 :: 32 :: 51 :: nil) = true => idp
 -- A list that is changed and read many times: each change is evaluated once.
 \func doubling (n : Nat) (\strict xs : Array Int32) : Result (Array Int32) \elim n

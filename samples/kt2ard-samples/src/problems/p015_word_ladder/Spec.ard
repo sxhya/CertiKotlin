@@ -1,0 +1,44 @@
+-- The specification of problem 015 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Strings
+\import problems.p015_word_ladder.Solution
+
+-- `w` is `v` with exactly one letter changed, the one at `k`.
+\func ChangedAt (k : Nat) (v w : KString) : \Set0 =>
+  \Sigma (v.len = {Nat} w.len) (ltN k v.len = true) (sAt v k = sAt w k -> Empty)
+         (\Pi (i : Nat) -> (i = k -> Empty) -> sAt v i = sAt w i)
+
+\func OneLetter (v w : KString) : \Set0 => \Sigma (k : Nat) (ChangedAt k v w)
+
+\func Listed (wordList : Array KString) (w : KString) : \Set0 => \Sigma (j : Fin wordList.len) (wordList j = w)
+
+-- A transformation sequence of `n` words from `v` to `w`: each step changes one letter, and every word but
+-- the first is in the dictionary.
+\data Ladder (wordList : Array KString) (v w : KString) (n : Nat) \elim n
+  | 1 => single (v = w)
+  | suc (suc n) => step (next : KString) (OneLetter v next) (Listed wordList next) (Ladder wordList next w (suc n))
+
+\func Lowercase (s : KString) : \Type => \Pi (i : Nat) -> ltN i s.len = true -> (leN 97 (sAt s i) and leN (sAt s i) 122)
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (beginWord endWord : KString) (wordList : Array KString) : \Type =>
+  \Sigma (leN 1 beginWord.len) (leN beginWord.len 10) (endWord.len = {Nat} beginWord.len)
+         (Lowercase beginWord) (Lowercase endWord) (\Pi (j : Fin wordList.len) -> Lowercase (wordList j))
+         (beginWord = endWord -> Empty)
+         (leN 1 wordList.len) (leN wordList.len 5000)
+         (\Pi (i j : Fin wordList.len) -> wordList i = wordList j -> i = {Nat} j)
+
+-- What problem.md asks of the answer `result`: the number of words of a shortest sequence, or 0 if there is none.
+\func Answer (beginWord endWord : KString) (wordList : Array KString) (result : Int32) : \Type =>
+  Or (\Sigma (n : Nat) (toZ result = pos n) (Ladder wordList beginWord endWord n) (\Pi (m : Nat) -> Ladder wordList beginWord endWord m -> leN n m = true))
+     (\Sigma (toZ result = pos 0) (\Pi (m : Nat) -> Ladder wordList beginWord endWord m -> Empty))
+
+-- The statement: on every input that problem.md allows, `ladderLength` returns an answer.
+\func statement : \Type =>
+  \Pi (beginWord endWord : KString) (wordList : Array KString) -> Input beginWord endWord wordList
+    -> \Sigma (result : Int32) (Solution.ladderLength-returns beginWord endWord wordList result) (Answer beginWord endWord wordList result)

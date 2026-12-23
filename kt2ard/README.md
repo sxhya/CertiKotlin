@@ -13,8 +13,8 @@ the index and cannot throw, and `max()`; arrays of primitive arrays, in code tha
 `map`, `forEach`, `let` and the like, and local functions. Each function is translated by its
 [effect tier](#effect-tiers). **23 of the 30 samples translate** (all but 013, 014, 024, 025, 026, 027
 and 029), and 143 of their 145 test cases are proved in Arend; the other two, 007's
-`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). 21 of them have
-specifications, all proved; two of the twelve that use collections have none yet. The other 7 samples stop
+`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). All 23 have
+specifications, and all of these are proved. The other 7 samples stop
 with a diagnostic naming the first thing that is missing:
 
 | Sample | Missing |
@@ -485,7 +485,7 @@ specifications are on non-negative values.
 Values stay small: the bounds of the specification (at most 100 houses of 1000, 100000 lines of
 10000, 20000 bars of 100000) keep every sum and product below 2^31, so no operation wraps.
 
-**001, 002, 003, 010, 011, 018, 020, 021, 022 and 028 are proved** directly from their code, with the facts of kotlin-shared's
+**001, 002, 003, 010, 011, 015, 018, 020, 021, 022, 023 and 028 are proved** directly from their code, with the facts of kotlin-shared's
 `Kt.CollectionLemmas` and `Kt.StringLemmas`, since goals do not cover collections yet.
 
 - **001**: `threeSum` returns every triplet of values with the sum 0 once. Sorting permutes the elements
@@ -504,6 +504,10 @@ Values stay small: the bounds of the specification (at most 100 houses of 1000, 
 - **011**: `canFinish` says whether every course can be finished. `preReq` has the required courses that were not
   taken yet, and the queue the courses that wait for none. If every course is taken, the order is a schedule;
   otherwise each course that is left requires another one that is left, and following them leads to a cycle.
+- **015**: `ladderLength` returns the number of words of a shortest ladder. The search goes level by level, and no word
+  left in the set is one letter away from one that was polled. So when `endWord` is polled first, there is no shorter
+  ladder, and if the queue runs empty there is none. `neighbors` finds each word once (`Tried`), which
+  bounds the queue and the number of levels.
 - **018**: `deserialize(serialize(root))` is `root`, for every tree. `serialize` appends the tree in preorder,
   a token and a comma for each node; `split(",")` finds these tokens, since none has a comma; and
   `deserialize` takes the tokens of one tree off the queue, whatever follows them.
@@ -517,13 +521,16 @@ Values stay small: the bounds of the specification (at most 100 houses of 1000, 
   candidates have the sum `target`, each once; and a combination is the numbers of exactly one such list, since the
   candidates are distinct.
 
+- **023**: `solveNQueens` returns every placement once. A placement has one queen in each row, so it is given by
+  the column in each row. `backtrack` appends all placements that go on from the queens of the first rows, and leaves the
+  board and the sets with what they had, though not in the same order of iteration, which it does not use.
 - **028**: `topKFrequent` returns `k` different values such that no other one occurs more often. `freq[c]` has the values
   that occur `c` times, each once, and the last loop takes them from the most frequent ones on. It does not
   run out of them, since `k` is at most the number of different values (`distinct-len`).
 
 In 002 and 028 a bucket of the hash table can become a tree (in 028, with eleven multiples of 64). Their keys
 are strings and numbers, which are comparable, so the order is modelled for every input (`untied-put`), and
-the proofs hold for any order (`entries-listed`). 015 and 023 have no specification yet.
+the proofs hold for any order (`entries-listed`).
 
 **019 is proved** with contracts and generated goals. By state passing its code has no heap:
 `maxGain` returns the value of `best` with its result.

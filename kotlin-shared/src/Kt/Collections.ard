@@ -221,6 +221,13 @@
       | 0 => nil
       | suc n => cons {Char16} (a Nat.mod 65536) (chars-from (suc a) n)
 
+-- | The characters that `for (c in a..b)` goes through, for fewer iterations than `fuel`, like the other loops
+-- over ranges. With unknown fuel, in proofs, Arend thus does not unfold a loop over a known range such as
+-- 'a'..'z', whose terms can double with each iteration; the lemma `charRangeR-ok` goes on with the list.
+\func charRangeR (fuel : Nat) (\strict a b : Char16) : Result (Array Char16) \elim fuel
+  | 0 => noFuelR
+  | suc fuel => if (leN (natSub (suc b) a) fuel) (rOk (charRange a b)) noFuelR
+
 -- | `xs.joinToString()` of numbers
 \func intsToString (xs : Array Int32) (sep : KString) : KString => sJoin (listMap {Int32} {KString} sOfInt xs) sep
 

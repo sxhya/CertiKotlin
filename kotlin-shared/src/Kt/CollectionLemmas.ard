@@ -805,6 +805,92 @@
 \func unique-setAdd {A : \Type} (key : Key A) (L : LawfulKey key) (s : KSet A) (x : A) (u : UniqueKeys key s = true) : UniqueKeys key (setAdd key s x) = true
   => if-cases {KSet A} {\lam m => UniqueKeys key m = true} (setHas key s x) (\lam _ => u) (\lam h => unique-added key L s x () u (mapHas-get key s x h))
 
+-- | The number of elements of a set, and of entries of a map
+\func entry-count {K V : \Type} (m : KMap K V) : Nat => DArray.len {mapEntries m}
+
+\func setAdd-count {A : \Type} (key : Key A) (s : KSet A) (x : A) : leN (entry-count (setAdd key s x)) (suc (entry-count s)) = true
+  => if-cases {KSet A} {\lam s' => leN (entry-count s') (suc (entry-count s)) = true} (setHas key s x)
+       (\lam _ => leN-suc {entry-count s})
+       (\lam _ => \let a => added-entries key s x ()
+                  \in transport (\lam z => leN z (suc (entry-count s)) = true) (inv (pmap (\lam (es : Array (Entry A (\Sigma))) => es.len) a.2 *> listAdd-len (mapEntries s) (mkEntry a.1 x ())))
+                        (leN-refl {suc (entry-count s)}))
+
+\func setRemove-count {A : \Type} (key : Key A) (s : KSet A) (x : A) (h : setHas key s x = true) : suc (entry-count (setRemove key s x)) = entry-count s
+  => pmap (\lam (m : KSet A) => suc (entry-count m)) (if-then h) *> shorter (mapEntries s) (not-true h)
+  \where
+    \func shorter (es : Array (Entry A (\Sigma))) (h : isNothing (find-key key es x) = false) : suc (DArray.len {mapRemove.without (keyEq key) es x}) = es.len \elim es
+      | nil => absurd (false/=true (inv h))
+      | e :: es => \case keyEq key (entryKey e) x \as b, idp : keyEq key (entryKey e) x = b
+          \return suc (DArray.len {if b es (e :: mapRemove.without (keyEq key) es x)}) = suc es.len \with {
+        | true, _ => idp
+        | false, q => pmap suc (shorter es (pmap isNothing (inv (if-else q)) *> h))
+      }
+
+-- | `y in s` after `s.addAll(xs)`
+\func setAddAll-has {A : \Type} (key : Key A) (L : LawfulKey key) (s : KSet A) (xs : Array A) (y : A)
+  : \Sigma (setHas key (setAddAll key s xs) y = true -> Or (setHas key s y = true) (InList y xs)) (Or (setHas key s y = true) (InList y xs) -> setHas key (setAddAll key s xs) y = true) \elim xs
+  | nil => (\lam h => inl h, \lam o => \case o \with { | inl h => h | inr () })
+  | x :: xs => \let r => setAddAll-has key L (setAdd key s x) xs y
+      \in (\lam h => \case r.1 h \with {
+             | inl h => \case keyEq key x y \as b, idp : keyEq key x y = b \with {
+               | true, q => inr (in-head (L.key-eq x y q))
+               | false, q => inl (inv (setHas-add key L s x y *> pmap (`or setHas key s y) q) *> h)
+             }
+             | inr i => inr (in-tail i)
+           },
+           \lam o => \case o \with {
+             | inl h => r.2 (inl (setHas-add key L s x y *> pmap (keyEq key x y or) h *> or-true))
+             | inr (in-head e) => r.2 (inl (setHas-add key L s x y *> pmap (`or setHas key s y) (transport (\lam z => keyEq key x z = true) e (L.key-refl x))))
+             | inr (in-tail i) => r.2 (inr i)
+           })
+
+\func setAddAll-unique {A : \Type} (key : Key A) (L : LawfulKey key) (s : KSet A) (xs : Array A) (u : UniqueKeys key s = true) : UniqueKeys key (setAddAll key s xs) = true \elim xs
+  | nil => u
+  | x :: xs => setAddAll-unique key L (setAdd key s x) xs (unique-setAdd key L s x u)
+
+\func setAddAll-count {A : \Type} (key : Key A) (s : KSet A) (xs : Array A) : leN (entry-count (setAddAll key s xs)) (entry-count s Nat.+ xs.len) = true \elim xs
+  | nil => leN-refl {entry-count s}
+  | x :: xs => leN-trans {entry-count (setAddAll key (setAdd key s x) xs)} {entry-count (setAdd key s x) Nat.+ xs.len} {suc (entry-count s Nat.+ xs.len)}
+      (setAddAll-count key (setAdd key s x) xs)
+      (transport (\lam z => leN (entry-count (setAdd key s x) Nat.+ xs.len) z = true) (plus-suc-l (entry-count s) xs.len)
+        (leN-plus {entry-count (setAdd key s x)} {suc (entry-count s)} {xs.len} {xs.len} (setAdd-count key s x) (leN-refl {xs.len})))
+
+-- | What `for (c in a..b)` over characters goes through: `n` characters from `a` on, each once.
+\func chars-from-in (a n : Nat) (x : Char16) (p : leN a x = true) (q : ltN x (a Nat.+ n) = true) : InList x (charRange.chars-from a n) \elim n
+  | 0 => absurd (false/=true (inv (leN-elim {a} {x} p) *> q))
+  | suc n => \case eqN a x \as b, idp : eqN a x = b \with {
+    | true, e => in-head (fin-eqN {65536} {a Nat.mod 65536} {x} (transport (\lam z => eqN (z Nat.mod 65536) x = true) (inv (eqN-eq e))
+        (transport (\lam z => eqN z x = true) (inv (mod-small {x} {65536} (fin-lt x))) (eqN-refl {x}))))
+    | false, e => in-tail (chars-from-in (suc a) n x (ltN-to-leN (leN-neq-lt p e)) (transport (\lam z => ltN x z = true) (inv (plus-suc-l a n)) q))
+  }
+
+\func chars-from-low (a n : Nat) (fits : leN (a Nat.+ n) 65536 = true) (x : Char16) (i : InList x (charRange.chars-from a n)) : leN a x = true \elim n, i
+  | suc n, in-head e => transport (\lam (z : Nat) => leN a z = true) (inv (mod-small {a} {65536} (leN-ltN-trans {a} {a Nat.+ n} {65536} (leN-plus-r {a} {n}) (leN-to-ltN {a Nat.+ n} {65536} fits))) *> pmap (\lam (z : Char16) => (z : Nat)) e) (leN-refl {a})
+  | suc n, in-tail i => leN-trans {a} {suc a} {x} (leN-suc {a}) (chars-from-low (suc a) n (transport (\lam z => leN z 65536 = true) (inv (plus-suc-l a n)) fits) x i)
+
+\func chars-from-distinct (a n : Nat) (fits : leN (a Nat.+ n) 65536 = true) : Distinct (charRange.chars-from a n) \elim n
+  | 0 => distinct-nil
+  | suc n => \let | fits' : leN (suc a Nat.+ n) 65536 = true => transport (\lam z => leN z 65536 = true) (inv (plus-suc-l a n)) fits
+                  | v : (a Nat.mod 65536) = {Nat} a => mod-small {a} {65536} (leN-ltN-trans {a} {a Nat.+ n} {65536} (leN-plus-r {a} {n}) (leN-to-ltN {a Nat.+ n} {65536} fits))
+             \in distinct-cons (\lam i => false/=true (inv (ltN-irrefl {a}) *> leN-to-ltN {a} {a} (transport (\lam z => leN (suc a) z = true) v (chars-from-low (suc a) n fits' (a Nat.mod 65536) i))))
+                   (chars-from-distinct (suc a) n fits')
+
+-- | `for (c in a..b)` with enough fuel: it goes through each character from `a` to `b`, once.
+\func charRangeR-ok {fuel : Nat} {a b : Char16} (enough : ltN (natSub (suc b) a) fuel = true) (ab : leN a b = true)
+  : Returns {Array Char16} (\lam cs => \Sigma (Distinct cs) (\Pi (x : Char16) -> leN a x = true -> leN x b = true -> InList x cs)) (charRangeR fuel a b) \elim fuel
+  | 0 => absurd (false/=true (inv (ltN-0-right {natSub (suc b) a}) *> enough))
+  | suc fuel =>
+      \let | n : Nat => natSub (suc b) a
+           | sum : a Nat.+ n = suc b => plus-natSub {suc b} {a} (leN-step ab)
+      \in returns-if-true (ltN-leN-pred {n} {suc fuel} {fuel} enough (leN-refl {suc fuel}))
+            (charRange a b, idp,
+             (chars-from-distinct a n (transport (\lam z => leN z 65536 = true) (inv sum) (ltN-to-leN {b} {65536} (fin-lt b))),
+              \lam x p q => chars-from-in a n x p (transport (\lam z => ltN x z = true) (inv sum) (leN-ltN-trans {x} {b} {suc b} q (ltN-suc b)))))
+
+-- | Moving the first of the elements still to come to the end of the others.
+\func listAdd-move {A : \Type} (xs : Array A) (y : A) (ys : Array A) : listAddAll (listAdd xs y) ys = listAddAll xs (y :: ys)
+  => pmap (\lam (l : Array A) => listAddAll l ys) (listAdd-append xs y) *> listAddAll-assoc xs (y :: nil) ys
+
 -- Sorting
 
 -- | `ys` has the elements of `xs`, and maybe others: the element at `i` in `xs` is at `f i` in `ys`, and different

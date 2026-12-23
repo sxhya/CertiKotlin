@@ -1,0 +1,561 @@
+-- | Proof of 015's statement: `ladderLength` returns the number of words of a shortest ladder (Spec.ard).
+--
+-- 1. `neighbors(word, set)` returns the words of `set` that differ from `word` in one letter, each once. Its loops
+--    have tried the letters at the places before `i`, and at `i` those that are not still to come (`Tried`).
+-- 2. The search goes level by level (`Level`). When the words of ladders with `d + 1` words are being polled,
+--    `rest` are those still to come and `new` the ones found so far that need `d + 2` words. The set has the words of
+--    the dictionary not found yet, and none of these is one letter away from a word that was polled. So the first
+--    time that `endWord` is polled, there is no shorter ladder; and if the queue runs empty, there is none at all.
+-- 3. Each poll moves words from the set to the queue and takes one away, so the search ends.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Strings
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Arrays
+\import Kt.Models
+\import Kt.Grids
+\import Kt.Ring
+\import Kt.Loops
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import Kt.StringLemmas
+\import problems.p015_word_ladder.Solution
+\import problems.p015_word_ladder.Spec
+
+\func Not (P : \Type) : \Type => P -> Empty
+
+\func Words : \Set0 => Array KString
+
+\func Has (s : KSet KString) (y : KString) : \Type => setHas stringKey s y = true
+
+\func has-not {s : KSet KString} {y : KString} (n : Not (Has s y)) : setHas stringKey s y = false
+  => \case setHas stringKey s y \as b, idp : setHas stringKey s y = b \return b = false \with {
+       | true, q => absurd (n q)
+       | false, _ => idp
+     }
+
+\func word-in (y : KString) (xs : Words) : Or (InList y xs) (Not (InList y xs)) \elim xs
+  | nil => inr (\lam i => \case i \with {})
+  | x :: xs => \case sEq x y \as b, idp : sEq x y = b, word-in y xs \with {
+    | true, q, _ => inl (in-head (sEq-eq x y q))
+    | false, _, inl i => inl (in-tail i)
+    | false, q, inr n => inr (\lam i => \case i \with {
+        | in-head e => sEq-ne q e
+        | in-tail i => n i
+      })
+  }
+
+\func cons-distinct {A : \Type} {x : A} {xs : Array A} (d : Distinct (x :: xs)) : \Sigma (Not (InList x xs)) (Distinct xs) \elim d
+  | distinct-cons n d => (n, d)
+
+\func eqN-ne {i j : Nat} (n : Not (i = j)) : eqN i j = false
+  => \case eqN i j \as b, idp : eqN i j = b \return b = false \with {
+       | true, q => absurd (n (eqN-eq q))
+       | false, _ => idp
+     }
+
+-- 1. The words that differ in one letter
+
+-- | What `neighbors` has tried: the places before `i`, and at `i` the letters that are not in `cs`.
+\func Tried (word : KString) (i : Nat) (cs : Array Char16) (y : KString) : \Set0
+  => Or (\Sigma (k : Nat) (ltN k i = true) (ChangedAt k word y)) (\Sigma (ChangedAt i word y) (InList (sAt y i) cs -> Empty))
+
+-- | `res` are the words of `s` with `P`, each once.
+\func Collected (s : KSet KString) (P : KString -> \Type) (res : Words) : \Type
+  => \Sigma (Distinct res) (\Pi (y : KString) -> InList y res -> \Sigma (Has s y) (P y)) (\Pi (y : KString) -> Has s y -> P y -> InList y res)
+
+\func collected-iff {s : KSet KString} {P Q : KString -> \Type} {res : Words} (C : Collected s P res)
+  (to : \Pi (y : KString) -> Has s y -> P y -> Q y) (from : \Pi (y : KString) -> Has s y -> Q y -> P y) : Collected s Q res
+  => (C.1, \lam y i => \let r => C.2 y i \in (r.1, to y r.1 r.2), \lam y h q => C.3 y h (from y h q))
+
+\func Before (word : KString) (i : Nat) (y : KString) : \Set0 => \Sigma (k : Nat) (ltN k i = true) (ChangedAt k word y)
+
+-- | The word with the letter `c` at `i`, as `chars` has it then.
+\func Varied (word : KString) (i : Nat) (c : Char16) (w : KString) : \Type
+  => \Sigma (w.len = {Nat} word.len) (sAt w i = c) (\Pi (j : Nat) -> Not (j = i) -> sAt w j = sAt word j)
+
+\func varied-only {word w y : KString} {i : Nat} {c : Char16} (V : Varied word i c w) (d : ChangedAt i word y) (e : sAt y i = c) : y = w
+  => sAt-ext y w (inv d.1 *> inv V.1) (\lam j _ => \case eqN j i \as b, idp : eqN j i = b \with {
+       | true, q => pmap (sAt y) (eqN-eq q) *> e *> inv V.2 *> pmap (sAt w) (inv (eqN-eq q))
+       | false, q => \let n (e : j = i) : Empty => false/=true (inv q *> pmap (\lam z => eqN z i) e *> eqN-refl {i})
+                     \in inv (d.4 j n) *> inv (V.3 j n)
+     })
+
+\func varied-changed {word w : KString} {i : Nat} {c : Char16} (i-n : ltN i word.len = true) (V : Varied word i c w) (n : Not (word = w)) : ChangedAt i word w
+  => (inv V.1, i-n, \lam e => n (sAt-ext word w (inv V.1) (\lam j _ => \case eqN j i \as b, idp : eqN j i = b \with {
+        | true, q => pmap (sAt word) (eqN-eq q) *> e *> pmap (sAt w) (inv (eqN-eq q))
+        | false, q => inv (V.3 j (\lam e => false/=true (inv q *> pmap (\lam z => eqN z i) e *> eqN-refl {i})))
+      })), \lam j ne => inv (V.3 j ne))
+
+\func tried-more {word : KString} {i : Nat} {c : Char16} {cs : Array Char16} {y : KString} (T : Tried word i (c :: cs) y) : Tried word i cs y \elim T
+  | inl r => inl r
+  | inr r => inr (r.1, \lam j => r.2 (in-tail j))
+
+-- | What the letter `c` adds: the varied word, or nothing.
+\func tried-split {word w : KString} {i : Nat} {c : Char16} {cs : Array Char16} (V : Varied word i c w) {y : KString} (T : Tried word i cs y) : Or (Tried word i (c :: cs) y) (y = w) \elim T
+  | inl r => inl (inl r)
+  | inr r => \case ceq c (sAt y i) \as b, idp : ceq c (sAt y i) = b \with {
+    | true, q => inr (varied-only V r.1 (inv (ceq-eq q)))
+    | false, q => inl (inr (r.1, \lam j => \case j \with {
+        | in-head e => false/=true (inv q *> pmap (ceq c) (inv e) *> eqN-refl {c})
+        | in-tail j => r.2 j
+      }))
+  }
+
+\func collected-new {s : KSet KString} {word w : KString} {i : Nat} {c : Char16} {cs : Array Char16} {res : Words} (i-n : ltN i word.len = true) (V : Varied word i c w)
+  (d : Not (InList c cs)) (self : Not (Has s word)) (h : Has s w) (C : Collected s (Tried word i (c :: cs)) res) : Collected s (Tried word i cs) (listAdd res w)
+  => \let change => varied-changed i-n V (\lam e => self (transport (Has s) (inv e) h))
+     \in (distinct-add res w C.1 (\lam m => \case (C.2 w m).2 \with {
+            | inl r => r.3.3 (inv (V.3 r.1 (\lam e => false/=true (inv (ltN-irrefl {i}) *> transport (\lam z => ltN z i = true) e r.2))))
+            | inr r => r.2 (in-head (inv V.2))
+          }),
+          \lam y m => \case inList-add res w m \with {
+            | inl m => \let r => C.2 y m \in (r.1, tried-more r.2)
+            | inr e => transport (\lam y => \Sigma (Has s y) (Tried word i cs y)) e (h, inr (change, \lam j => d (transport (\lam z => InList z cs) V.2 j)))
+          },
+          \lam y hy T => \case tried-split V T \with {
+            | inl T => inList-add-old res w (C.3 y hy T)
+            | inr e => transport (\lam z => InList z (listAdd res w)) (inv e) (inList-add-new res w)
+          })
+
+\func collected-same {s : KSet KString} {word w : KString} {i : Nat} {c : Char16} {cs : Array Char16} {res : Words} (V : Varied word i c w)
+  (h : setHas stringKey s w = false) (C : Collected s (Tried word i (c :: cs)) res) : Collected s (Tried word i cs) res
+  => collected-iff C (\lam y _ T => tried-more T) (\lam y hy T => \case tried-split V T \with {
+       | inl T => T
+       | inr e => absurd (false/=true (inv h *> transport (Has s) e hy))
+     })
+
+-- | `chars` has the characters of the word, but maybe for the one at `i`.
+\func But (word : KString) (i : Nat) (a : Arr Char16) : \Type => \Sigma (alen a = word.len) (\Pi (j : Nat) -> ltN j word.len = true -> Not (j = i) -> nth a j = sAt word j)
+
+\func Same (word : KString) (a : Arr Char16) : \Type => \Sigma (alen a = word.len) (\Pi (j : Nat) -> ltN j word.len = true -> nth a j = sAt word j)
+
+\func but-set {word : KString} {i : Int32} {a : Arr Char16} (c : Char16) (B : But word i a) : But word i (aset a i c)
+  => (alen-aset a i c *> B.1, \lam j p n => nth-aset-other a i j c (eqN-ne (\lam e => n (inv e))) *> B.2 j p n)
+
+\func but-restore {word : KString} {i : Int32} {a : Arr Char16} {c : Char16} (e : c = sAt word i) (B : But word i a) : Same word (aset a i c)
+  => (alen-aset a i c *> B.1, \lam j p => \case eqN i j \as b, idp : eqN i j = b \with {
+       | true, q => pmap (nth (aset a i c)) (inv (eqN-eq q)) *> nth-aset-same a i c *> e *> pmap (sAt word) (eqN-eq q)
+       | false, q => nth-aset-other a i j c q *> B.2 j p (\lam e => false/=true (inv q *> pmap (eqN i) e *> eqN-refl {i}))
+     })
+
+\func varied-chars {word : KString} {i : Int32} {a : Arr Char16} (c : Char16) (i-n : ltN i word.len = true) (B : But word i a) : Varied word i c (sOfChars (aset a i c))
+  => \let | a' => aset a i c
+          | B' => but-set c B
+          | len : DArray.len {sOfChars a'} = {Nat} alen a' => from-len a' 0 (alen a')
+          | at (j : Nat) (p : ltN j word.len = true) : sAt (sOfChars a') j = nth a' j
+              => from-at a' 0 (alen a') j (transport (\lam z => ltN j z = true) (inv B'.1) p) *> pmap (nth a') (plus-0-l j)
+     \in (len *> B'.1, at i i-n *> nth-aset-same a i c,
+          \lam j ne => ltN-cases j word.len
+            (\lam p => at j p *> B'.2 j p ne)
+            (\lam p => sAt-outside (sOfChars a') j (transport (\lam z => leN z j = true) (inv (len *> B'.1)) p) *> inv (sAt-outside word j p)))
+
+\func Next (word : KString) (s : KSet KString) (res : Words) : \Type => Collected s (OneLetter word) res
+
+-- | The loop over the letters, `cs` still to come
+\sfunc letters-ok (word : KString) (s : KSet KString) (self : Not (Has s word)) (lower : \Pi (y : KString) -> Has s y -> Lowercase y)
+  (i : Int32) (i-n : ltN i word.len = true) (cs : Array Char16) (a : Arr Char16) (res : Words) (original : Char16) (o : original = sAt word i)
+  (again : (\Sigma (Arr Char16) Words) -> Result Words)
+  (next : \Pi (a : Arr Char16) (res : Words) -> Same word a -> Collected s (Tried word i nil) res -> Returns (Next word s) (again (a, res)))
+  (d : Distinct cs) (B : But word i a) (C : Collected s (Tried word i cs) res)
+  : Returns {Words} (Next word s) (forElementsR {\Sigma (Arr Char16) Words} {Words} {Char16} cs (a, res)
+      (\lam c u again' => aSet u.1 i c >>=R \lam a => if (setHas stringKey s (sOfChars a)) (again' (a, listAdd u.2 (sOfChars a))) (again' (a, u.2)))
+      (\lam u => aSet u.1 i original >>=R \lam a => again (a, u.2)))
+  => \let P => Next word s
+     \in forElementsR-returns {\Sigma (Arr Char16) Words} {Words} {Char16} (\lam cs t => \Sigma (Distinct cs) (But word i t.1) (Collected s (Tried word i cs) t.2)) P
+           (\lam c cs u again' J next' =>
+             \let | d => cons-distinct J.1
+                  | V => varied-chars {word} {i} {u.1} c i-n J.2
+                  | a' => aset u.1 i c
+             \in returns-aSet {_} {_} {P} {u.1} {i} {c} {\lam a => if (setHas stringKey s (sOfChars a)) (again' (a, listAdd u.2 (sOfChars a))) (again' (a, u.2))} (transport (\lam z => ltN i z = true) (inv J.2.1) i-n)
+                  (returns-if {_} {P}
+                    (\lam h => next' (a', listAdd u.2 (sOfChars a')) (d.2, but-set c J.2, collected-new i-n V d.1 self h J.3))
+                    (\lam h => next' (a', u.2) (d.2, but-set c J.2, collected-same V h J.3))))
+           (\lam u J => returns-aSet {_} {_} {P} {u.1} {i} {original} {\lam a => again (a, u.2)} (transport (\lam z => ltN i z = true) (inv J.2.1) i-n)
+             (next (aset u.1 i original) u.2 (but-restore o J.2) J.3))
+           cs (a, res) (d, B, C)
+
+\sfunc neighbors-ok (f : Nat) (word : KString) (s : KSet KString) (self : Not (Has s word)) (small : leN word.len 10 = true) (fuel : ltN word.len f = true) (az-fuel : ltN 26 f = true)
+  (lower : \Pi (y : KString) -> Has s y -> Lowercase y) : Returns {Words} (Next word s) (Solution.neighbors (suc f) mkSolution word s)
+  => \let | fits : leN word.len 4294967296 = true => leN-trans {word.len} {10} {4294967296} small idp
+          | a0 : Arr Char16 => sToChars word
+          | size : aSize a0 = {Nat} word.len => aSize-small {_} {a0} (leN-ltN-trans {word.len} {10} {4294967296} small idp)
+          | hi : isNeg (aSize a0) = false => small-of-le {aSize a0} {10} (transport (\lam (z : Nat) => leN z 10 = true) (inv size) small) idp
+          | P => Next word s
+     \in forR-returns {\Sigma (Arr Char16) Words} {Words} (\lam i more t => \Sigma (UntilAt 0 (aSize a0) i more = true) (Same word t.1) (Collected s (Before word i) t.2)) P
+          (\lam i more => until-left (aSize a0) i more) {isub (aSize a0) 1} {1}
+          (\lam i t again I next =>
+            \let | i-n : ltN i word.len = true => transport (\lam (z : Nat) => ltN i z = true) size (and-true {leN 0 i} I.1).2
+                 | v : iadd i 1 = {Nat} suc i => until-value {0} {aSize a0} hi I.1
+                 | i-a : ltN i (alen t.1) = true => transport (\lam z => ltN i z = true) (inv I.2.1) i-n
+                 | original : nth t.1 i = sAt word i => I.2.2 i i-n
+            \in returns-aGet {_} {_} {P} {t.1} {i} i-a
+                 (returns-then {_} {_} {_} {P} (charRangeR-ok {f} {97} {122} az-fuel idp) (\lam letters az => letters-ok word s self lower i i-n letters t.1 t.2 (nth t.1 i) original again
+                   (\lam a res S C => next (a, res)
+                     (until-next {0} {aSize a0} hi I.1, S, transport (\lam (z : Nat) => Collected s (Before word z) res) (inv v)
+                       (collected-iff {s} {Tried word i nil} {Before word (suc i)} C
+                         (\lam y _ T => \case T \with { | inl r => (r.1, ltN-step r.2, r.3) | inr r => (i, ltN-suc i, r.1) })
+                         (\lam y _ r => \case ltN-suc-cases {r.1} {i} r.2 \with {
+                           | inl p => inl (r.1, p, r.3)
+                           | inr e => inr (transport (\lam z => ChangedAt z word y) e r.3, \lam j => \case j \with {})
+                         }))))
+                   az.1 (I.2.1, \lam j p _ => I.2.2 j p)
+                   (collected-iff {s} {Before word i} {Tried word i letters} I.3 (\lam y _ r => inl r)
+                      (\lam y h T => \case T \with {
+                        | inl r => r
+                        | inr r => \let l => and-true (lower y h i (transport (\lam z => ltN i z = true) r.1.1 i-n)) \in absurd (r.2 (az.2 (sAt y i) l.1 l.2))
+                      })))))
+          (\lam i t I => until-down {0} {aSize a0} hi I.1)
+          (\lam i t I =>
+            \let e : i = {Nat} word.len => eqN-eq (and-true {leN 0 i} I.1).2 *> natMax-0-l *> size
+            \in returns-pure {Words} {P} {t.2} (collected-iff {s} {Before word word.len} {OneLetter word} (transport (\lam (z : Nat) => Collected s (Before word z) t.2) e I.3)
+                  (\lam y _ r => (r.1, r.3)) (\lam y _ r => (r.1, r.2.2, r.2))))
+          f 0 (ilt 0 (aSize a0)) (a0, nil)
+          (until-start {0} {aSize a0} idp hi, (idp, \lam j p => sToChars-at word j p fits),
+           (distinct-nil, \lam y i => \case i \with {}, \lam y _ r => absurd (false/=true (inv (ltN-0-right {r.1}) *> r.2))))
+          (leN-ltN-trans {until-left (aSize a0) 0 (ilt 0 (aSize a0))} {word.len} {f}
+            (if-cases {Nat} {\lam z => leN z word.len = true} (ilt 0 (aSize a0)) {natSub (aSize a0) 0} {0}
+              (\lam _ => transport (\lam (z : Nat) => leN (natSub (aSize a0) 0) z = true) size (natSub-le {aSize a0} {0})) (\lam _ => leN-0 {word.len})) fuel)
+
+-- | The same, with one bound for the fuel.
+\sfunc neighbors-returns (fuel : Nat) (word : KString) (s : KSet KString) (self : Not (Has s word)) (small : leN word.len 10 = true) (enough : ltN (suc word.len) fuel = true)
+  (az-fuel : ltN 27 fuel = true) (lower : \Pi (y : KString) -> Has s y -> Lowercase y) : Returns {Words} (Next word s) (Solution.neighbors fuel mkSolution word s) \elim fuel
+  | 0 => absurd (false/=true (inv (ltN-0-right {suc word.len}) *> enough))
+  | suc f => neighbors-ok f word s self small enough az-fuel lower
+
+-- 2. Ladders
+
+\func ladder-snoc {W : Words} {v w x : KString} {n : Nat} (l : Ladder W v w n) (o : OneLetter w x) (i : Listed W x) : Ladder W v x (suc n) \elim n, l
+  | 1, single e => step x (transport (\lam z => OneLetter z x) (inv e) o) i (single idp)
+  | suc (suc n), step next o' i' l => step next o' i' (ladder-snoc l o i)
+
+\func ladder-last {W : Words} {v x : KString} {n : Nat} (l : Ladder W v x (suc (suc n))) : \Sigma (u : KString) (Ladder W v u (suc n)) (OneLetter u x) (Listed W x) \elim n, l
+  | 0, step next o i (single e) => (v, single idp, transport (OneLetter v) e o, transport (Listed W) e i)
+  | suc n, step next o i l => \let r => ladder-last l \in (r.1, step next o i r.2, r.3, r.4)
+
+\func ladder-listed {W : Words} {v x : KString} {n : Nat} (l : Ladder W v x n) : Or (v = x) (Listed W x) \elim n, l
+  | 1, single e => inl e
+  | suc (suc n), l => inr (ladder-last l).4
+
+\func ladder-len {W : Words} {v x : KString} {n : Nat} (l : Ladder W v x n) : v.len = {Nat} x.len \elim n, l
+  | 1, single e => pmap (\lam (z : KString) => z.len) e
+  | suc (suc n), step next o i l => o.2.1 *> ladder-len l
+
+\func ladder-some {W : Words} {v x : KString} {n : Nat} (l : Ladder W v x n) : leN 1 n = true \elim n, l
+  | 1, _ => idp
+  | suc (suc n), _ => leN-suc-suc {0} {suc n} (leN-0 {suc n})
+
+-- | `n` is the number of words of a shortest ladder from `b` to `x`.
+\func Best (W : Words) (b x : KString) (n : Nat) : \Type => \Sigma (Ladder W b x n) (\Pi (m : Nat) -> Ladder W b x m -> leN n m = true)
+
+\record Level (W : Words) (b e : KString) (d : Nat) (rest new : Words) (s : KSet KString)
+  | lv-unique : UniqueKeys stringKey s = true
+  | lv-words : \Pi (y : KString) -> Has s y -> Listed W y
+  | lv-rest : \Pi (x : KString) -> InList x rest -> Best W b x (suc d)
+  | lv-new : \Pi (x : KString) -> InList x new -> Best W b x (suc (suc d))
+  | lv-out : \Pi (x : KString) -> Or (InList x rest) (InList x new) -> Has s x -> Empty
+  | lv-closed : \Pi (x y : KString) (m : Nat) -> Ladder W b x m -> (Has s x -> Empty) -> (InList x rest -> Empty) -> (InList x new -> Empty) -> OneLetter x y -> Listed W y -> Has s y -> Empty
+  | lv-near : \Pi (y : KString) (m : Nat) -> Ladder W b y m -> leN m (suc d) = true -> Has s y -> Empty
+  | lv-end : Or (Has s e) (Or (InList e rest) (InList e new))
+
+-- | The set without the words `ns`.
+\func Less (s s' : KSet KString) (ns : Words) : \Type
+  => \Sigma (UniqueKeys stringKey s' = true) (\Pi (y : KString) -> Has s' y -> \Sigma (Has s y) (Not (InList y ns))) (\Pi (y : KString) -> Has s y -> Not (InList y ns) -> Has s' y)
+
+-- | `x` was polled and is not the end; its neighbors go to the queue.
+\func level-poll {W : Words} {b e : KString} {d : Nat} {x : KString} {rest new : Words} {s s' : KSet KString} {ns : Words}
+  (L : Level W b e d (x :: rest) new s) (ne : Not (e = x)) (N : Next x s ns) (R : Less s s' ns) : Level W b e d rest (listAddAll new ns) s' \cowith
+  | lv-unique => R.1
+  | lv-words y h => L.lv-words y (R.2 y h).1
+  | lv-rest y i => L.lv-rest y (in-tail i)
+  | lv-new y i => \case inList-cases new ns i \with {
+    | inl i => L.lv-new y i
+    | inr i => \let | r => N.2 y i | B => L.lv-rest x (in-head idp)
+               \in (ladder-snoc B.1 r.2 (L.lv-words y r.1), \lam m l => ltN-cases (suc d) m (\lam p => ltN-to-leN p) (\lam p => absurd (L.lv-near y m l p r.1)))
+  }
+  | lv-out y o h => \let r => R.2 y h \in \case o \with {
+    | inl i => L.lv-out y (inl (in-tail i)) r.1
+    | inr i => \case inList-cases new ns i \with {
+      | inl i => L.lv-out y (inr i) r.1
+      | inr i => r.2 i
+    }
+  }
+  | lv-closed z y m l nz nr nn o w h =>
+      \let | r => R.2 y h
+           | gone (hz : Has s z) : Empty => \case word-in z ns \with { | inl i => nn (inList-right new ns i) | inr k => nz (R.3 z hz k) }
+      \in \case sEq x z \as c, idp : sEq x z = c \with {
+        | true, q => r.2 (N.3 y r.1 (transport (\lam z => OneLetter z y) (inv (sEq-eq x z q)) o))
+        | false, q => L.lv-closed z y m l gone (\lam i => \case i \with { | in-head e => sEq-ne q e | in-tail i => nr i }) (\lam i => nn (inList-left new ns i)) o w r.1
+      }
+  | lv-near y m l p h => L.lv-near y m l p (R.2 y h).1
+  | lv-end => \case L.lv-end \with {
+    | inl h => \case word-in e ns \with { | inl i => inr (inr (inList-right new ns i)) | inr k => inl (R.3 e h k) }
+    | inr (inl (in-head q)) => absurd (ne (inv q))
+    | inr (inl (in-tail i)) => inr (inl i)
+    | inr (inr i) => inr (inr (inList-left new ns i))
+  }
+
+-- | All words of the level were polled.
+\func level-next {W : Words} {b e : KString} {d : Nat} {new : Words} {s : KSet KString} (L : Level W b e d nil new s) : Level W b e (suc d) new nil s \cowith
+  | lv-unique => L.lv-unique
+  | lv-words => L.lv-words
+  | lv-rest => L.lv-new
+  | lv-new y i => \case i \with {}
+  | lv-out y o h => \case o \with { | inl i => L.lv-out y (inr i) h | inr i => \case i \with {} }
+  | lv-closed z y m l nz nr nn o w h => L.lv-closed z y m l nz (\lam i => \case i \with {}) nr o w h
+  | lv-near y m l p h => near L m l p h
+  | lv-end => \case L.lv-end \with { | inl h => inl h | inr (inl i) => \case i \with {} | inr (inr i) => inr (inl i) }
+  \where
+    \func near {W : Words} {b e : KString} {d : Nat} {new : Words} {s : KSet KString} (L : Level W b e d nil new s) {y : KString} (m : Nat) (l : Ladder W b y m) (p : leN m (suc (suc d)) = true) (h : Has s y) : Empty
+      => \case ltN-suc-cases {m} {suc (suc d)} (leN-ltN-trans {m} {suc (suc d)} {suc (suc (suc d))} p (ltN-suc (suc (suc d)))) \with {
+           | inl q => L.lv-near y m l (ltN-leN-pred {m} {suc (suc d)} {suc d} q (leN-refl {suc (suc d)})) h
+           | inr q => \let r => ladder-last (transport (Ladder W b y) q l)
+                      \in L.lv-closed r.1 y (suc d) r.2 (L.lv-near r.1 (suc d) r.2 (leN-refl {suc d})) (\lam i => \case i \with {})
+                            (\lam i => false/=true (inv (ltN-irrefl {suc d}) *> leN-to-ltN {suc d} {suc d} ((L.lv-new r.1 i).2 (suc d) r.2))) r.3 r.4 h
+         }
+
+-- | With an empty queue every word that has a ladder was found, and `e` was not.
+\func level-none {W : Words} {b e : KString} {d : Nat} {s : KSet KString} (L : Level W b e d nil nil s) (m : Nat) (l : Ladder W b e m) : Empty
+  => \case L.lv-end \with {
+       | inl h => found L m l h
+       | inr (inl i) => \case i \with {}
+       | inr (inr i) => \case i \with {}
+     }
+  \where
+    \func found {W : Words} {b e : KString} {d : Nat} {s : KSet KString} (L : Level W b e d nil nil s) {y : KString} (m : Nat) (l : Ladder W b y m) (h : Has s y) : Empty \elim m, l
+      | 1, single q => L.lv-near y 1 (single q) (leN-suc-suc {0} {d} (leN-0 {d})) h
+      | suc (suc m), l => \let r => ladder-last l
+          \in L.lv-closed r.1 y (suc m) r.2 (\lam h => found L (suc m) r.2 h) (\lam i => \case i \with {}) (\lam i => \case i \with {}) r.3 r.4 h
+
+\func SetOf (W : Words) (s : KSet KString) : \Type => \Sigma (UniqueKeys stringKey s = true) (\Pi (y : KString) -> Has s y -> Listed W y) (\Pi (y : KString) -> Listed W y -> Has s y)
+
+\func level-start {W : Words} {b e : KString} {s : KSet KString} (S : SetOf W s) (ne : Not (b = e)) (h : Has s e) : Level W b e 0 (b :: nil) nil (setRemove stringKey s b) \cowith
+  | lv-unique => unique-remove stringKey stringKey-lawful s b S.1
+  | lv-words y h => S.2 y (kept S h).1
+  | lv-rest x i => \case i \with { | in-head q => (single q, \lam m l => ladder-some l) | in-tail i => \case i \with {} }
+  | lv-new x i => \case i \with {}
+  | lv-out x o h => \case o \with { | inl (in-head q) => (kept S h).2 q | inl (in-tail i) => \case i \with {} | inr i => \case i \with {} }
+  | lv-closed x y m l nx nr _ _ _ _ => \case ladder-listed l \with {
+    | inl q => nr (in-head q)
+    | inr w => nx (keep (S.3 x w) (\lam q => nr (in-head q)))
+  }
+  | lv-near y m l p h => near m l p (kept S h).2
+  | lv-end => inl (keep h ne)
+  \where {
+    \func kept {W : Words} {b : KString} {s : KSet KString} (S : SetOf W s) {y : KString} (h : Has (setRemove stringKey s b) y) : \Sigma (Has s y) (Not (b = y))
+      => \case sEq b y \as c, idp : sEq b y = c \with {
+           | true, q => absurd (false/=true (inv (setHas-remove-same stringKey stringKey-lawful s b S.1) *> transport (Has (setRemove stringKey s b)) (inv (sEq-eq b y q)) h))
+           | false, q => (inv (setHas-remove-other stringKey stringKey-lawful s b y q) *> h, sEq-ne q)
+         }
+
+    \func keep {b : KString} {s : KSet KString} {y : KString} (h : Has s y) (n : Not (b = y)) : Has (setRemove stringKey s b) y
+      => \case sEq b y \as c, idp : sEq b y = c \with {
+           | true, q => absurd (n (sEq-eq b y q))
+           | false, q => setHas-remove-other stringKey stringKey-lawful s b y q *> h
+         }
+
+    \func near {W : Words} {b y : KString} (m : Nat) (l : Ladder W b y m) (p : leN m 1 = true) (n : Not (b = y)) : Empty \elim m, l
+      | 1, single q => n q
+      | suc (suc m), _ => false/=true (inv (leN-elim {suc m} {0} p) *> leN-to-ltN {0} {suc m} (leN-suc-suc {0} {m} (leN-0 {m})))
+  }
+
+\func setof-list (W : Words) : SetOf W (linkedSetOf stringKey W)
+  => (setAddAll-unique stringKey stringKey-lawful linkedMap W idp,
+      \lam y h => \case (setAddAll-has stringKey stringKey-lawful linkedMap W y).1 h \with { | inl h => absurd (false/=true h) | inr i => inList-index i },
+      \lam y w => (setAddAll-has stringKey stringKey-lawful linkedMap W y).2 (inr (transport (\lam z => InList z W) w.2 (index-inList W w.1))))
+
+-- 3. The code
+
+-- | `queue.add(neighbor)` and `set.remove(neighbor)` for each, with `ys` still to come.
+\func Moving (s : KSet KString) (queue ns ys : Words) (t : \Sigma Words (KSet KString)) : \Type
+  => \Sigma (listAddAll t.1 ys = {Words} listAddAll queue ns) (UniqueKeys stringKey t.2 = true)
+            (\Pi (y : KString) -> Has t.2 y -> \Sigma (Has s y) (InList y ns -> InList y ys))
+            (\Pi (y : KString) -> Has s y -> (InList y ns -> InList y ys) -> Has t.2 y)
+            (Distinct ys) (\Pi (y : KString) -> InList y ys -> InList y ns) (\Pi (y : KString) -> InList y ns -> Has s y)
+            (entry-count t.2 Nat.+ ns.len = entry-count s Nat.+ ys.len)
+
+\func moving-next {s : KSet KString} {queue ns ys : Words} {x : KString} {t : \Sigma Words (KSet KString)} (M : Moving s queue ns (x :: ys) t)
+  : Moving s queue ns ys (listAdd t.1 x, setRemove stringKey t.2 x)
+  => \let | d => cons-distinct M.5
+          | h : Has t.2 x => M.4 x (M.7 x (M.6 x (in-head idp))) (\lam _ => in-head idp)
+     \in (listAdd-move t.1 x ys *> M.1, unique-remove stringKey stringKey-lawful t.2 x M.2,
+          \lam y hy => \case sEq x y \as c, idp : sEq x y = c \with {
+            | true, q => absurd (false/=true (inv (setHas-remove-same stringKey stringKey-lawful t.2 x M.2) *> transport (Has (setRemove stringKey t.2 x)) (inv (sEq-eq x y q)) hy))
+            | false, q => \let r => M.3 y (inv (setHas-remove-other stringKey stringKey-lawful t.2 x y q) *> hy)
+                          \in (r.1, \lam i => \case r.2 i \with { | in-head e => absurd (sEq-ne q e) | in-tail i => i })
+          },
+          \lam y hy to => \case sEq x y \as c, idp : sEq x y = c \with {
+            | true, q => absurd (d.1 (to' {y} {x} (sEq-eq x y q) (to (transport (\lam z => InList z ns) (sEq-eq x y q) (M.6 x (in-head idp))))))
+            | false, q => setHas-remove-other stringKey stringKey-lawful t.2 x y q *> M.4 y hy (\lam i => in-tail (to i))
+          },
+          d.2, \lam y i => M.6 y (in-tail i), M.7,
+          pmap natPred (inv (plus-suc-l (entry-count (setRemove stringKey t.2 x)) ns.len) *> pmap (Nat.+ ns.len) (setRemove-count stringKey t.2 x h) *> M.8))
+  \where
+    \func to' {y x : KString} {ys : Words} (e : x = y) (i : InList y ys) : InList x ys => transport (\lam z => InList z ys) (inv e) i
+
+\func Search : \Set0 => \Sigma Int32 Words (KSet KString)
+
+\func size-of (s : Search) : Nat => DArray.len {s.2} Nat.+ entry-count s.3
+
+-- | Where the `for` loop is at `i`, in a level with `n` words: `c` is how many words the queue and the set had at its start.
+\func Polling (W : Words) (b e : KString) (d n c i : Nat) (t : \Sigma Words (KSet KString)) : \Type
+  => \Sigma (rest new : Words) (t.1 = {Words} listAddAll rest new) (rest.len Nat.+ i = n) (Level W b e d rest new t.2) (DArray.len {t.1} Nat.+ entry-count t.2 Nat.+ i = c)
+
+\func uncons (xs : Words) (i n : Nat) (e : xs.len Nat.+ i = n) (p : ltN i n = true) : \Sigma (x : KString) (ys : Words) (xs = {Words} x :: ys) \elim xs
+  | nil => absurd (false/=true (inv (ltN-irrefl {i}) *> transport (\lam z => ltN i z = true) (inv e *> plus-0-l i) p))
+  | x :: ys => (x, ys, idp)
+
+\func polled {W : Words} {b e : KString} {d n c i : Nat} {t t' : \Sigma Words (KSet KString)} {x : KString} {rest new ns : Words}
+  (q : t.1 = {Words} x :: listAddAll rest new) (l : suc rest.len Nat.+ i = n) (k : DArray.len {t.1} Nat.+ entry-count t.2 Nat.+ i = c)
+  (L : Level W b e d (x :: rest) new t.2) (ne : Not (e = x)) (N : Next x t.2 ns) (M : Moving t.2 (listAddAll rest new) ns nil t') : Polling W b e d n c (suc i) t'
+  => \let | queue : t'.1 = {Words} listAddAll (listAddAll rest new) ns => inv (listAddAll-nil t'.1) *> M.1
+          | r : Nat => DArray.len {listAddAll rest new}
+          | u => entry-count t.2 | u' => entry-count t'.2
+          | len : DArray.len {t'.1} = {Nat} r Nat.+ ns.len => pmap (\lam (z : Words) => z.len) queue *> listAddAll-len (listAddAll rest new) ns
+          | len0 : DArray.len {t.1} = {Nat} suc r => pmap (\lam (z : Words) => z.len) q
+          | sum : DArray.len {t'.1} Nat.+ u' = r Nat.+ u
+              => pmap (Nat.+ u') len *> plus-assoc r ns.len u' *> pmap (r Nat.+) (plus-comm ns.len u' *> M.8)
+     \in (rest, listAddAll new ns, queue *> listAddAll-assoc rest new ns, inv (plus-suc-l rest.len i) *> l,
+          level-poll L ne N (M.2, \lam y h => \let g => M.3 y h \in (g.1, \lam i => \case g.2 i \with {}), \lam y h n => M.4 y h (\lam i => absurd (n i))),
+          pmap suc (pmap (Nat.+ i) sum) *> inv (plus-suc-l (r Nat.+ u) i) *> pmap (Nat.+ i) (inv (plus-suc-l r u) *> pmap (Nat.+ u) (inv len0)) *> k)
+
+\func Right (W : Words) (b e : KString) (r : Int32) : \Type => Answer b e W r
+
+\sfunc search-ok (f : Nat) (W : Words) (b e : KString) (b-small : leN b.len 10 = true) (lower : \Pi (y : KString) -> Listed W y -> Lowercase y)
+  (B : Nat) (B-small : leN B 5001 = true) (B-fuel : ltN B f = true) (b-fuel : ltN (suc b.len) f = true) (az-fuel : ltN 27 f = true)
+  (s : KSet KString) (L : Level W b e 0 (b :: nil) nil s) (count : leN (suc (entry-count s)) B = true)
+  : Returns {Int32} (Right W b e) (loopR {Search} {Int32} f (0, b :: nil, s) (\lam s again =>
+      if (not (listIsEmpty s.2))
+        (forProgressionR {\Sigma Words (KSet KString)} {Int32} f 0 (ilt 0 (listSize s.2)) (isub (listSize s.2) 1) 1 (s.2, s.3)
+          (\lam i t again' =>
+            if (eqMaybe sEq (just e) (listFirstOrNull t.1)) (pureR {Int32} (iinc s.1))
+              (notNullR (listFirstOrNull t.1) >>=R \lam x => Solution.neighbors f mkSolution x t.2 >>=R \lam ns =>
+                forElementsR {\Sigma Words (KSet KString)} {Int32} {KString} ns (listTail t.1, t.2)
+                  (\lam y u again'' => again'' (listAdd u.1 y, setRemove stringKey u.2 y)) (\lam u => again' (u.1, u.2))))
+          (\lam t => again (iinc s.1, t.1, t.2)))
+        (pureR {Int32} 0)))
+  => \let P => Right W b e
+     \in loopR-returns {Search} {Int32} (\lam s => \Sigma (Level W b e s.1 s.2 nil s.3) (leN (s.1 Nat.+ size-of s) B = true)) P size-of
+          (\lam s again I next => returns-if {_} {P}
+            (\lam more =>
+              \let | d : Int32 => s.1 | q : Words => s.2 | c : Nat => size-of s
+                   | c-B : leN c B = true => leN-trans {c} {d Nat.+ c} {B} (leN-plus-l {d} {c}) I.2
+                   | q-small : leN q.len 5001 = true => leN-trans {q.len} {c} {5001} (leN-plus-r {q.len} {entry-count s.3}) (leN-trans {c} {B} {5001} c-B B-small)
+                   | size : listSize q = {Nat} q.len => listSize-small {_} {q} (leN-ltN-trans {q.len} {5001} {4294967296} q-small idp)
+                   | hi : isNeg (listSize q) = false => small-of-le {listSize q} {5001} (transport (\lam (z : Nat) => leN z 5001 = true) (inv size) q-small) idp
+                   | d-small : leN d 5001 = true => leN-trans {d} {d Nat.+ c} {5001} (leN-plus-r {d} {c}) (leN-trans {d Nat.+ c} {B} {5001} I.2 B-small)
+                   | d1 : iinc d = {Nat} suc d => iinc-small {d} {5001} d-small idp
+                   | q0 : ltN 0 q.len = true => not-empty q more
+              \in forR-returns {\Sigma Words (KSet KString)} {Int32} (\lam i more t => \Sigma (UntilAt 0 (listSize q) i more = true) (Polling W b e d q.len c i t)) P
+                    (\lam i more => until-left (listSize q) i more) {isub (listSize q) 1} {1}
+                    (\lam i t again' J next' =>
+                      \let | i-n : ltN i q.len = true => transport (\lam (z : Nat) => ltN i z = true) size (and-true {leN 0 i} J.1).2
+                           | T => J.2 | new => T.2
+                           | v : iadd i 1 = {Nat} suc i => until-value {0} {listSize q} hi J.1
+                           | g => uncons T.1 i q.len T.4 i-n
+                           | x => g.1 | rest => g.2
+                           | L' : Level W b e d (x :: rest) new t.2 => transport (\lam (z : Words) => Level W b e d z new t.2) g.3 T.5
+                           | queue : t.1 = {Words} x :: listAddAll rest new => T.3 *> pmap (\lam (z : Words) => listAddAll z new) g.3
+                           | head : listFirstOrNull t.1 = just x => pmap (\lam (z : Words) => listFirstOrNull z) queue
+                           | tail : listTail t.1 = {Words} listAddAll rest new => pmap (\lam (z : Words) => listTail z) queue
+                           | len : suc (DArray.len {rest}) Nat.+ i = q.len => pmap (\lam (z : Words) => z.len Nat.+ i) (inv g.3) *> T.4
+                           | best => L'.lv-rest x (in-head idp)
+                           | same : eqMaybe sEq (just e) (listFirstOrNull t.1) = sEq e x => pmap (\lam o => eqMaybe sEq (just e) o) head
+                      \in returns-if {_} {P}
+                            (\lam found => returns-pure {Int32} {P} {iinc d}
+                              (\let best' => transport (\lam z => Best W b z (suc d)) (inv (sEq-eq e x (inv same *> found))) best
+                               \in inl (suc d, toZ-small-val {iinc d} {suc d} {5002} d1 (leN-suc-suc {d} {5001} d-small) idp, best'.1, best'.2)))
+                            (\lam other =>
+                              \let ne => sEq-ne (inv same *> other)
+                              \in returns-bind {_} {_} {P} (pmap notNullR head)
+                                 (returns-then {_} {_} {Next x t.2} {P}
+                                   (neighbors-returns f x t.2 (L'.lv-out x (inl (in-head idp))) (transport (\lam z => leN z 10 = true) (ladder-len best.1) b-small)
+                                      (transport (\lam z => ltN (suc z) f = true) (ladder-len best.1) b-fuel) az-fuel (\lam y h => lower y (L'.lv-words y h)))
+                                   (\lam ns N => forElementsR-returns {\Sigma Words (KSet KString)} {Int32} {KString} (\lam ys u => Moving t.2 (listAddAll rest new) ns ys u) P
+                                     (\lam y ys u again'' M next'' => next'' (listAdd u.1 y, setRemove stringKey u.2 y) (moving-next M))
+                                     (\lam u M => next' (u.1, u.2)
+                                       (until-next {0} {listSize q} hi J.1,
+                                        transport (\lam (z : Nat) => Polling W b e d q.len c z (u.1, u.2)) (inv v) (polled queue len T.6 L' ne N M)))
+                                     ns (listTail t.1, t.2)
+                                     (pmap (\lam (z : Words) => listAddAll z ns) tail, L'.lv-unique, \lam y h => (h, \lam i => i), \lam y h _ => h, N.1, \lam y i => i, \lam y i => (N.2 y i).1, idp)))))
+                    (\lam i t J => until-down {0} {listSize q} hi J.1)
+                    (\lam i t J =>
+                      \let | T => J.2
+                           | e' : i = {Nat} q.len => eqN-eq (and-true {leN 0 i} J.1).2 *> natMax-0-l *> size
+                           | none : T.1 = {Words} nil => all-polled T.1 i q.len T.4 e'
+                           | L' : Level W b e d nil T.2 t.2 => transport (\lam (z : Words) => Level W b e d z T.2 t.2) none T.5
+                           | queue : T.2 = {Words} t.1 => inv (T.3 *> pmap (\lam (z : Words) => listAddAll z T.2) none)
+                           | c' : Nat => DArray.len {t.1} Nat.+ entry-count t.2
+                           | less : ltN c' c = true => transport (\lam z => ltN c' z = true) (pmap (c' Nat.+) (inv e') *> T.6) (more-than c' q0)
+                      \in next (iinc d, t.1, t.2)
+                            (transport (\lam (z : Nat) => Level W b e z t.1 nil t.2) (inv d1) (level-next (transport (\lam (z : Words) => Level W b e d nil z t.2) queue L')),
+                             transport (\lam (z : Nat) => leN (z Nat.+ c') B = true) (inv d1)
+                               (leN-trans {suc d Nat.+ c'} {d Nat.+ c} {B}
+                                 (transport (\lam z => leN z (d Nat.+ c) = true) (inv (plus-suc-l d c')) (leN-plus {d} {d} {suc c'} {c} (leN-refl {d}) (ltN-to-leN less))) I.2))
+                            less)
+                    f 0 (ilt 0 (listSize q)) (q, s.3)
+                    (until-start {0} {listSize q} idp hi, (q, nil, inv (listAddAll-nil q), idp, I.1, idp))
+                    (leN-ltN-trans {until-left (listSize q) 0 (ilt 0 (listSize q))} {q.len} {f}
+                      (if-cases {Nat} {\lam z => leN z q.len = true} (ilt 0 (listSize q)) {natSub (listSize q) 0} {0}
+                        (\lam _ => transport (\lam (z : Nat) => leN (natSub (listSize q) 0) z = true) size (natSub-le {listSize q} {0})) (\lam _ => leN-0 {q.len}))
+                      (leN-ltN-trans {q.len} {B} {f} (leN-trans {q.len} {c} {B} (leN-plus-r {q.len} {entry-count s.3}) c-B) B-fuel)))
+            (\lam none => returns-pure {Int32} {P} {0} (inr (idp, level-none (transport (\lam (z : Words) => Level W b e s.1 z nil s.3) (is-empty s.2 none) I.1)))))
+          f (0, b :: nil, s)
+          (L, transport (\lam z => leN z B = true) (inv (plus-0-l (1 Nat.+ entry-count s) *> plus-1-l (entry-count s))) count)
+          (leN-ltN-trans {1 Nat.+ entry-count s} {B} {f} (transport (\lam z => leN z B = true) (inv (plus-1-l (entry-count s))) count) B-fuel)
+  \where {
+    \func not-empty (q : Words) (h : not (listIsEmpty q) = true) : ltN 0 q.len = true \elim q
+      | nil => absurd (false/=true h)
+      | x :: q => ltN-0-suc q.len
+
+    \func ltN-0-suc (n : Nat) : ltN 0 (suc n) = true => leN-to-ltN {0} {suc n} (leN-suc-suc {0} {n} (leN-0 {n}))
+
+    \func is-empty (q : Words) (h : not (listIsEmpty q) = false) : q = {Words} nil \elim q
+      | nil => idp
+      | x :: q => absurd (false/=true (inv h))
+
+    \func all-polled (xs : Words) (i n : Nat) (e : xs.len Nat.+ i = n) (q : i = n) : xs = {Words} nil \elim xs
+      | nil => idp
+      | x :: xs => absurd (suc/=0 (plus-cancel-r {suc xs.len} {0} i (e *> inv q *> inv (plus-0-l i))))
+
+    \func more-than (a : Nat) {k : Nat} (p : ltN 0 k = true) : ltN a (a Nat.+ k) = true => ltN-plus-left {a} {0} {k} p
+  }
+
+\sfunc code-ok (f : Nat) (b e : KString) (W : Words) (I : Input b e W) (W-fuel : ltN (suc W.len) f = true) (b-fuel : ltN (suc b.len) f = true) (az-fuel : ltN 27 f = true)
+  : Returns {Int32} (Right W b e) (Solution.ladderLength (suc f) mkSolution b e W)
+  => \let | s => linkedSetOf stringKey W
+          | S => setof-list W
+          | lower (y : KString) (w : Listed W y) : Lowercase y => transport Lowercase w.2 (I.6 w.1)
+     \in returns-if {_} {Right W b e}
+           (\lam q => returns-pure {Int32} {Right W b e} {0} (inr (idp, \lam m l => \case ladder-listed l \with {
+              | inl q => I.7 q
+              | inr w => false/=true (inv (not-true q) *> S.3 e w)
+            })))
+           (\lam q =>
+             \let | h => not-false q
+                  | s' => setRemove stringKey s b
+                  | n-count : leN (entry-count s) W.len = true => transport (\lam z => leN (entry-count s) z = true) (plus-0-l W.len) (setAddAll-count stringKey linkedMap W)
+             \in search-ok f W b e I.2 lower (suc W.len) (leN-suc-suc {W.len} {5000} I.9) W-fuel b-fuel az-fuel s' (level-start S I.7 h)
+                   (leN-suc-suc {entry-count s'} {W.len} (leN-trans {entry-count s'} {entry-count s} {W.len} (removed-count s b) n-count)))
+  \where
+    \func removed-count (s : KSet KString) (b : KString) : leN (entry-count (setRemove stringKey s b)) (entry-count s) = true
+      => \case setHas stringKey s b \as c, idp : setHas stringKey s b = c \with {
+           | true, h => transport (\lam z => leN (entry-count (setRemove stringKey s b)) z = true) (setRemove-count stringKey s b h) (leN-suc {entry-count (setRemove stringKey s b)})
+           | false, h => transport (\lam (m : KSet KString) => leN (entry-count m) (entry-count s) = true) (inv (if-else h)) (leN-refl {entry-count s})
+         }
+
+-- | With enough fuel the solution returns an answer. (Here `f` is a variable: Arend would unfold loops with a known fuel.)
+\func answered (f : Nat) (b e : KString) (W : Words) (I : Input b e W) (W-fuel : ltN (suc W.len) f = true) (b-fuel : ltN (suc b.len) f = true) (az-fuel : ltN 27 f = true)
+  : \Sigma (result : Int32) (Solution.ladderLength-returns b e W result) (Answer b e W result)
+  => \let r => code-ok f b e W I W-fuel b-fuel az-fuel \in (r.1, (suc f, r.2), r.3)
+
+\func statement-proof : statement
+  => \lam b e W I => \let n : Nat => W.len Nat.+ b.len
+      \in answered (n Nat.+ 28) b e W I (leN-ltN-trans {suc W.len} {suc n} {n Nat.+ 28} (leN-suc-suc {W.len} {n} (leN-plus-r {W.len} {b.len})) (more n))
+                    (leN-ltN-trans {suc b.len} {suc n} {n Nat.+ 28} (leN-suc-suc {b.len} {n} (leN-plus-l {W.len} {b.len})) (more n)) (ltN-leN-trans {27} {28} {n Nat.+ 28} idp (leN-plus-l {n} {28}))
+  \where
+    \func more (n : Nat) : ltN (suc n) (n Nat.+ 28) = true => ltN-plus-left {n} {1} {28} idp
