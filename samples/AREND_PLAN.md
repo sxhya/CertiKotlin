@@ -45,7 +45,7 @@ unbounded stack and heap. §2.1 explains why this loses no determinism.
 
 | # | Behaviour Kotlin/JVM leaves open | Corpus | Treatment |
 |---|---|---|---|
-| 1 | Iteration order of `hashMapOf`, `HashMap()`, `HashSet()` | 002, 021, 028, 029 | **Fix** (rule 13.6, decided): the order of OpenJDK's `java.util.HashMap`, computed from JVM hash codes, table capacity and per-bucket insertion order. **Restrict** the two cases that order cannot be computed for: treeified buckets and identity-hashed keys (iteration only; lookups are fine). This supersedes the earlier proposal to require `mutableMapOf` in the four files, and the oracle of §2.3. |
+| 1 | Iteration order of `hashMapOf`, `HashMap()`, `HashSet()` | 002, 021, 028, 029 | **Fix** (rule 13.6, decided): the order of OpenJDK's `java.util.HashMap`, computed from JVM hash codes, table capacity, per-bucket insertion order and the red-black trees of full buckets. **Restrict** the two cases that order cannot be computed for: trees with equal hash codes of keys that are not `Comparable`, and identity-hashed keys (iteration only; lookups are fine). This supersedes the earlier proposal to require `mutableMapOf` in the four files, and the oracle of §2.3. |
 | 2 | Structural modification of a collection while iterating it (the JDK documents its fail-fast check as "best effort") | none. 021 updates values of existing keys while iterating `keys`, which is not structural. | **Restrict**, dynamically: collections carry a modification counter, and an iterator step after a structural change returns `unsupported`. |
 | 3 | Identity hash codes; the default `toString()` of arrays and non-data objects (`[I@1b6d3586`); data-class `toString` over such fields | none | **Restrict**: `hashCode()`/`toString()` on identity objects is outside the subset. |
 | 4 | Exception message text and stack traces (both vary by JDK version) | none | **Fix by abstraction**: an exception is only its class. `message`, `stackTrace`, and `toString()` on exceptions are outside the subset. |
@@ -210,7 +210,8 @@ arend/                          Arend library; arend.yaml pins the Arend version
 - **`LinkedMap` / `LinkedSet`:** insertion-ordered maps and sets, keyed through `KEq` and carrying
   a modification counter.
   - `HashMap`/`HashSet` store the same entries plus each key's JVM hash code and the table capacity;
-    iteration sorts the entries stably by bucket index (rule 13.6).
+    iteration sorts the entries stably by bucket index, and those of a bucket that is or was a tree by the order
+    the tree gave them (rule 13.6).
   - Operations: `get`, `set`, `getOrDefault`, `containsKey`/`contains`, `remove`, and iteration
     over `keys`, `values`, and entries.
 - **`Stdlib`:**

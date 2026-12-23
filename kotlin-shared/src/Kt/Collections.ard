@@ -8,7 +8,8 @@
 --
 -- Sets and maps are lists of entries in the order in which their keys were added, with what else their
 -- iteration order depends on (`Order`): `HashMap` and `HashSet` iterate in the order of the JVM's hash
--- table, by bucket. A map also counts the changes to its set of keys, as the JVM does (`mods`), which is
+-- table, by bucket. A bucket with many keys is a red-black tree in the JVM, which changes the order of
+-- its keys, so the model has the same trees (`Tree buckets`). A map also counts the changes to its set of keys, as the JVM does (`mods`), which is
 -- how a loop over a map notices that the map changed under it.
 --
 -- Data that an operation returns is evaluated (`cons`, and `\strict` in the data types): Arend does not
@@ -228,20 +229,29 @@
 
 -- Keys of sets and maps
 
--- | `==` and `hashCode()` of a type of keys.
-\data Key (K : \Type) | keyed (K -> K -> Bool) (K -> Int32)
+-- | `==`, `hashCode()` and, for a class that is `Comparable`, `<` of a type of keys.
+\data Key (K : \Type) | keyed (K -> K -> Bool) (K -> Int32) (Maybe (K -> K -> Bool))
 
 \func keyEq {K : \Type} (k : Key K) : K -> K -> Bool \elim k
-  | keyed eq _ => eq
+  | keyed eq _ _ => eq
 
 \func keyHash {K : \Type} (k : Key K) : K -> Int32 \elim k
-  | keyed _ h => h
+  | keyed _ h _ => h
 
-\func intKey : Key Int32 => keyed ieq (\lam n => n)
-\func charKey : Key Char16 => keyed ceq ccode
-\func boolKey : Key Bool => keyed beq (\lam b => if {Int32} b 1231 1237)
-\func stringKey : Key KString => keyed sEq (hashOver {Char16} ccode 0)
-\func listKey {A : \Type} (k : Key A) : Key (Array A) => keyed (listEq (keyEq k)) (hashOver (keyHash k) 1)
+\func keyLess {K : \Type} (k : Key K) : Maybe (K -> K -> Bool) \elim k
+  | keyed _ _ less => less
+
+\func intKey : Key Int32 => keyed ieq (\lam n => n) (just ilt)
+\func charKey : Key Char16 => keyed ceq ccode (just (\lam a b => ltN a b))
+\func boolKey : Key Bool => keyed beq (\lam b => if {Int32} b 1231 1237) (just (\lam a b => not a and b))
+\func stringKey : Key KString => keyed sEq (hashOver {Char16} ccode 0) (just string-less)
+  \where
+    -- `a < b`: by the first character that differs, or else by length.
+    \func string-less (a b : KString) : Bool \elim a, b
+      | _, nil => false
+      | nil, _ :: _ => true
+      | x :: a, y :: b => if (eqN x y) (string-less a b) (ltN x y)
+\func listKey {A : \Type} (k : Key A) : Key (Array A) => keyed (listEq (keyEq k)) (hashOver (keyHash k) 1) nothing
 
 -- | `31 * h + e` over the elements' hash codes `e`, from `h` on.
 \func hashOver {A : \Type} (hash : A -> Int32) (\strict h : Nat) (xs : Array A) : Int32 \elim xs
@@ -251,15 +261,24 @@
 -- Maps
 
 -- | What the iteration order of a set or map is.
-\data Order
+\data Order (K : \Type)
   | inserted           -- `LinkedHashMap`, `mutableMapOf()`, `toMutableSet()`: the order in which keys were added
-  | hashed (\strict cap : Nat) -- `HashMap`, `HashSet`: by bucket of a table with `cap` buckets, 0 before the first key
-  | treed              -- a hash table with a bucket that the JVM made a tree: not modelled
+  | hashed (\strict cap : Nat) (\strict own : Array (OwnBucket K)) -- `HashMap`, `HashSet`: by bucket of a table with `cap` buckets, 0 before the first key
+  | tied               -- a hash table with a tree whose order depends on where the JVM put objects in memory: not modelled
+
+-- | A bucket whose keys are not in the order in which they were added, since it is a tree or was one:
+-- its number, its keys in the order of iteration, and the tree (`rbEmpty` if it no longer is one).
+\data OwnBucket (K : \Type) | ownBucket (key : Key K) (\strict number : Nat) (\strict slots : Array (Entry K (\Sigma))) (\strict tree : RbTree K)
+
+-- | A red-black tree of keys.
+\data RbTree (K : \Type)
+  | rbEmpty
+  | rbNode (\strict red : Bool) (\strict left' : RbTree K) (\strict slot : Entry K (\Sigma)) (\strict right' : RbTree K)
 
 -- | An entry; `hash` is its key's hash code as the hash table uses it, or 0 where no order depends on it.
 \data Entry (K V : \Type) | mkEntry (\strict hash : Nat) (\strict k : K) (\strict v : V)
 
-\data KMap (K V : \Type) | kmap (order : Order) (\strict mods : Nat) (\strict entries : Array (Entry K V))
+\data KMap (K V : \Type) | kmap (\strict order : Order K) (\strict mods : Nat) (\strict entries : Array (Entry K V))
 
 \func entryKey {K V : \Type} (e : Entry K V) : K \elim e
   | mkEntry _ k _ => k
@@ -268,7 +287,7 @@
 \func entryHash {K V : \Type} (e : Entry K V) : Nat \elim e
   | mkEntry h _ _ => h
 
-\func mapOrder {K V : \Type} (m : KMap K V) : Order \elim m
+\func mapOrder {K V : \Type} (m : KMap K V) : Order K \elim m
   | kmap o _ _ => o
 \func mapMods {K V : \Type} (m : KMap K V) : Nat \elim m
   | kmap _ n _ => n
@@ -277,7 +296,7 @@
 
 -- | `mutableMapOf()` and `HashMap()`
 \func linkedMap {K V : \Type} : KMap K V => kmap inserted 0 nil
-\func hashMap {K V : \Type} : KMap K V => kmap (hashed 0) 0 nil
+\func hashMap {K V : \Type} : KMap K V => kmap (hashed 0 nil) 0 nil
 
 \func mapSize {K V : \Type} (m : KMap K V) : Int32 => listSize (mapEntries m)
 \func mapIsEmpty {K V : \Type} (m : KMap K V) : Bool => listIsEmpty (mapEntries m)
@@ -297,34 +316,62 @@
 
 -- | `m[k] = v`: a key that is there keeps its place and does not count as a change.
 \func mapPut {K V : \Type} (key : Key K) (\strict m : KMap K V) (\strict k : K) (\strict v : V) : KMap K V
-  => if (mapHas key m k) (kmap (mapOrder m) (mapMods m) (replace-value (keyEq key) (mapEntries m) k v)) (added (keyHash key) m k v)
+  => if (mapHas key m k) (kmap (mapOrder m) (mapMods m) (replace-value (keyEq key) (mapEntries m) k v)) (added key m k v)
   \where {
     \func replace-value {K V : \Type} (eq : K -> K -> Bool) (es : Array (Entry K V)) (\strict k : K) (\strict v : V) : Array (Entry K V) \elim es
       | nil => nil
       | e :: es => if (eq (entryKey e) k) (cons (mkEntry (entryHash e) (entryKey e) v) es) (cons e (replace-value eq es k v))
 
     -- The map with a key it did not have.
-    \func added {K V : \Type} (hash : K -> Int32) (m : KMap K V) (\strict k : K) (\strict v : V) : KMap K V \elim m
+    \func added {K V : \Type} (key : Key K) (m : KMap K V) (\strict k : K) (\strict v : V) : KMap K V \elim m
       | kmap inserted mods es => kmap inserted (suc mods) (listAdd es (mkEntry 0 k v))
-      | kmap treed mods es => kmap treed (suc mods) (listAdd es (mkEntry 0 k v))
-      | kmap (hashed cap) mods es => grown (atLeast16 cap) (spread (hash k)) es
-          (suc mods) (listAdd es (mkEntry (spread (hash k)) k v))
+      | kmap tied mods es => kmap tied (suc mods) (listAdd es (mkEntry 0 k v))
+      | kmap (hashed cap own) mods es => with-order (atLeast16 cap) own (mkEntry (spread (keyHash key k)) k ()) es
+          (suc mods) (listAdd es (mkEntry (spread (keyHash key k)) k v))
+      \where
+        \func with-order (\strict cap : Nat) (own : Array (OwnBucket K)) (\strict x : Entry K (\Sigma)) (old : Array (Entry K V)) (mods : Nat) (\strict es : Array (Entry K V)) : KMap K V
+          => kmap (grown key cap own x old es.len) mods es
 
     -- `HashMap()` gets its table of 16 buckets with its first key.
     \func atLeast16 (cap : Nat) : Nat \elim cap
       | 0 => 16
       | suc n => suc n
 
-    -- What the JVM does to its table when a key with hash `h` joins `old`: a bucket that gets a ninth key
-    -- becomes a tree, or the table grows if it has fewer than 64 buckets; and then it grows if there are
-    -- more keys than three quarters of the buckets.
-    \func grown {K V : \Type} (\strict cap h : Nat) (old : Array (Entry K V)) (mods : Nat) (\strict es : Array (Entry K V)) : KMap K V
-      => if (leN 8 (in-bucket cap (h Nat.mod cap) old))
-            (if (ltN cap 64) (fitted (2 Nat.* cap) mods es) (kmap treed mods es))
-            (fitted cap mods es)
+    -- What the JVM does to its table when the key `x` joins `old`, which makes `size` keys: a list that gets a
+    -- ninth key becomes a tree, or the table grows if it has fewer than 64 buckets; and then it grows if
+    -- there are more keys than three quarters of the buckets.
+    \func grown {K V : \Type} (key : Key K) (cap : Nat) (own : Array (OwnBucket K)) (\strict x : Entry K (\Sigma)) (old : Array (Entry K V)) (size : Nat) : Order K
+      => \case ownBuckets.find own (entryHash x Nat.mod cap) \with {
+        | nothing => if (leN 8 (in-bucket cap (entryHash x Nat.mod cap) old))
+            (if (ltN cap 64) (fitted (2 Nat.* cap) (ownBuckets.split cap own) size)
+              (joined key cap own (entryHash x Nat.mod cap) x (members cap (entryHash x Nat.mod cap) old) rbEmpty size))
+            (fitted cap own size)
+        | just (ownBucket _ b slots tree) => joined key cap own b x slots tree size
+      }
 
-    \func fitted {K V : \Type} (\strict cap : Nat) (mods : Nat) (\strict es : Array (Entry K V)) : KMap K V
-      => kmap (hashed (if (ltN (3 Nat.* cap Nat.div 4) es.len) (2 Nat.* cap) cap)) mods es
+    -- The key `x` joins the bucket `b` with the keys `slots`, which have their own order or are to become a tree.
+    \func joined {K : \Type} (key : Key K) (cap : Nat) (own : Array (OwnBucket K)) (\strict b : Nat) (\strict x : Entry K (\Sigma)) (\strict slots : Array (Entry K (\Sigma))) (tree : RbTree K) (size : Nat) : Order K \elim tree
+      | rbEmpty => if (leN 8 slots.len)
+          (if (has-tie key (listAdd slots x)) tied (fitted cap (ownBuckets.put own (ownBuckets.as-tree key b (listAdd slots x))) size))
+          (fitted cap (ownBuckets.put own (ownBucket key b (listAdd slots x) rbEmpty)) size)
+      | tree => if (has-tie-with key x slots) tied (fitted cap (ownBuckets.put own (ownBuckets.tree-with key b x slots tree)) size)
+
+    \func fitted {K : \Type} (\strict cap : Nat) (\strict own : Array (OwnBucket K)) (size : Nat) : Order K
+      => if (ltN (3 Nat.* cap Nat.div 4) size) (hashed (2 Nat.* cap) (ownBuckets.split cap own)) (hashed cap own)
+
+    -- Trees order keys by hash code and then by `<`. For different keys with the same hash code and no `<`, the
+    -- JVM uses `System.identityHashCode`.
+    \func has-tie-with {K : \Type} (key : Key K) (x : Entry K (\Sigma)) (slots : Array (Entry K (\Sigma))) : Bool
+      => isNothing (keyLess key) and listHas (\lam a b => eqN (entryHash a) (entryHash b)) slots x
+
+    \func has-tie {K : \Type} (key : Key K) (slots : Array (Entry K (\Sigma))) : Bool \elim slots
+      | nil => false
+      | x :: slots => has-tie-with key x slots or has-tie key slots
+
+    -- The keys in bucket `b` of `cap`.
+    \func members {K V : \Type} (\strict cap b : Nat) (es : Array (Entry K V)) : Array (Entry K (\Sigma)) \elim es
+      | nil => nil
+      | e :: es => if (eqN (entryHash e Nat.mod cap) b) (cons (mapKeys.key-only e) (members cap b es)) (members cap b es)
 
     -- The number of keys in bucket `b` of `cap`.
     \func in-bucket {K V : \Type} (\strict cap b : Nat) (es : Array (Entry K V)) : Nat \elim es
@@ -345,17 +392,216 @@
       | suc bits => (a Nat.+ b) Nat.mod 2 Nat.+ 2 Nat.* natXor bits (a Nat.div 2) (b Nat.div 2)
   }
 
+-- Tree buckets
+
+-- | The buckets with an order of their own, as `java.util.HashMap` keeps them in `TreeNode`s: each operation
+-- is named after the method that does it there.
+\module ownBuckets \where {
+  \func Slot (K : \Type) => Entry K (\Sigma)
+
+  \func find {K : \Type} (own : Array (OwnBucket K)) (\strict b : Nat) : Maybe (OwnBucket K) \elim own
+    | nil => nothing
+    | ownBucket key n slots tree :: own => if (eqN n b) (just (ownBucket key n slots tree)) (find own b)
+
+  \func number {K : \Type} (o : OwnBucket K) : Nat \elim o
+    | ownBucket _ n _ _ => n
+
+  \func put {K : \Type} (own : Array (OwnBucket K)) (\strict o : OwnBucket K) : Array (OwnBucket K) \elim own
+    | nil => o :: nil
+    | p :: own => if (eqN (number p) (number o)) (cons o own) (cons p (put own o))
+
+  \func drop {K : \Type} (own : Array (OwnBucket K)) (\strict b : Nat) : Array (OwnBucket K) \elim own
+    | nil => nil
+    | p :: own => if (eqN (number p) b) own (cons p (drop own b))
+
+  -- By hash code, as signed numbers, and then by `<`.
+  \func less {K : \Type} (key : Key K) (a b : Slot K) : Bool
+    => if (eqN (entryHash a) (entryHash b))
+          (maybe false (\lam lt => lt (entryKey a) (entryKey b)) (keyLess key))
+          (ltN ((entryHash a Nat.+ 2147483648) Nat.mod 4294967296) ((entryHash b Nat.+ 2147483648) Nat.mod 4294967296))
+
+  \func same {K : \Type} (key : Key K) (a b : Slot K) : Bool => eqN (entryHash a) (entryHash b) and keyEq key (entryKey a) (entryKey b)
+
+  -- The order of iteration
+
+  -- `moveRootToFront`
+  \func root-first {K : \Type} (key : Key K) (\strict slots : Array (Slot K)) (tree : RbTree K) : Array (Slot K) \elim tree
+    | rbEmpty => slots
+    | rbNode _ _ x _ => cons x (listRemove (same key) slots x)
+
+  \func put-after {K : \Type} (key : Key K) (slots : Array (Slot K)) (\strict p x : Slot K) : Array (Slot K) \elim slots
+    | nil => x :: nil
+    | y :: slots => if (same key y p) (cons y (cons x slots)) (cons y (put-after key slots p x))
+
+  -- `putTreeVal`: a new key comes after its parent in the tree.
+  \func tree-with {K : \Type} (key : Key K) (\strict b : Nat) (\strict x : Slot K) (slots : Array (Slot K)) (tree : RbTree K) : OwnBucket K
+    => tree-bucket key b (put-after key slots (parent key x tree x) x) (insert key x tree)
+
+  \func tree-bucket {K : \Type} (key : Key K) (\strict b : Nat) (\strict slots : Array (Slot K)) (\strict tree : RbTree K) : OwnBucket K
+    => ownBucket key b (root-first key slots tree) tree
+
+  -- `treeify`
+  \func as-tree {K : \Type} (key : Key K) (\strict b : Nat) (\strict slots : Array (Slot K)) : OwnBucket K => tree-bucket key b slots (insert-all key slots rbEmpty)
+
+  \func insert-all {K : \Type} (key : Key K) (slots : Array (Slot K)) (\strict tree : RbTree K) : RbTree K \elim slots
+    | nil => tree
+    | x :: slots => insert-all key slots (insert key x tree)
+
+  -- `split`: the buckets of a table with `cap` buckets when it doubles. A part with at most 6 keys is no tree.
+  \func split {K : \Type} (\strict cap : Nat) (own : Array (OwnBucket K)) : Array (OwnBucket K) \elim own
+    | nil => nil
+    | ownBucket key b slots tree :: own => halves key cap b (part (2 Nat.* cap) b slots) (part (2 Nat.* cap) (b Nat.+ cap) slots) tree (split cap own)
+    \where {
+      \func part {K : \Type} (\strict cap b : Nat) (slots : Array (Slot K)) : Array (Slot K) \elim slots
+        | nil => nil
+        | x :: slots => if (eqN (entryHash x Nat.mod cap) b) (cons x (part cap b slots)) (part cap b slots)
+
+      \func halves {K : \Type} (key : Key K) (cap b : Nat) (\strict lo hi : Array (Slot K)) (tree : RbTree K) (\strict own : Array (OwnBucket K)) : Array (OwnBucket K)
+        => half key b lo (listIsEmpty hi) tree (half key (b Nat.+ cap) hi (listIsEmpty lo) tree own)
+
+      \func half {K : \Type} (key : Key K) (\strict b : Nat) (slots : Array (Slot K)) (whole : Bool) (tree : RbTree K) (\strict own : Array (OwnBucket K)) : Array (OwnBucket K) \elim slots, tree
+        | nil, _ => own
+        | slots, rbEmpty => cons (ownBucket key b slots rbEmpty) own
+        | slots, tree => if (leN slots.len 6) (cons (ownBucket key b slots rbEmpty) own)
+                           (if whole (cons (ownBucket key b slots tree) own) (cons (as-tree key b slots) own))
+    }
+
+  -- `removeTreeNode`
+  \func removed {K : \Type} (key : Key K) (own : Array (OwnBucket K)) (cap : Nat) (\strict x : Slot K) : Array (OwnBucket K)
+    => \case find own (entryHash x Nat.mod cap) \with {
+      | nothing => own
+      | just (ownBucket _ b slots tree) => without x b (listRemove (same key) slots x) tree
+    }
+    \where {
+      \func without (\strict x : Slot K) (\strict b : Nat) (\strict slots : Array (Slot K)) (tree : RbTree K) : Array (OwnBucket K) \elim slots, tree
+        | nil, _ => drop own b
+        | slots, rbEmpty => put own (ownBucket key b slots rbEmpty)
+        | slots, tree => if (small tree) (put own (ownBucket key b slots rbEmpty)) (put own (tree-bucket key b slots (delete key x tree)))
+
+      -- Whether a tree is made a list again before a key is removed from it: `root.right`, `root.left` or
+      -- `root.left.left` is missing.
+      \func small {K : \Type} (tree : RbTree K) : Bool \elim tree
+        | rbNode _ (rbNode _ (rbNode _ _ _ _) _ _) _ (rbNode _ _ _ _) => false
+        | _ => true
+    }
+
+  -- Red-black trees
+
+  \func is-red {K : \Type} (t : RbTree K) : Bool \elim t
+    | rbEmpty => false
+    | rbNode red _ _ _ => red
+
+  \func blacken {K : \Type} (t : RbTree K) : RbTree K \elim t
+    | rbEmpty => rbEmpty
+    | rbNode _ l x r => rbNode false l x r
+
+  -- The node that gets `x` as a child, or `p` for the empty tree.
+  \func parent {K : \Type} (key : Key K) (\strict x : Slot K) (t : RbTree K) (\strict p : Slot K) : Slot K \elim t
+    | rbEmpty => p
+    | rbNode _ l y r => if (less key x y) (parent key x l y) (parent key x r y)
+
+  -- A new key is a red leaf; `balanceInsertion` goes up from it.
+  \func insert {K : \Type} (key : Key K) (\strict x : Slot K) (t : RbTree K) : RbTree K => blacken (below x t)
+    \where {
+      \func below (\strict x : Slot K) (t : RbTree K) : RbTree K \elim t
+        | rbEmpty => rbNode true rbEmpty x rbEmpty
+        | rbNode true l y r => if (less key x y) (rbNode true (below x l) y r) (rbNode true l y (below x r))
+        | rbNode false l y r => if (less key x y) (fix-left (below x l) y r) (fix-right l y (below x r))
+
+      -- A black node whose left child may be red with a red child: with a red sibling the colors move up,
+      -- otherwise the tree is rotated.
+      \func fix-left {K : \Type} (\strict l : RbTree K) (y : Slot K) (r : RbTree K) : RbTree K \elim l
+        | rbNode true (rbNode true a w b) x c => if (is-red r) (rbNode true (rbNode false (rbNode true a w b) x c) y (blacken r)) (rbNode false (rbNode true a w b) x (rbNode true c y r))
+        | rbNode true a w (rbNode true b x c) => if (is-red r) (rbNode true (rbNode false a w (rbNode true b x c)) y (blacken r)) (rbNode false (rbNode true a w b) x (rbNode true c y r))
+        | l => rbNode false l y r
+
+      \func fix-right {K : \Type} (l : RbTree K) (y : Slot K) (\strict r : RbTree K) : RbTree K \elim r
+        | rbNode true a w (rbNode true b x c) => if (is-red l) (rbNode true (blacken l) y (rbNode false a w (rbNode true b x c))) (rbNode false (rbNode true l y a) w (rbNode true b x c))
+        | rbNode true (rbNode true a w b) x c => if (is-red l) (rbNode true (blacken l) y (rbNode false (rbNode true a w b) x c)) (rbNode false (rbNode true l y a) w (rbNode true b x c))
+        | r => rbNode false l y r
+    }
+
+  -- A tree, and whether the paths in it have one black node less than before.
+  \data Cut (K : \Type) | cut (\strict tree : RbTree K) (\strict short : Bool)
+
+  \func cut-tree {K : \Type} (c : Cut K) : RbTree K \elim c
+    | cut t _ => t
+
+  -- A key with two children is replaced by the next one; `balanceDeletion` goes up from where a node is gone.
+  \func delete {K : \Type} (key : Key K) (\strict x : Slot K) (t : RbTree K) : RbTree K => cut-tree (below x t)
+    \where {
+      \func below (\strict x : Slot K) (t : RbTree K) : Cut K \elim t
+        | rbEmpty => cut rbEmpty false
+        | rbNode red l y r => if (same key x y) (gone red l r) (if (less key x y) (left-cut red (below x l) y r) (right-cut red l y (below x r)))
+
+      \func gone {K : \Type} (red : Bool) (l r : RbTree K) : Cut K \elim l, r
+        | rbEmpty, r => lifted red r
+        | l, rbEmpty => lifted red l
+        | l, r => next-up red l (first r) r
+
+      \func next-up {K : \Type} (red : Bool) (l : RbTree K) (\strict n : Maybe (Slot K)) (r : RbTree K) : Cut K \elim n
+        | nothing => cut l false
+        | just n => right-cut red l n (without-first r)
+
+      -- The only child of a node that is gone.
+      \func lifted {K : \Type} (red : Bool) (t : RbTree K) : Cut K
+        => if red (cut t false) (if (is-red t) (cut (blacken t) false) (cut t true))
+
+      \func first {K : \Type} (t : RbTree K) : Maybe (Slot K) \elim t
+        | rbEmpty => nothing
+        | rbNode _ rbEmpty x _ => just x
+        | rbNode _ l _ _ => first l
+
+      \func without-first {K : \Type} (t : RbTree K) : Cut K \elim t
+        | rbEmpty => cut rbEmpty false
+        | rbNode red rbEmpty _ r => lifted red r
+        | rbNode red l x r => left-cut red (without-first l) x r
+
+      \func left-cut {K : \Type} (red : Bool) (\strict l : Cut K) (y : Slot K) (r : RbTree K) : Cut K \elim l, r
+        | cut l false, r => cut (rbNode red l y r) false
+        | cut l true, rbNode true b z c => cut (rbNode false (cut-tree (left-black true l y b)) z c) false
+        | cut l true, r => left-black red l y r
+
+      -- The left subtree is short and the right one is not red.
+      \func left-black {K : \Type} (red : Bool) (l : RbTree K) (y : Slot K) (r : RbTree K) : Cut K \elim r
+        | rbEmpty => cut (rbNode false l y rbEmpty) (not red)
+        | rbNode _ b z c => if (is-red c) (cut (rbNode red (rbNode false l y b) z (blacken c)) false) (left-near red l y b z c)
+
+      \func left-near {K : \Type} (red : Bool) (l : RbTree K) (y : Slot K) (b : RbTree K) (z : Slot K) (c : RbTree K) : Cut K \elim b
+        | rbNode true a w b => cut (rbNode red (rbNode false l y a) w (rbNode false b z c)) false
+        | b => cut (rbNode false l y (rbNode true b z c)) (not red)
+
+      \func right-cut {K : \Type} (red : Bool) (l : RbTree K) (y : Slot K) (\strict r : Cut K) : Cut K \elim l, r
+        | l, cut r false => cut (rbNode red l y r) false
+        | rbNode true a x b, cut r true => cut (rbNode false a x (cut-tree (right-black true b y r))) false
+        | l, cut r true => right-black red l y r
+
+      \func right-black {K : \Type} (red : Bool) (l : RbTree K) (y : Slot K) (r : RbTree K) : Cut K \elim l
+        | rbEmpty => cut (rbNode false rbEmpty y r) (not red)
+        | rbNode _ a x b => if (is-red a) (cut (rbNode red (blacken a) x (rbNode false b y r)) false) (right-near red a x b y r)
+
+      \func right-near {K : \Type} (red : Bool) (a : RbTree K) (x : Slot K) (b : RbTree K) (y : Slot K) (r : RbTree K) : Cut K \elim b
+        | rbNode true b w c => cut (rbNode red (rbNode false a x b) w (rbNode false c y r)) false
+        | b => cut (rbNode false (rbNode true a x b) y r) (not red)
+    }
+}
+
 -- | The map without the key `k`: `m.remove(k)`, which returns the value (`mapGet`).
 \func mapRemove {K V : \Type} (key : Key K) (\strict m : KMap K V) (\strict k : K) : KMap K V
-  => if (mapHas key m k) (kmap (mapOrder m) (suc (mapMods m)) (without (keyEq key) (mapEntries m) k)) m
-  \where
+  => if (mapHas key m k) (kmap (order-without key (mapOrder m) k) (suc (mapMods m)) (without (keyEq key) (mapEntries m) k)) m
+  \where {
     \func without {K V : \Type} (eq : K -> K -> Bool) (es : Array (Entry K V)) (\strict k : K) : Array (Entry K V) \elim es
       | nil => nil
       | e :: es => if (eq (entryKey e) k) es (cons e (without eq es k))
 
+    \func order-without {K : \Type} (key : Key K) (o : Order K) (\strict k : K) : Order K \elim o
+      | hashed cap own => hashed cap (ownBuckets.removed key own cap (mkEntry (spread (keyHash key k)) k ()))
+      | o => o
+  }
+
 -- | `m.clear()`. A hash table keeps its size, and counts this as a change even when it was empty.
 \func mapClear {K V : \Type} (m : KMap K V) : KMap K V \elim m
-  | kmap treed mods _ => kmap treed (suc mods) nil
+  | kmap (hashed cap _) mods _ => kmap (hashed cap nil) (suc mods) nil
   | kmap o mods _ => kmap o (suc mods) nil
 
 -- Iteration
@@ -363,11 +609,22 @@
 -- | The entries in the order of iteration.
 \func mapOrdered {K V : \Type} (m : KMap K V) : Result (Array (Entry K V)) \elim m
   | kmap inserted _ es => rOk es
-  | kmap (hashed cap) _ es => rOk (listSort (before cap) es)
-  | kmap treed _ _ => rUnsupported treeBucket
-  \where
+  | kmap (hashed cap own) _ es => rOk (listSort (before cap own) es)
+  | kmap tied _ _ => rUnsupported tiedKeys
+  \where {
     -- Whether `a`, which was added before `b`, comes before it.
-    \func before {K V : \Type} (cap : Nat) (a b : Entry K V) : Bool => leN (entryHash a Nat.mod cap) (entryHash b Nat.mod cap)
+    \func before {K V : \Type} (cap : Nat) (own : Array (OwnBucket K)) (a b : Entry K V) : Bool
+      => if (eqN (entryHash a Nat.mod cap) (entryHash b Nat.mod cap)) (in-own a b (ownBuckets.find own (entryHash a Nat.mod cap))) (ltN (entryHash a Nat.mod cap) (entryHash b Nat.mod cap))
+
+    \func in-own {K V : \Type} (a b : Entry K V) (o : Maybe (OwnBucket K)) : Bool \elim o
+      | nothing => true
+      | just (ownBucket key _ slots _) => first-of key slots (mapKeys.key-only a) (mapKeys.key-only b)
+
+    -- Whether `a` is there before `b`.
+    \func first-of {K : \Type} (key : Key K) (slots : Array (Entry K (\Sigma))) (\strict a b : Entry K (\Sigma)) : Bool \elim slots
+      | nil => true
+      | x :: slots => if (ownBuckets.same key x a) true (if (ownBuckets.same key x b) false (first-of key slots a b))
+  }
 
 -- | `for ((k, v) in m)`, `m.entries`: the pairs of a map
 \func mapPairs {K V : \Type} (m : KMap K V) : Result (Array (\Sigma K V)) => mapOrdered m >>=R \lam es => rOk (listMap pair-of es)
@@ -391,7 +648,7 @@
 
 -- | `s.add(x)`, which returns whether `x` was new (`setHas`); and `s.remove(x)`
 \func setAdd {A : \Type} (key : Key A) (\strict s : KMap A (\Sigma)) (\strict x : A) : KMap A (\Sigma)
-  => if (setHas key s x) s (mapPut.added (keyHash key) s x ())
+  => if (setHas key s x) s (mapPut.added key s x ())
 \func setRemove {A : \Type} (key : Key A) (\strict s : KMap A (\Sigma)) (\strict x : A) : KMap A (\Sigma) => mapRemove key s x
 
 -- | `s.addAll(xs)`
@@ -408,7 +665,7 @@
     \func atLeast16 (n : Nat) : Nat => if (ltN n 16) 16 n
 
     -- The elements in a table for `n` keys: its size is the smallest power of 2 that is at least `n`.
-    \func sized {A : \Type} (key : Key A) (n : Nat) (xs : Array A) : KMap A (\Sigma) => setAddAll key (kmap (hashed (doubled 31 1 n)) 0 nil) xs
+    \func sized {A : \Type} (key : Key A) (n : Nat) (xs : Array A) : KMap A (\Sigma) => setAddAll key (kmap (hashed (doubled 31 1 n) nil) 0 nil) xs
 
     \func doubled (steps : Nat) (\strict cap : Nat) (n : Nat) : Nat \elim steps
       | 0 => cap

@@ -1,0 +1,373 @@
+-- | Proof of 028's statement: `topKFrequent` returns k values that occur most often (Spec.ard).
+--
+-- 1. The loops before the last one fill `freq`: `count[x]` is how often `x` is in `nums` (`Counted`), and then
+--    `freq[c]` gets the values that occur `c` times, each once (`Buckets`). The order in which the hash map is
+--    iterated does not matter.
+-- 2. The last loop goes through `freq` from the end. Before the bucket `i` the list `res` has all values that occur more
+--    than `i` times (`Top`), and within the bucket also those it has passed (`Level`). So when `res` has
+--    `k` values, no other value occurs more often than one of them.
+-- 3. It gets that far: otherwise `res` would have all values at the end, and these are at least `k`.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Arrays
+\import Kt.Ring
+\import Kt.Loops
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import problems.p028_top_k_frequent_elements.Solution
+\import problems.p028_top_k_frequent_elements.Spec
+
+\func Numbers : \Set0 => Array Int32
+
+\func Counts : \Set0 => KMap Int32 Int32
+
+\func Pair : \Set0 => \Sigma Int32 Int32
+
+\func Not (P : \Type) : \Type => P -> Empty
+
+-- 1. Counting
+
+\func at-most-one (b : Bool) {a n : Nat} (p : leN a n = true) : leN (if b 1 0 Nat.+ a) (suc n) = true \elim b
+  | true => transport (\lam z => leN z (suc n) = true) (inv (plus-suc-l 0 a *> pmap suc (plus-0-l a))) p
+  | false => transport (\lam z => leN z (suc n) = true) (inv (plus-0-l a)) (leN-trans {a} {n} {suc n} p (leN-of-ltN (ltN-suc n)))
+
+\func occurrences-in-le (x : Int32) (nums : Arr Int32) (n : Nat) : leN (occurrences-in x nums n) n = true \elim n
+  | 0 => idp
+  | suc n => at-most-one (ieq x (nth nums n)) (occurrences-in-le x nums n)
+
+\func value (o : Maybe Int32) : Nat => maybe {Int32} {Int32} 0 (\lam v => v) o
+
+-- | `count[x]`, or 0
+\func left (m : Counts) (x : Int32) : Nat => mapGetOr intKey m x 0
+
+-- | `count` after the first `n` numbers.
+\func Counted (nums : Arr Int32) (n : Nat) (m : Counts) : \Type
+  => \Sigma (untied m = true) (UniqueKeys intKey m = true) (\Pi (x : Int32) -> left m x = occurrences-in x nums n)
+            (\Pi (x v : Int32) -> mapGet intKey m x = just v -> ltN 0 v = true)
+
+\func counted-next {nums : Arr Int32} {n : Nat} {m : Counts} (n-small : ltN n 100000 = true) (C : Counted nums n m)
+  : Counted nums (suc n) (mapPut intKey m (nth nums n) (iadd (mapGetOr intKey m (nth nums n) 0) 1))
+  => \let | k : Int32 => nth nums n
+          | v : Int32 => mapGetOr intKey m k 0
+          | v-n : leN v n = true => transport (\lam z => leN z n = true) (inv (C.3 k)) (occurrences-in-le k nums n)
+          | arg : iadd v 1 = {Nat} suc v => iadd-small {v} {1} (leN-ltN-trans {suc v} {suc n} {4294967296} v-n (leN-ltN-trans {suc n} {100000} {4294967296} (ltN-to-leN n-small) idp))
+          | arg-pos : ltN 0 (iadd v 1) = true => transport (\lam (z : Nat) => ltN 0 z = true) (inv arg) (leN-ltN-trans {0} {v} {suc v} (leN-0 {v}) (ltN-suc v))
+     \in (untied-put intKey idp m k (iadd v 1) C.1,
+          unique-put intKey intKey-lawful m k (iadd v 1) C.2,
+          \lam x => pmap value (mapGet-put intKey intKey-lawful m k (iadd v 1) x) *> counts x (ieq x k) idp arg C,
+          \lam x w e => positive C (ieq k x) arg-pos (inv (mapGet-put intKey intKey-lawful m k (iadd v 1) x) *> e))
+  \where {
+    \func positive {nums : Arr Int32} {n : Nat} {m : Counts} (C : Counted nums n m) (b : Bool) {x a w : Int32} (a0 : ltN 0 a = true) (e : if b (just a) (mapGet intKey m x) = just w) : ltN 0 w = true \elim b
+      | true => transport (\lam (o : Maybe Int32) => ltN 0 (value o) = true) e a0
+      | false => C.4 x w e
+
+    \func counts {nums : Arr Int32} {n : Nat} {m : Counts} (x : Int32) (b : Bool) (q : ieq x (nth nums n) = b)
+      (arg : iadd (mapGetOr intKey m (nth nums n) 0) 1 = {Nat} suc (mapGetOr intKey m (nth nums n) 0)) (C : Counted nums n m)
+      : value (if (ieq (nth nums n) x) (just (iadd (mapGetOr intKey m (nth nums n) 0) 1)) (mapGet intKey m x)) = if (ieq x (nth nums n)) 1 0 Nat.+ occurrences-in x nums n \elim b
+      | true => pmap value (if-then {_} {_} {just (iadd (mapGetOr intKey m (nth nums n) 0) 1)} {mapGet intKey m x} (eqN-sym {nth nums n} {x} *> q)) *> arg
+                  *> pmap suc (pmap (left m) (inv (fin-eqN q)) *> C.3 x)
+                  *> inv (pmap (Nat.`+ occurrences-in x nums n) (if-then {Nat} {_} {1} {0} q) *> plus-suc-l 0 _ *> pmap suc (plus-0-l _))
+      | false => pmap value (if-else {_} {_} {just (iadd (mapGetOr intKey m (nth nums n) 0) 1)} {mapGet intKey m x} (eqN-sym {nth nums n} {x} *> q)) *> C.3 x
+                  *> inv (pmap (Nat.`+ occurrences-in x nums n) (if-else {Nat} {_} {1} {0} q) *> plus-0-l _)
+  }
+
+-- | `List(n) { [] }` after `i` elements.
+\func Nils (i : Nat) (f : Array Numbers) : \Type => \Sigma (f.len = {Nat} i) (\Pi (c : Nat) -> ltN c i = true -> listAt f c = just nil)
+
+\func nils-next {i : Nat} {f : Array Numbers} (N : Nils i f) : Nils (suc i) (listAdd f nil)
+  => (listAdd-len f nil *> pmap suc N.1,
+      \lam c c-i => \case ltN-suc-cases {c} {i} c-i \with {
+        | inl p => listAt-add-old f nil c (transport (\lam z => ltN c z = true) (inv N.1) p) *> N.2 c p
+        | inr e => pmap (listAt (listAdd f nil)) (e *> inv N.1) *> listAt-add-new f nil
+      })
+
+-- In what follows `o x` is how often `x` is in `nums`.
+
+\func keys (ps : Array Pair) : Numbers => listMap (\lam p => p.1) ps
+
+-- | `xs` are the values that occur `c` times, but for those of the pairs `ps` that are still to come.
+\func Bucket (o : Int32 -> Nat) (ps : Array Pair) (c : Nat) (xs : Numbers) : \Type
+  => \Sigma (Distinct xs)
+            (\Pi (x : Int32) -> InList x xs -> \Sigma (o x = c) (ltN 0 (o x) = true) (Not (InList x (keys ps))))
+            (\Pi (x : Int32) -> ltN 0 (o x) = true -> o x = c -> Not (InList x (keys ps)) -> InList x xs)
+
+\func Buckets (o : Int32 -> Nat) (n : Nat) (ps : Array Pair) (f : Array Numbers) : \Type
+  => \Sigma (f.len = {Nat} n) (\Pi (c : Nat) -> ltN c n = true -> \Sigma (xs : Numbers) (listAt f c = just xs) (Bucket o ps c xs))
+
+-- | The pairs of the map: different values, each with how often it occurs.
+\func Pairs (o : Int32 -> Nat) (n : Nat) (ps : Array Pair) : \Type
+  => \Sigma (Distinct (keys ps)) (\Pi (p : Pair) -> InList p ps -> \Sigma (p.2 = {Nat} o p.1) (ltN 0 (o p.1) = true) (ltN (o p.1) n = true))
+
+\func pairs-rest {o : Int32 -> Nat} {n : Nat} {p : Pair} {ps : Array Pair} (P : Pairs o n (p :: ps)) : \Sigma (Not (InList p.1 (keys ps))) (Pairs o n ps)
+  => \let d => cons-distinct P.1 \in (d.1, (d.2, \lam q i => P.2 q (in-tail i)))
+
+\func cons-distinct {A : \Type} {x : A} {xs : Array A} (d : Distinct (x :: xs)) : \Sigma (Not (InList x xs)) (Distinct xs) \elim d
+  | distinct-cons n d => (n, d)
+
+-- | `freq[c].add(n)`
+\func buckets-next {o : Int32 -> Nat} {n : Nat} {p : Pair} {ps : Array Pair} {f : Array Numbers} (P : Pairs o n (p :: ps)) (B : Buckets o n (p :: ps) f)
+  (xs : Numbers) (at-c : listAt f p.2 = just xs) (X : Bucket o (p :: ps) p.2 xs) : Buckets o n ps (listPut f p.2 (listAdd xs p.1))
+  => (listPut-len f p.2 (listAdd xs p.1) *> B.1,
+      \lam c c-n => \case eqN p.2 c \as b, idp : eqN p.2 c = b \with {
+        | true, e => \let e' : p.2 = {Nat} c => eqN-eq e
+                     \in (listAdd xs p.1, pmap (listAt (listPut f p.2 (listAdd xs p.1))) (inv e') *> listAt-put-same f p.2 (listAdd xs p.1) (listAt-bound f p.2 at-c),
+                         transport (\lam c => Bucket o ps c (listAdd xs p.1)) e' (joined P X))
+        | false, e => \let r => B.2 c c-n
+                      \in (r.1, listAt-put-other f p.2 c (listAdd xs p.1) e *> r.2, others P e r.3)
+      })
+  \where {
+    \func joined {o : Int32 -> Nat} {n : Nat} {p : Pair} {ps : Array Pair} {xs : Numbers} (P : Pairs o n (p :: ps)) (X : Bucket o (p :: ps) p.2 xs) : Bucket o ps p.2 (listAdd xs p.1)
+      => (distinct-add xs p.1 X.1 (\lam i => (X.2 p.1 i).3 (in-head idp)),
+          \lam x i => \case inList-add xs p.1 i \with {
+            | inl i => \let r => X.2 x i \in (r.1, r.2, \lam j => r.3 (in-tail j))
+            | inr e => \let r => P.2 p (in-head idp)
+                      \in transport (\lam x => \Sigma (o x = p.2) (ltN 0 (o x) = true) (Not (InList x (keys ps)))) e (inv r.1, r.2, (pairs-rest {o} {n} {p} {ps} P).1)
+          },
+          \lam x x0 e n => \case ieq p.1 x \as b, idp : ieq p.1 x = b \with {
+            | true, q => transport (\lam z => InList z (listAdd xs p.1)) (fin-eqN q) (inList-add-new xs p.1)
+            | false, q => inList-add-old xs p.1 (X.3 x x0 e (\lam i => \case i \with {
+                | in-head e => false/=true (inv q *> pmap (ieq p.1) (inv e) *> eqN-refl {p.1})
+                | in-tail i => n i
+              }))
+          })
+
+    \func others {o : Int32 -> Nat} {n : Nat} {p : Pair} {ps : Array Pair} {c : Nat} {xs : Numbers} (P : Pairs o n (p :: ps)) (ne : eqN p.2 c = false) (X : Bucket o (p :: ps) c xs) : Bucket o ps c xs
+      => (X.1, \lam x i => \let r => X.2 x i \in (r.1, r.2, \lam j => r.3 (in-tail j)),
+          \lam x x0 e n => X.3 x x0 e (\lam i => \case i \with {
+            | in-head q => false/=true (inv ne *> pmap (\lam (z : Nat) => eqN z c) ((P.2 p (in-head idp)).1 *> pmap o q *> e) *> eqN-refl {c})
+            | in-tail i => n i
+          }))
+  }
+
+-- 2. The values from the most frequent ones on
+
+-- | `res` has the values that occur at least `c` times.
+\func Top (o : Int32 -> Nat) (c : Nat) (res : Numbers) : \Type
+  => \Sigma (Distinct res) (\Pi (x : Int32) -> InList x res -> \Sigma (leN c (o x) = true) (ltN 0 (o x) = true))
+            (\Pi (x : Int32) -> ltN 0 (o x) = true -> leN c (o x) = true -> InList x res)
+
+-- | `res` has them but for `xs`, which occur `c` times.
+\func Level (o : Int32 -> Nat) (c : Nat) (xs res : Numbers) : \Type
+  => \Sigma (Distinct res) (\Pi (x : Int32) -> InList x res -> \Sigma (leN c (o x) = true) (ltN 0 (o x) = true) (Not (InList x xs)))
+            (\Pi (x : Int32) -> ltN 0 (o x) = true -> leN c (o x) = true -> Not (InList x xs) -> InList x res)
+            (Distinct xs) (\Pi (x : Int32) -> InList x xs -> \Sigma (o x = c) (ltN 0 (o x) = true))
+
+\func level-start {o : Int32 -> Nat} {c : Nat} {xs res : Numbers} (T : Top o (suc c) res) (X : Bucket o nil c xs) : Level o c xs res
+  => (T.1,
+      \lam x i => \let r => T.2 x i
+                  \in (leN-trans {c} {suc c} {o x} (leN-of-ltN (ltN-suc c)) r.1, r.2,
+                      \lam j => false/=true (inv (ltN-irrefl {c}) *> leN-to-ltN (transport (\lam z => leN (suc c) z = true) (X.2 x j).1 r.1))),
+      \lam x x0 c-x n => \case eqN c (o x) \as b, idp : eqN c (o x) = b \with {
+        | true, e => absurd (n (X.3 x x0 (inv (eqN-eq e)) (\lam i => \case i \with {})))
+        | false, e => T.3 x x0 (ltN-to-leN (leN-neq-lt c-x e))
+      },
+      X.1, \lam x i => \let r => X.2 x i \in (r.1, r.2))
+
+\func level-next {o : Int32 -> Nat} {c : Nat} {y : Int32} {xs res : Numbers} (L : Level o c (y :: xs) res) : Level o c xs (listAdd res y)
+  => \let | d => cons-distinct L.4 | y-c => L.5 y (in-head idp)
+     \in (distinct-add res y L.1 (\lam i => (L.2 y i).3 (in-head idp)),
+         \lam x i => \case inList-add res y i \with {
+           | inl i => \let r => L.2 x i \in (r.1, r.2, \lam j => r.3 (in-tail j))
+           | inr e => transport (\lam x => \Sigma (leN c (o x) = true) (ltN 0 (o x) = true) (Not (InList x xs))) e
+                        (transport (\lam z => leN c z = true) (inv y-c.1) (leN-refl {c}), y-c.2, d.1)
+         },
+         \lam x x0 c-x n => \case ieq y x \as b, idp : ieq y x = b \with {
+           | true, q => transport (\lam z => InList z (listAdd res y)) (fin-eqN q) (inList-add-new res y)
+           | false, q => inList-add-old res y (L.3 x x0 c-x (\lam i => \case i \with {
+               | in-head e => false/=true (inv q *> pmap (ieq y) (inv e) *> eqN-refl {y})
+               | in-tail i => n i
+             }))
+         },
+         d.2, \lam x i => L.5 x (in-tail i))
+
+\func level-end {o : Int32 -> Nat} {c : Nat} {res : Numbers} (L : Level o c nil res) : Top o c res
+  => (L.1, \lam x i => \let r => L.2 x i \in (r.1, r.2), \lam x x0 c-x => L.3 x x0 c-x (\lam i => \case i \with {}))
+
+-- | No other value occurs more often.
+\func level-best {o : Int32 -> Nat} {c : Nat} {xs res : Numbers} (L : Level o c xs res) (x : Int32) (n : Not (InList x res)) (y : Int32) (i : InList y res) : leN (o x) (o y) = true
+  => ltN-cases (o x) c
+       (\lam lt => leN-trans {o x} {c} {o y} (leN-of-ltN lt) (L.2 y i).1)
+       (\lam ge => \case eqN c (o x) \as b, idp : eqN c (o x) = b \with {
+         | true, e => transport (\lam z => leN z (o y) = true) (eqN-eq e) (L.2 y i).1
+         | false, e => \let lt => leN-neq-lt ge e
+                       \in absurd (n (L.3 x (leN-ltN-trans {0} {c} {o x} (leN-0 {c}) lt) ge
+                            (\lam j => false/=true (inv (ltN-irrefl {c}) *> transport (\lam z => ltN c z = true) (L.5 x j).1 lt))))
+       })
+
+-- 3. There are enough values
+
+-- | The values among the first `n` elements, each once.
+\func firsts (nums : Arr Int32) (n : Nat) : \Sigma (xs : Numbers) (xs.len = {Nat} distinct-values nums n) (Distinct xs) (\Pi (x : Int32) -> InList x xs -> ltN 0 (occurrences-in x nums n) = true) \elim n
+  | 0 => (nil, idp, distinct-nil, \lam x i => \case i \with {})
+  | suc n => \let | r => firsts nums n | y : Int32 => nth nums n
+             \in \case eqN (occurrences-in y nums n) 0 \as b, idp : eqN (occurrences-in y nums n) 0 = b
+                  \return \Sigma (xs : Numbers) (xs.len = {Nat} if b 1 0 Nat.+ distinct-values nums n) (Distinct xs) (\Pi (x : Int32) -> InList x xs -> ltN 0 (occurrences-in x nums (suc n)) = true) \with {
+               | true, e => (y :: r.1, pmap suc r.2 *> inv (plus-suc-l 0 _ *> pmap suc (plus-0-l _)),
+                             distinct-cons (\lam i => false/=true (inv (ltN-0-right {0}) *> transport (\lam z => ltN 0 z = true) (eqN-eq {occurrences-in y nums n} {0} e) (r.4 y i))) r.3,
+                             \lam x i => \case i \with {
+                               | in-head e => transport (\lam x => ltN 0 (occurrences-in x nums (suc n)) = true) e
+                                   (ltN-leN-trans {0} {1} {if (ieq y y) 1 0 Nat.+ occurrences-in y nums n} idp
+                                      (transport (\lam z => leN 1 (z Nat.+ occurrences-in y nums n) = true) (inv (if-then {Nat} {_} {1} {0} (eqN-refl {y}))) (leN-plus-r {1} {occurrences-in y nums n})))
+                               | in-tail i => more x (r.4 x i)
+                             })
+               | false, _ => (r.1, r.2 *> inv (plus-0-l _), r.3, \lam x i => more x (r.4 x i))
+             }
+  \where
+    \func more {nums : Arr Int32} {n : Nat} (x : Int32) (p : ltN 0 (occurrences-in x nums n) = true) : ltN 0 (occurrences-in x nums (suc n)) = true
+      => ltN-leN-trans {0} {occurrences-in x nums n} {if (ieq x (nth nums n)) 1 0 Nat.+ occurrences-in x nums n} p (leN-plus-l {if (ieq x (nth nums n)) 1 0} {occurrences-in x nums n})
+
+\func enough-values {nums : Arr Int32} {res : Numbers} (T : Top (frequency nums) 0 res) : leN (distinct-values nums (alen nums)) res.len = true
+  => \let r => firsts nums (alen nums)
+     \in transport (\lam z => leN z res.len = true) r.2 (distinct-len r.1 res r.3 (\lam x i => T.3 x (r.4 x i) (leN-0 {frequency nums x})))
+
+-- 4. The code
+
+-- | The result: `res` as an array.
+\func Best (o : Int32 -> Nat) (k : Nat) (result : Arr Int32) : \Type
+  => \Sigma (res : Numbers) (Distinct res) (res.len = {Nat} k) (\Pi (x : Int32) -> InList x res -> ltN 0 (o x) = true)
+            (\Pi (x : Int32) -> Not (InList x res) -> \Pi (y : Int32) -> InList y res -> leN (o x) (o y) = true)
+            (result = aOf {Int32} 0 res)
+
+\func pairs-listed {nums : Arr Int32} {n : Nat} {m : Counts} (C : Counted nums n m)
+  : \Sigma (ps : Array Pair) (mapPairs m = rOk ps) (Pairs (\lam x => occurrences-in x nums n) (suc n) ps)
+           (\Pi (x : Int32) -> ltN 0 (occurrences-in x nums n) = true -> InList x (keys ps))
+  => \let | r => entries-listed intKey intKey-lawful m C.1 C.2
+          | same : keys (listMap mapPairs.pair-of r.1) = listMap entryKey r.1
+              => listMap-map {Entry Int32 Int32} {Pair} {Int32} mapPairs.pair-of (\lam p => p.1) r.1 *> listMap-ext {Entry Int32 Int32} {Int32} (\lam e => pmap (\lam (p : Pair) => p.1) (pair-eq e)) r.1
+     \in (listMap mapPairs.pair-of r.1, pmap (\lam (z : Result (Array (Entry Int32 Int32))) => z >>=R \lam es => rOk (listMap mapPairs.pair-of es)) r.2,
+          (transport Distinct (inv same) r.3,
+           \lam p i => \let | q => map-inList mapPairs.pair-of r.1 i | e => q.1
+                            | e-p : p = (entryKey e, entryValue e) => inv q.3 *> pair-eq e
+                            | get => r.4 e q.2
+                            | count : entryValue e = {Nat} occurrences-in (entryKey e) nums n => inv (pmap value get) *> C.3 (entryKey e)
+                       \in transport (\lam (p : Pair) => \Sigma (p.2 = {Nat} occurrences-in p.1 nums n) (ltN 0 (occurrences-in p.1 nums n) = true) (ltN (occurrences-in p.1 nums n) (suc n) = true)) (inv e-p)
+                             (count, transport (\lam (z : Nat) => ltN 0 z = true) count (C.4 (entryKey e) (entryValue e) get),
+                              leN-ltN-trans {occurrences-in (entryKey e) nums n} {n} {suc n} (occurrences-in-le (entryKey e) nums n) (ltN-suc n))),
+          \lam x x0 => \let | g => present (mapGet intKey m x) idp (transport (\lam z => ltN 0 z = true) (inv (C.3 x)) x0)
+                            | q => r.5 x g.1 g.2
+                       \in transport (InList x) (inv same) (transport (\lam z => InList z (listMap entryKey r.1)) q.3 (inList-map entryKey r.1 q.2)))
+  \where {
+    \func pair-eq (e : Entry Int32 Int32) : mapPairs.pair-of e = {Pair} (entryKey e, entryValue e) \elim e
+      | mkEntry _ _ _ => idp
+
+    \func present {m : Counts} {x : Int32} (o : Maybe Int32) (q : mapGet intKey m x = o) (p : ltN 0 (value o) = true) : \Sigma (v : Int32) (mapGet intKey m x = just v) \elim o
+      | nothing => absurd (false/=true (inv (ltN-0-right {0}) *> p))
+      | just v => (v, q)
+  }
+
+-- | The last loop. `i` goes down from the last bucket; `downTo-left i more` is the number of buckets left.
+\sfunc last-loop (o : Int32 -> Nat) (n : Nat) (f : Array Numbers) (B : Buckets o n nil f) (n-small : leN n 100001 = true)
+  (k : Int32) (k-small : leN k 100000 = true) (k0 : ltN 0 k = true) (below : \Pi (x : Int32) -> ltN 0 (o x) = true -> ltN (o x) n = true)
+  (enough : \Pi (res : Numbers) -> Top o 0 res -> leN k res.len = true)
+  (fuel : Nat) (more-fuel : ltN n fuel = true)
+  : Returns {Arr Int32} (Best o k) (forProgressionR {Numbers} {Arr Int32} fuel (isub (listSize f) 1) (ige (isub (listSize f) 1) 0) 0 (neg32 1) nil
+      (\lam i res again => listGet f i >>=R \lam xs => forElementsR {Numbers} {Arr Int32} {Int32} xs res
+         (\lam x res again' => if (ieq (listSize (listAdd res x)) k) (pureR {Arr Int32} (aOf {Int32} 0 (listAdd res x))) (again' (listAdd res x))) (\lam res => again res))
+      (\lam _ => pureR {Arr Int32} (aOf {Int32} 0 nil)))
+  => \let | size : listSize f = {Nat} n => listSize-small {Numbers} {f} (transport (\lam z => ltN z 4294967296 = true) (inv B.1) (leN-ltN-trans {n} {100001} {4294967296} n-small idp)) *> B.1
+          | first : downTo-left (isub (listSize f) 1) (ige (isub (listSize f) 1) 0) = {Nat} n
+              => downTo-start {listSize f} (small-of-le {listSize f} {100001} (transport (\lam (z : Nat) => leN z 100001 = true) (inv size) n-small) idp) *> size
+     \in forR-returns {Numbers} {Arr Int32}
+           (\lam i more res => \Sigma (leN (downTo-left i more) n = true) (Top o (downTo-left i more) res) (ltN res.len k = true))
+           (Best o k) (\lam i more => downTo-left i more) {0} {neg32 1}
+           (\lam i res again I next =>
+             \let | b => B.2 i (leN-to-ltN I.1)
+             \in returns-bind (listGet-ok {Numbers} {f} {i} b.2)
+                   (forElementsR-returns {Numbers} {Arr Int32} {Int32} (\lam xs res => \Sigma (Level o i xs res) (ltN res.len k = true)) (Best o k)
+                     (\lam x xs res again' J next' =>
+                       \let | L => level-next J.1
+                            | len : DArray.len {listAdd res x} = {Nat} suc res.len => listAdd-len res x
+                            | len-k : leN (DArray.len {listAdd res x}) k = true => transport (\lam (z : Nat) => leN z k = true) (inv len) (ltN-to-leN J.2)
+                            | size' : listSize (listAdd res x) = {Nat} DArray.len {listAdd res x}
+                                => listSize-small {Int32} {listAdd res x} (leN-ltN-trans {DArray.len {listAdd res x}} {k} {4294967296} len-k (leN-ltN-trans {k} {100000} {4294967296} k-small idp))
+                       \in returns-if
+                             (\lam q => returns-pure {Arr Int32} {Best o k} {aOf {Int32} 0 (listAdd res x)}
+                                (listAdd res x, L.1, inv size' *> eqN-eq q, \lam y j => (L.2 y j).2, level-best L, idp))
+                             (\lam q => next' (listAdd res x) (L, leN-neq-lt len-k (pmap (\lam (z : Nat) => eqN z k) (inv size') *> q))))
+                     (\lam res J => next res
+                        (transport (\lam z => leN z n = true) (inv (downTo-left-next {i})) (leN-trans {i} {suc i} {n} (leN-of-ltN (ltN-suc i)) I.1),
+                         transport (\lam z => Top o z res) (inv (downTo-left-next {i})) (level-end J.1), J.2))
+                     b.1 res (level-start I.2 b.3, I.3)))
+           (\lam i res I => downTo-down {i})
+           (\lam i res I => absurd (false/=true (inv (leN-elim {k} {res.len} (enough res I.2)) *> I.3)))
+           fuel (isub (listSize f) 1) (ige (isub (listSize f) 1) 0) nil
+           (transport (\lam z => leN z n = true) (inv first) (leN-refl {n}),
+            (distinct-nil, \lam x i => \case i \with {},
+             \lam x x0 c-x => absurd (false/=true (inv (leN-elim (transport (\lam z => leN z (o x) = true) first c-x)) *> below x x0))),
+            k0)
+           (transport (\lam z => ltN z fuel = true) (inv first) more-fuel)
+
+\sfunc code-ok (fuel : Nat) (nums : Arr Int32) (n1 : leN (alen nums) 100000 = true) (k : Int32) (k-small : leN k 100000 = true) (k0 : ltN 0 k = true) (k-values : leN k (distinct-values nums (alen nums)) = true)
+  (more-fuel : ltN (suc (alen nums)) fuel = true)
+  : Returns {Arr Int32} (Best (frequency nums) k) (Solution.topKFrequent (suc fuel) mkSolution nums k)
+  => \let | size : aSize nums = {Nat} alen nums => aSize-small {Int32} {nums} (leN-ltN-trans {alen nums} {100000} {4294967296} n1 idp)
+          | hi : isNeg (aSize nums) = false => small-of-le {aSize nums} {100000} (transport (\lam (z : Nat) => leN z 100000 = true) (inv size) n1) idp
+          | n : Int32 => iadd (aSize nums) 1
+          | n-value : n = {Nat} suc (alen nums) => iinc-small {aSize nums} {100000} (transport (\lam (z : Nat) => leN z 100000 = true) (inv size) n1) idp *> pmap suc size
+          | n-hi : isNeg n = false => small-of-le {n} {100001} (transport (\lam (z : Nat) => leN z 100001 = true) (inv n-value) n1) idp
+          | left-le (h : Int32) (h-n : leN h (suc (alen nums)) = true) : ltN (until-left h 0 (ilt 0 h)) fuel = true
+              => leN-ltN-trans {until-left h 0 (ilt 0 h)} {suc (alen nums)} {fuel}
+                   (if-cases {Nat} {\lam z => leN z (suc (alen nums)) = true} (ilt 0 h) {natSub h 0} {0} (\lam _ => leN-trans {natSub h 0} {h} {suc (alen nums)} (natSub-le {h} {0}) h-n) (\lam _ => leN-0 {suc (alen nums)}))
+                   more-fuel
+          | empty : newListOf {Numbers} n = rOk nil => transport (\lam b => (if b (rThrown IllegalArgumentException) (rOk nil) : Result (Array Numbers)) = rOk nil) (inv n-hi) idp
+     \in returns-bind {Array Numbers} {Arr Int32} {Best (frequency nums) k} {newListOf {Numbers} n} empty
+       (forR-returns {Array Numbers} {Arr Int32} (\lam i more f => \Sigma (UntilAt 0 n i more = true) (Nils i f)) (Best (frequency nums) k)
+          (\lam i more => until-left n i more) {isub n 1} {1}
+          (\lam i f again I next => next (listAdd f nil) (until-next {0} {n} n-hi I.1, transport (\lam (z : Nat) => Nils z (listAdd f nil)) (inv (until-value {0} {n} n-hi I.1)) (nils-next I.2)))
+          (\lam i f I => until-down {0} {n} n-hi I.1)
+          (\lam i f I =>
+            \let N : Nils (suc (alen nums)) f => transport (\lam (z : Nat) => Nils z f) (eqN-eq (and-true {leN 0 i} I.1).2 *> natMax-0-l *> n-value) I.2
+            \in forR-returns {Counts} {Arr Int32} (\lam i more m => \Sigma (UntilAt 0 (aSize nums) i more = true) (Counted nums i m)) (Best (frequency nums) k)
+              (\lam i more => until-left (aSize nums) i more) {isub (aSize nums) 1} {1}
+              (\lam i m again I next =>
+                \let i-n : ltN i (alen nums) = true => transport (\lam (z : Nat) => ltN i z = true) size (and-true {leN 0 i} I.1).2
+                \in returns-aGet {_} {_} {Best (frequency nums) k} {nums} {i} {\lam x => again (mapPut intKey m x (iadd (mapGetOr intKey m x 0) 1))} i-n
+                     (next (mapPut intKey m (nth nums i) (iadd (mapGetOr intKey m (nth nums i) 0) 1))
+                       (until-next {0} {aSize nums} hi I.1,
+                        transport (\lam (z : Nat) => Counted nums z (mapPut intKey m (nth nums i) (iadd (mapGetOr intKey m (nth nums i) 0) 1))) (inv (until-value {0} {aSize nums} hi I.1))
+                          (counted-next (ltN-leN-trans {i} {alen nums} {100000} i-n n1) I.2))))
+              (\lam i m I => until-down {0} {aSize nums} hi I.1)
+              (\lam i m I =>
+                \let | C : Counted nums (alen nums) m => transport (\lam (z : Nat) => Counted nums z m) (eqN-eq (and-true {leN 0 i} I.1).2 *> natMax-0-l *> size) I.2
+                     | P => pairs-listed C
+                \in returns-bind P.2 (forElementsR-returns {Array Numbers} {Arr Int32} {Pair}
+                      (\lam ps f => \Sigma (Buckets (frequency nums) (suc (alen nums)) ps f) (Pairs (frequency nums) (suc (alen nums)) ps)) (Best (frequency nums) k)
+                      (\lam p ps f again J next =>
+                        \let | q => J.2.2 p (in-head idp)
+                             | b => J.1.2 p.2 (transport (\lam z => ltN z (suc (alen nums)) = true) (inv q.1) q.3)
+                        \in returns-bind {_} {_} {_} {_} {\lam xs => again (listPut f p.2 (listAdd xs p.1))} (listGet-ok {Numbers} {f} {p.2} b.2)
+                              (next (listPut f p.2 (listAdd b.1 p.1)) (buckets-next J.2 J.1 b.1 b.2 b.3, (pairs-rest {frequency nums} {suc (alen nums)} {p} {ps} J.2).2)))
+                      (\lam f J => last-loop (frequency nums) (suc (alen nums)) f J.1 n1 k k-small k0
+                         (\lam x x0 => leN-ltN-trans {frequency nums x} {alen nums} {suc (alen nums)} (occurrences-in-le x nums (alen nums)) (ltN-suc (alen nums)))
+                         (\lam res T => leN-trans {k} {distinct-values nums (alen nums)} {res.len} k-values (enough-values T))
+                         fuel more-fuel)
+                      P.1 f
+                      ((N.1, \lam c c-n => (nil, N.2 c c-n, (distinct-nil, \lam x i => \case i \with {}, \lam x x0 e n => absurd (n (P.4 x x0))))), P.3)))
+              fuel 0 (ilt 0 (aSize nums)) hashMap
+              (until-start {0} {aSize nums} idp hi, (idp, idp, \lam x => idp, \lam x v e => absurd (nothing/=just e)))
+              (left-le (aSize nums) (leN-trans {aSize nums} {alen nums} {suc (alen nums)} (transport (\lam (z : Nat) => leN (aSize nums) z = true) size (leN-refl {aSize nums})) (leN-of-ltN (ltN-suc (alen nums))))))
+          fuel 0 (ilt 0 n) nil
+          (until-start {0} {n} idp n-hi, (idp, \lam c c0 => absurd (false/=true (inv (ltN-0-right {c}) *> c0))))
+          (left-le n (transport (\lam (z : Nat) => leN n z = true) n-value (leN-refl {n}))))
+
+\func statement-proof : statement
+  => \lam nums k I =>
+      \let | K => between-pos {100000} {k} I.4
+           | r => code-ok (suc (suc (alen nums))) nums I.2 k K.3 K.2 I.5 (ltN-suc (suc (alen nums)))
+           | B => r.3 | res => B.1
+           | fits : leN res.len 4294967296 = true => transport (\lam z => leN z 4294967296 = true) (inv B.3) (leN-trans {k} {100000} {4294967296} K.3 idp)
+           | at (i : Nat) (p : ltN i res.len = true) : \Sigma (x : Int32) (listAt res i = just x) (nth (aOf {Int32} 0 res) i = x)
+               => \let q => listAt-in res i p \in (q.1, q.2, aOf-at {Int32} 0 res i q.2 fits)
+           | there (i : Nat) (p : ltN i res.len = true) : InList (nth (aOf {Int32} 0 res) i) res
+               => \let q => at i p \in transport (\lam z => InList z res) (inv q.3) (listAt-inList res i q.2)
+      \in (aOf {Int32} 0 res, (suc (suc (suc (alen nums))), r.2 *> pmap rOk B.6),
+           (B.3,
+            \lam i j p q e => \let | a => at i p | b => at j q
+                              \in distinct-listAt res B.2 i j a.2 (b.2 *> pmap just (inv b.3 *> inv e *> a.3)),
+            \lam i p => B.4 _ (there i p),
+            \lam x n i p => B.5 x (\lam m => \let q => inList-listAt res m \in n q.1 q.2 (aOf-at {Int32} 0 res q.1 q.3 fits)) _ (there i p)))

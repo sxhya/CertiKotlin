@@ -13,8 +13,8 @@ the index and cannot throw, and `max()`; arrays of primitive arrays, in code tha
 `map`, `forEach`, `let` and the like, and local functions. Each function is translated by its
 [effect tier](#effect-tiers). **23 of the 30 samples translate** (all but 013, 014, 024, 025, 026, 027
 and 029), and 143 of their 145 test cases are proved in Arend; the other two, 007's
-`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). Seventeen of them have
-specifications, all proved; six of the twelve that use collections have none yet. The other 7 samples stop
+`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). Nineteen of them have
+specifications, all proved; four of the twelve that use collections have none yet. The other 7 samples stop
 with a diagnostic naming the first thing that is missing:
 
 | Sample | Missing |
@@ -222,8 +222,9 @@ the JVM and are proved in Arend, and `Rejected.kt`, with the message for each. L
 check is trusted.
 
 **Assumptions.** As with rows of arrays, nothing checks that the collections inside an argument from
-outside the program are different objects. Hash maps and sets iterate in the JVM's order (SUBSET.md 13.6); a run
-that iterates one whose table holds a tree bucket ends in `rUnsupported treeBucket`. An index out of
+outside the program are different objects. Hash maps and sets iterate in the JVM's order (SUBSET.md 13.6); with
+the red-black trees that full buckets become. A run that iterates one with a tree that the JVM orders by the addresses
+of its keys, which takes different lists with the same hash code, ends in `rUnsupported tiedKeys`. An index out of
 bounds in a list from `listOf(a, b, ...)` throws `IndexOutOfBoundsException`, where the JVM throws its
 subclass for arrays.
 
@@ -484,9 +485,12 @@ specifications are on non-negative values.
 Values stay small: the bounds of the specification (at most 100 houses of 1000, 100000 lines of
 10000, 20000 bars of 100000) keep every sum and product below 2^31, so no operation wraps.
 
-**003, 010, 018, 020, 021 and 022 are proved** directly from their code, with the facts of kotlin-shared's
+**002, 003, 010, 018, 020, 021, 022 and 028 are proved** directly from their code, with the facts of kotlin-shared's
 `Kt.CollectionLemmas` and `Kt.StringLemmas`, since goals do not cover collections yet.
 
+- **002**: `groupAnagrams` returns the strings in groups: two are in the same group exactly if they are anagrams.
+  The key under which a string is stored is the text of its letter counts, which tells different counts apart
+  (`ints-join-inj`). The map has the strings read so far, each under its key, and its values are the groups.
 - **003**: `longestConsecutive` returns the length of the longest run of consecutive integers. The first loop
   makes the set of the numbers; from a number without a predecessor the inner loop finds the longest run;
   and every run is part of one that starts at such a number. The values' range bounds the length of a run,
@@ -501,16 +505,18 @@ Values stay small: the bounds of the specification (at most 100 houses of 1000, 
   first one off. In a search tree that order is ascending.
 - **021**: `permuteUnique` returns every permutation once. `backtrack` appends all lists that use up `count`,
   each after `permut` and each once, and leaves `permut` and `count` as they were; its loop has found those that
-  start with a key it has passed. The numbers have at most 8 different values, so no bucket of the table becomes a
-  tree and the order of the keys is modelled (`treeless-put`, `keys-listed`).
+  start with a key it has passed. The loop goes through each key once, in whatever order (`keys-listed`).
 - **022**: `combinationSum` returns every combination once. `dfs` finds the ascending lists of indices whose
   candidates have the sum `target`, each once; and a combination is the numbers of exactly one such list, since the
   candidates are distinct.
 
-Two of the other six need more than a proof: 002 and 028 have inputs within problem.md's limits whose
-hash tables get more than 8 keys in one bucket of 64 or more (for 028, eleven multiples of 64). The JVM makes such a bucket a tree, and the
-model then returns `rUnsupported treeBucket`. Their statements hold only without such inputs, or once
-trees are modelled.
+- **028**: `topKFrequent` returns `k` different values such that no other one occurs more often. `freq[c]` has the values
+  that occur `c` times, each once, and the last loop takes them from the most frequent ones on. It does not
+  run out of them, since `k` is at most the number of different values (`distinct-len`).
+
+In 002 and 028 a bucket of the hash table can become a tree (in 028, with eleven multiples of 64). Their keys
+are strings and numbers, which are comparable, so the order is modelled for every input (`untied-put`), and
+the proofs hold for any order (`entries-listed`). 001, 011, 015 and 023 have no specification yet.
 
 **019 is proved** with contracts and generated goals. By state passing its code has no heap:
 `maxGain` returns the value of `best` with its result.

@@ -67,4 +67,12 @@
                 ))
             )
         ))
+
+    -- `Solution().topKFrequent(nums, k)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func topKFrequent-returns-in (fuel : Nat) (nums : Arr Int32) (k : Int32) (result : Arr Int32) : \Type =>
+      Solution.topKFrequent fuel mkSolution nums k = rOk result
+
+    -- `Solution().topKFrequent(nums, k)` returns `result` (given enough fuel).
+    \func topKFrequent-returns (nums : Arr Int32) (k : Int32) (result : Arr Int32) : \Type =>
+      \Sigma (fuel : Nat) (topKFrequent-returns-in fuel nums k result)
   }

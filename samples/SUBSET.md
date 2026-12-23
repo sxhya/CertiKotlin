@@ -321,12 +321,16 @@ since JDK 8, and fixing it is a deliberate dependence on that implementation:
 - iteration visits buckets in index order;
 - the table is allocated on the first insertion (default capacity 16, or the next power of two
   of a requested initial capacity), doubles when the size exceeds `3 * capacity / 4`, and also
-  doubles when a bucket reaches 9 entries while the capacity is below 64.
+  doubles when a bucket reaches 9 entries while the capacity is below 64;
+- a bucket reaching 9 entries at capacity 64 or more becomes a red-black tree, ordered by hash code and then
+  by `compareTo`. Its iteration order starts with the root, and a new key comes after its parent in
+  the tree. When the table doubles, a part of a tree with at most 6 entries becomes a list again, as
+  does a tree that gets too small by removals; it keeps the order that the tree gave it.
 
 Restricted, with an explicit `unsupported` outcome:
 
-- a bucket reaching 9 entries at capacity 64 or more, which the JDK converts to a red-black tree
-  with a different iteration order;
+- a tree with two different keys that have the same hash code and are not `Comparable` (lists, but not numbers,
+  characters, booleans or strings), which the JDK orders by `System.identityHashCode`;
 - iterating a hash collection whose keys have identity hash codes (instances of non-data
   classes, arrays). Lookups in such maps are unaffected; `013` only does lookups.
 

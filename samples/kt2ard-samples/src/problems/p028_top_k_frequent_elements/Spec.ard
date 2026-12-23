@@ -1,0 +1,41 @@
+-- The specification of problem 028 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p028_top_k_frequent_elements.Solution
+
+-- How often `x` is among the first `n` elements of `nums`.
+\func occurrences-in (x : Int32) (nums : Arr Int32) (n : Nat) : Nat \elim n
+  | 0 => 0
+  | suc n => if (ieq x (nth nums n)) 1 0 Nat.+ occurrences-in x nums n
+
+-- How often `x` is in `nums`.
+\func frequency (nums : Arr Int32) (x : Int32) : Nat => occurrences-in x nums (alen nums)
+
+-- The number of distinct values among the first `n` elements: an element counts if its value is not there before.
+\func distinct-values (nums : Arr Int32) (n : Nat) : Nat \elim n
+  | 0 => 0
+  | suc n => if (eqN (occurrences-in (nth nums n) nums n) 0) 1 0 Nat.+ distinct-values nums n
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (nums : Arr Int32) (k : Int32) : \Type =>
+  \Sigma (leN 1 (alen nums)) (leN (alen nums) 100000)
+         (\Pi (i : Nat) -> ltN i (alen nums) = true -> between (neg 10000) (pos 10000) (nth nums i))
+         (between (pos 1) (pos 100000) k) (leN k (distinct-values nums (alen nums)))
+
+-- What problem.md asks of the answer `result`: `k` different values of `nums`, such that no other value occurs
+-- more often than one of them. The order does not matter, nor which of several equally frequent values are there.
+\func Answer (nums : Arr Int32) (k : Int32) (result : Arr Int32) : \Type =>
+  \Sigma (alen result = {Nat} k)
+         (\Pi (i j : Nat) -> ltN i (alen result) = true -> ltN j (alen result) = true -> nth result i = nth result j -> i = j)
+         (\Pi (i : Nat) -> ltN i (alen result) = true -> ltN 0 (frequency nums (nth result i)))
+         (\Pi (x : Int32) -> (\Pi (j : Nat) -> ltN j (alen result) = true -> nth result j = x -> Empty)
+           -> \Pi (i : Nat) -> ltN i (alen result) = true -> leN (frequency nums x) (frequency nums (nth result i)))
+
+-- The statement: on every input that problem.md allows, `topKFrequent` returns an answer.
+\func statement : \Type =>
+  \Pi (nums : Arr Int32) (k : Int32) -> Input nums k
+    -> \Sigma (result : Arr Int32) (Solution.topKFrequent-returns nums k result) (Answer nums k result)

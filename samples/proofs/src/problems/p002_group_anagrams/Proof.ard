@@ -1,0 +1,313 @@
+-- | Proof of 002's statement: `groupAnagrams` puts the strings into groups of anagrams (Spec.ard).
+--
+-- 1. The key of a string is the text of its 26 letter counts (`key`). Lowercase strings with the same key are
+--    anagrams, since the text tells the counts apart (`ints-join-inj`), and anagrams have the same key.
+-- 2. The inner loop counts the letters (`Tally`), so the code looks up exactly `key s`.
+-- 3. After each string the map has, under each key, the strings with that key so far, each as often as in `strs`
+--    (`Grouped`). Its values are the groups, whatever their order.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Control
+\import Kt.Strings
+\import Kt.StringLemmas
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Arrays
+\import Kt.Models
+\import Kt.Grids
+\import Kt.Trie
+\import Kt.Ring
+\import Kt.Loops
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import problems.p002_group_anagrams.Solution
+\import problems.p002_group_anagrams.Spec
+
+\func Group : \Set0 => Array KString
+
+\func Groups : \Set0 => KMap KString (KList KString)
+
+\func Good (s : KString) : \Set0 => \Sigma (leN s.len 100 = true) (lowercase s = true)
+
+\func swap (a b c : Nat) : a Nat.+ (b Nat.+ c) = b Nat.+ (a Nat.+ c)
+  => inv (plus-assoc a b c) *> pmap (Nat.`+ c) (plus-comm a b) *> plus-assoc b a c
+
+\func ltN-0-suc (n : Nat) : ltN 0 (suc n) = true => leN-ltN-trans {0} {n} {suc n} (leN-0 {n}) (ltN-suc n)
+
+-- 1. Keys
+
+-- | How often the letters `'a' + i`, `'a' + i + 1`, ... are in the string, for `n` letters.
+\func counts (s : KString) (i n : Nat) : Array Int32 \elim n
+  | 0 => nil
+  | suc n => (letters (97 Nat.+ i) s Nat.mod 4294967296) :: counts s (suc i) n
+
+\func separator : KString => 44 :: 32 :: nil
+
+\sfunc keyed-by (s : KString) : \Sigma (k : KString) (k = intsToString (counts s 0 26) separator) => (_, idp)
+
+\func key (s : KString) : KString => (keyed-by s).1
+
+\func counts-len (s : KString) (i n : Nat) : DArray.len {counts s i n} = {Nat} n \elim n
+  | 0 => idp
+  | suc n => pmap suc (counts-len s (suc i) n)
+
+\func counts-same {a b : KString} (e : Anagrams a b) (i n : Nat) : counts a i n = counts b i n \elim n
+  | 0 => idp
+  | suc n => list-cons-eq (pmap (\lam (z : Nat) => (z Nat.mod 4294967296 : Int32)) (e (97 Nat.+ i))) (counts-same e (suc i) n)
+
+\func counts-at {a b : KString} (i n : Nat) (e : counts a i n = counts b i n) (j : Nat) (p : ltN j n = true)
+  : letters (97 Nat.+ (i Nat.+ j)) a Nat.mod 4294967296 = {Nat} letters (97 Nat.+ (i Nat.+ j)) b Nat.mod 4294967296 \elim n, j
+  | 0, j => absurd (false/=true (inv (ltN-0-right {j}) *> p))
+  | suc n, 0 => pmap (\lam (xs : Array Int32) => first xs) e
+  | suc n, suc j => transport (\lam z => letters (97 Nat.+ z) a Nat.mod 4294967296 = {Nat} letters (97 Nat.+ z) b Nat.mod 4294967296) (plus-suc-l i j)
+                      (counts-at (suc i) n (pmap (\lam (xs : Array Int32) => listTail xs) e) j p)
+  \where
+    \func first (xs : Array Int32) : Nat \elim xs
+      | nil => 0
+      | x :: _ => x
+
+\func letters-le (c : Nat) (s : KString) : leN (letters c s) s.len = true \elim s
+  | nil => idp
+  | d :: s => if-cases {Nat} {\lam z => leN (z Nat.+ letters c s) (suc s.len) = true} (eqN c d) {1} {0}
+      (\lam _ => transport (\lam z => leN z (suc s.len) = true) (inv (plus-1-l (letters c s))) (letters-le c s))
+      (\lam _ => transport (\lam z => leN z (suc s.len) = true) (inv (plus-0-l (letters c s))) (leN-step {letters c s} {s.len} (letters-le c s)))
+
+-- | A lowercase string has no other characters.
+\func letters-other (c : Nat) (s : KString) (low : lowercase s = true) (o : (leN 97 c and leN c 122) = false) : letters c s = 0 \elim s
+  | nil => idp
+  | d :: s => \case eqN c d \as b, idp : eqN c d = b \return if b 1 0 Nat.+ letters c s = 0 \with {
+      | true, e => absurd (false/=true (inv o *> pmap (\lam z => leN 97 z and leN z 122) (eqN-eq e) *> (and-true low).1))
+      | false, _ => plus-0-l _ *> letters-other c s (and-true low).2 o
+    }
+
+\func anagrams-key {a b : KString} (e : Anagrams a b) : key a = key b
+  => (keyed-by a).2 *> pmap (\lam xs => intsToString xs separator) (counts-same e 0 26) *> inv (keyed-by b).2
+
+\func key-anagrams {a b : KString} (ga : Good a) (gb : Good b) (e : key a = key b) : Anagrams a b
+  => \let same : counts a 0 26 = counts b 0 26
+        => ints-join-inj (counts a 0 26) (counts b 0 26) (32 :: nil) (counts-len a 0 26 *> inv (counts-len b 0 26)) (inv (keyed-by a).2 *> e *> (keyed-by b).2)
+     \in \lam c => \case leN 97 c and leN c 122 \as r, idp : (leN 97 c and leN c 122) = r \with {
+       | false, q => letters-other c a ga.2 q *> inv (letters-other c b gb.2 q)
+       | true, q => \let | j => natSub c 97
+                         | c-j : 97 Nat.+ (0 Nat.+ j) = c => pmap (97 Nat.+) (plus-0-l j) *> plus-natSub {c} {97} (and-true q).1
+                         | h => counts-at {a} {b} 0 26 same j (leN-ltN-trans {natSub c 97} {natSub 122 97} {26} (natSub-mono-l {c} {122} {97} (and-true q).2) idp)
+                    \in inv (small a ga c) *> transport (\lam z => letters z a Nat.mod 4294967296 = {Nat} letters z b Nat.mod 4294967296) c-j h *> small b gb c
+     }
+  \where
+    \func small (s : KString) (g : Good s) (c : Nat) : letters c s Nat.mod 4294967296 = {Nat} letters c s
+      => mod-small {letters c s} {4294967296} (leN-ltN-trans {letters c s} {100} {4294967296} (leN-trans {letters c s} {s.len} {100} (letters-le c s) g.1) idp)
+
+-- 2. The inner loop
+
+-- | `count`, for the `n` characters from `a` on, before the characters `rest` of `s`.
+\func Counting (a n : Nat) (s rest : KString) (count : Arr Int32) : \Type
+  => \Sigma (alen count = n) (\Pi (j : Nat) -> ltN j n = true -> nth count j Nat.+ letters (a Nat.+ j) rest = letters (a Nat.+ j) s)
+
+\func Tally (s rest : KString) (count : Arr Int32) : \Type => \Sigma (Counting 97 26 s rest count) (lowercase rest = true)
+
+\func tally-index {c : Char16} (l : leN 97 c = true) (h : leN c 122 = true) : \Sigma (csub c 97 = {Nat} natSub c 97) (ltN (csub c 97) 26 = true)
+  => \let e : csub c 97 = {Nat} natSub c 97 => csub-small {c} {97} l
+     \in (e, transport (\lam (z : Nat) => ltN z 26 = true) (inv e) (leN-ltN-trans {natSub c 97} {natSub 122 97} {26} (natSub-mono-l {c} {122} {97} h) idp))
+
+\func counting-next {a n : Nat} {s rest : KString} {c : Char16} {count : Arr Int32} (T : Counting a n s (c :: rest) count) (i : Int32) (i-n : ltN i n = true) (c-i : a Nat.+ i = c)
+  (up : iadd (nth count i) 1 = {Nat} suc (nth count i)) : Counting a n s rest (aset count i (iadd (nth count i) 1))
+  => \let v : Int32 => nth count i
+     \in (alen-aset count i (iadd v 1) *> T.1,
+         \lam j p => \case eqN i j \as b, idp : eqN i j = b \with {
+           | true, e => \let e' : i = {Nat} j => eqN-eq e
+                        \in transport (\lam j => nth (aset count i (iadd v 1)) j Nat.+ letters (a Nat.+ j) rest = letters (a Nat.+ j) s) e'
+                             (pmap {Int32} {Nat} (\lam (z : Int32) => z Nat.+ letters (a Nat.+ i) rest) (nth-aset-same count i (iadd v 1))
+                               *> pmap (Nat.`+ letters (a Nat.+ i) rest) up *> plus-suc-l v _
+                               *> inv (pmap (v Nat.+) (pmap (Nat.`+ letters (a Nat.+ i) rest) (if-then {Nat} {eqN (a Nat.+ i) c} {1} {0} (pmap (\lam z => eqN z c) c-i *> eqN-refl {c})) *> plus-1-l _))
+                               *> T.2 i i-n)
+           | false, e => pmap {Int32} {Nat} (\lam (z : Int32) => z Nat.+ letters (a Nat.+ j) rest) (nth-aset-other count i j (iadd v 1) e)
+                         *> inv (pmap (nth count j Nat.+) (pmap (Nat.`+ letters (a Nat.+ j) rest) (if-else {Nat} {eqN (a Nat.+ j) c} {1} {0} (apart c-i e)) *> plus-0-l _))
+                         *> T.2 j p
+         })
+  \where
+    \func apart {a i j c : Nat} (c-i : a Nat.+ i = c) (ne : eqN i j = false) : eqN (a Nat.+ j) c = false
+      => \case eqN (a Nat.+ j) c \as b, idp : eqN (a Nat.+ j) c = b \return b = false \with {
+           | false, _ => idp
+           | true, e => absurd (false/=true (inv ne *> transport (\lam z => eqN i z = true) (plus-cancel-l a (c-i *> inv (eqN-eq e))) (eqN-refl {i})))
+         }
+
+\func counting-le {a n : Nat} {s rest : KString} {count : Arr Int32} (T : Counting a n s rest count) (i : Nat) (i-n : ltN i n = true) : leN (nth count i) s.len = true
+  => leN-trans {nth count i} {letters (a Nat.+ i) s} {s.len}
+       (transport (\lam z => leN (nth count i) z = true) (T.2 i i-n) (leN-plus-r {nth count i} {letters (a Nat.+ i) rest})) (letters-le (a Nat.+ i) s)
+
+\func tally-next {s rest : KString} {c : Char16} {count : Arr Int32} (g : Good s) (T : Tally s (c :: rest) count)
+  : Tally s rest (aset count (csub c 97) (iadd (nth count (csub c 97)) 1))
+  => \let | low => and-true T.2 | range => and-true low.1
+          | i : Int32 => csub c 97 | ix => tally-index {c} range.1 range.2
+     \in (counting-next {97} {26} {s} {rest} {c} {count} T.1 i ix.2 (transport (\lam (z : Nat) => 97 Nat.+ z = c) (inv ix.1) (plus-natSub {c} {97} range.1))
+            (iinc-small {nth count i} {100} (leN-trans {nth count i} {s.len} {100} (counting-le {97} {26} {s} {c :: rest} {count} T.1 i ix.2) g.1) idp),
+          low.2)
+
+-- | The text of `count` is the key.
+\func tally-key {s : KString} {count : Arr Int32} (g : Good s) (T : Tally s nil count) : intsToString (listOfArr count) separator = key s
+  => pmap (\lam xs => intsToString xs separator)
+       (pmap (listOfArr.elements-from count 0) T.1.1 *> elements count s g 0 26 (\lam j p => transport (\lam z => nth count z = {Nat} letters (97 Nat.+ z) s) (inv (plus-0-l j)) (T.1.2 j p)))
+       *> inv (keyed-by s).2
+  \where
+    \func elements (count : Arr Int32) (s : KString) (g : Good s) (i n : Nat) (h : \Pi (j : Nat) -> ltN j n = true -> nth count (i Nat.+ j) = {Nat} letters (97 Nat.+ (i Nat.+ j)) s)
+      : listOfArr.elements-from count i n = counts s i n \elim n
+      | 0 => idp
+      | suc n => list-cons-eq
+          (fin-eqN {4294967296} {nth count i} {letters (97 Nat.+ i) s Nat.mod 4294967296}
+             (transport (\lam z => eqN (nth count i) z = true) (h 0 (ltN-0-suc n) *> inv (key-anagrams.small s g (97 Nat.+ i))) (eqN-refl {nth count i})))
+          (elements count s g (suc i) n (\lam j p => transport (\lam z => nth count z = {Nat} letters (97 Nat.+ z) s) (inv (plus-suc-l i j)) (h (suc j) p)))
+
+-- 3. The groups
+
+\func group-of (m : Groups) (k : KString) : Group => mapGetOr stringKey m k nil
+
+-- | The map after the first `n` strings.
+\func Grouped (strs : Arr KString) (n : Nat) (m : Groups) : \Type
+  => \Sigma (untied m = true) (UniqueKeys stringKey m = true)
+            (\Pi (k : KString) (g : Group) -> mapGet stringKey m k = just g -> Members k g)
+            (\Pi (s : KString) -> in-group s (group-of m (key s)) = among s strs n)
+
+-- | A group is not empty, and its strings have its key.
+\func Members (k : KString) (g : Group) : \Type => \Sigma (ltN 0 g.len = true) (All-of k g)
+
+\func All-of (k : KString) (g : Group) : \Type => \Pi (s : KString) -> InList s g -> \Sigma (key s = k) (Good s)
+
+\func in-group-add (s t : KString) (g : Group) : in-group s (listAdd g t) = if (sEq s t) 1 0 Nat.+ in-group s g \elim g
+  | nil => idp
+  | u :: g => pmap (if (sEq s u) 1 0 Nat.+) (in-group-add s t g) *> swap (if (sEq s u) 1 0) (if (sEq s t) 1 0) (in-group s g)
+
+\func get-or {m : Groups} {k : KString} (o : Maybe Group) (q : mapGet stringKey m k = o) : group-of m k = maybe {Group} {Group} nil (\lam v => v) o => pmap (maybe {Group} {Group} nil (\lam v => v)) q
+
+\func old-members {strs : Arr KString} {n : Nat} {m : Groups} (M : Grouped strs n m) (k : KString) : All-of k (group-of m k)
+  => \case mapGet stringKey m k \as o, idp : mapGet stringKey m k = o \with {
+       | nothing, q => transport (All-of k) (inv (get-or nothing q)) (\lam s i => \case i \with {})
+       | just g, q => transport (All-of k) (inv (get-or (just g) q)) (M.3 k g q).2
+     }
+
+\func grouped-next {strs : Arr KString} {n : Nat} {m : Groups} (good : Good (nth strs n)) (M : Grouped strs n m)
+  : Grouped strs (suc n) (mapPut stringKey m (key (nth strs n)) (listAdd (group-of m (key (nth strs n))) (nth strs n)))
+  => \let | t => nth strs n | k => key t | g : Group => listAdd (group-of m k) t
+          | get (j : KString) : mapGet stringKey (mapPut stringKey m k g) j = if (sEq k j) (just g) (mapGet stringKey m j) => mapGet-put stringKey stringKey-lawful m k g j
+     \in (untied-put stringKey idp m k g M.1, unique-put stringKey stringKey-lawful m k g M.2,
+         \lam j h e => \case sEq k j \as b, idp : sEq k j = b \with {
+           | true, q => transport2 Members (sEq-eq k j q) (just-inj (inv (if-then q) *> inv (get j) *> e))
+                          (transport (\lam z => ltN 0 z = true) (inv (listAdd-len (group-of m k) t)) (ltN-0-suc (DArray.len {group-of m k})),
+                           \lam s i => \case inList-add (group-of m k) t i \with {
+                             | inl i => old-members M k s i
+                             | inr p => transport (\lam s => \Sigma (key s = k) (Good s)) p (idp, good)
+                           })
+           | false, q => M.3 j h (inv (if-else q) *> inv (get j) *> e)
+         },
+         \lam s => \case sEq k (key s) \as b, idp : sEq k (key s) = b \with {
+           | true, q => pmap (\lam o => in-group s (maybe {Group} {Group} nil (\lam v => v) o)) (get (key s) *> if-then q)
+                          *> in-group-add s t (group-of m k) *> pmap (if (sEq s t) 1 0 Nat.+) (pmap (\lam z => in-group s (group-of m z)) (sEq-eq k (key s) q) *> M.4 s)
+           | false, q => pmap (\lam o => in-group s (maybe {Group} {Group} nil (\lam v => v) o)) (get (key s) *> if-else q)
+                          *> M.4 s *> inv (pmap (Nat.`+ among s strs n) (if-else {Nat} {sEq s t} {1} {0} (other q)) *> plus-0-l _)
+         })
+  \where {
+    \func transport2 {A B : \Type} (C : A -> B -> \Type) {a a' : A} {b b' : B} (p : a = a') (q : b = b') (c : C a b) : C a' b'
+      => transport (\lam z => C z b') p (transport (C a) q c)
+
+    \func other {s t : KString} (q : sEq (key t) (key s) = false) : sEq s t = false
+      => \case sEq s t \as b, idp : sEq s t = b \return b = false \with {
+           | false, _ => idp
+           | true, e => absurd (sEq-ne q (inv (pmap key (sEq-eq s t e))))
+         }
+  }
+
+\func just-inj {A : \Type} {a b : A} (e : just a = just b) : a = b => pmap (maybe a (\lam z => z)) e
+
+-- The entries of the map are the groups.
+
+\func Item : \Set0 => Entry KString (KList KString)
+
+\func Items (es : Array Item) : \Type => \Pi (e : Item) -> InList e es -> All-of (entryKey e) (entryValue e)
+
+\func none-there {k : KString} {s : KString} (g : Group) (a : All-of k g) (ne : key s = k -> Empty) : in-group s g = 0 \elim g
+  | nil => idp
+  | t :: g => \case sEq s t \as b, idp : sEq s t = b \return if b 1 0 Nat.+ in-group s g = 0 \with {
+      | true, e => absurd (ne (pmap key (sEq-eq s t e) *> (a t (in-head idp)).1))
+      | false, _ => plus-0-l _ *> none-there g (\lam u i => a u (in-tail i)) ne
+    }
+
+\func not-in-groups (s : KString) (es : Array Item) (I : Items es) (n : \Pi (e : Item) -> InList e es -> key s = entryKey e -> Empty) : in-groups s (listMap entryValue es) = 0 \elim es
+  | nil => idp
+  | e :: es => pmap2 (Nat.+) (none-there (entryValue e) (I e (in-head idp)) (n e (in-head idp))) (not-in-groups s es (\lam e i => I e (in-tail i)) (\lam e i => n e (in-tail i)))
+
+-- | A string is only in the group with its key.
+\func in-one-group (s : KString) (es : Array Item) (I : Items es) (d : Distinct (listMap entryKey es)) (e : Item) (i : InList e es) (k : entryKey e = key s)
+  : in-groups s (listMap entryValue es) = in-group s (entryValue e) \elim es, d, i
+  | f :: es, distinct-cons n d, in-head p =>
+      pmap (in-group s (entryValue f) Nat.+) (not-in-groups s es (\lam e i => I e (in-tail i))
+        (\lam g j q => n (transport (\lam z => InList z (listMap entryKey es)) (inv q *> inv k *> inv (pmap entryKey p)) (inList-map entryKey es j))))
+        *> pmap (\lam z => in-group s (entryValue z)) p
+  | f :: es, distinct-cons n d, in-tail i =>
+      pmap (Nat.`+ in-groups s (listMap entryValue es)) (none-there (entryValue f) (I f (in-head idp))
+        (\lam q => n (transport (\lam z => InList z (listMap entryKey es)) (k *> q) (inList-map entryKey es i)))) *> plus-0-l _
+        *> in-one-group s es (\lam e i => I e (in-tail i)) d e i k
+
+-- | Some string of one group is an anagram of one of the other.
+\func Meet (g h : Group) : \Type => \Sigma (a b : KString) (InList a g) (InList b h) (Anagrams a b)
+
+\func values-answer {strs : Arr KString} {m : Groups} (M : Grouped strs (alen strs) m) : \Sigma (groups : Array Group) (mapValues m = rOk groups) (Answer strs groups)
+  => \let | r => entries-listed stringKey stringKey-lawful m M.1 M.2 | es => r.1
+          | members (e : Item) (i : InList e es) : Members (entryKey e) (entryValue e) => M.3 (entryKey e) (entryValue e) (r.4 e i)
+          | I : Items es => \lam e i => (members e i).2
+          | at (i : Fin (DArray.len {listMap entryValue es})) => map-inList {Item} {Group} entryValue es (index-inList (listMap entryValue es) i)
+     \in (listMap entryValue es, pmap (\lam (z : Result (Array Item)) => z >>=R \lam es => rOk (listMap entryValue es)) r.2,
+         (\lam s => \case mapGet stringKey m (key s) \as o, idp : mapGet stringKey m (key s) = o \with {
+            | nothing, q => not-in-groups s es I (\lam e i k => nothing/=just (inv q *> pmap (mapGet stringKey m) k *> r.4 e i))
+                              *> pmap (in-group s) (inv (get-or nothing q)) *> M.4 s
+            | just g, q => \let e => r.5 (key s) g q
+                           \in in-one-group s es I r.3 e.1 e.2 e.3 *> pmap (in-group s) (e.4 *> inv (get-or (just g) q)) *> M.4 s
+          },
+          \lam i => \let e => at i \in transport (\lam (g : Group) => ltN 0 g.len = true) e.3 (members e.1 e.2).1,
+          \lam i => \let e => at i
+                    \in transport (\lam (g : Group) => \Pi (a b : Fin g.len) -> Anagrams (g a) (g b)) e.3
+                         (\lam a b => \let | x => I e.1 e.2 _ (index-inList (entryValue e.1) a) | y => I e.1 e.2 _ (index-inList (entryValue e.1) b)
+                                      \in key-anagrams x.2 y.2 (x.1 *> inv y.1)),
+          \lam i j a b A => distinct-index {Item} {Group} entryValue Meet es (distinct-of-map entryKey es r.3)
+             (\lam g h s => (s.2, s.1, s.4, s.3, \lam c => inv (s.5 c)))
+             (\lam e f i j s => distinct-same entryKey es r.3 i j (inv (I e i s.1 s.3).1 *> anagrams-key s.5 *> (I f j s.2 s.4).1))
+             i j (_, _, index-inList (listMap entryValue es i) a, index-inList (listMap entryValue es j) b, A)))
+
+-- 4. The code
+
+\func Answered (strs : Arr KString) (groups : Array Group) : \Type => Answer strs groups
+
+\sfunc code-ok (fuel : Nat) (strs : Arr KString) (n-small : leN (alen strs) 10000 = true) (good : \Pi (i : Nat) -> ltN i (alen strs) = true -> Good (nth strs i)) (more-fuel : ltN (alen strs) fuel = true)
+  : Returns {Array Group} (Answered strs) (Solution.groupAnagrams (suc fuel) mkSolution strs)
+  => \let | size : aSize strs = {Nat} alen strs => aSize-small {KString} {strs} (leN-ltN-trans {alen strs} {10000} {4294967296} n-small idp)
+          | hi : isNeg (aSize strs) = false => small-of-le {aSize strs} {10000} (transport (\lam (z : Nat) => leN z 10000 = true) (inv size) n-small) idp
+     \in forR-returns {Groups} {Array Group} (\lam i more m => \Sigma (UntilAt 0 (aSize strs) i more = true) (Grouped strs i m)) (Answered strs)
+          (\lam i more => until-left (aSize strs) i more) {isub (aSize strs) 1} {1}
+          (\lam i m again I next =>
+            \let | i-n : ltN i (alen strs) = true => transport (\lam (z : Nat) => ltN i z = true) size (and-true {leN 0 i} I.1).2
+                 | g => good i i-n | s : KString => nth strs i
+            \in returns-bind (aGet-ok i-n)
+                 (forElementsR-returns {Arr Int32} {Array Group} {Char16} (Tally s) (Answered strs)
+                   (\lam c rest count again' T next' =>
+                     \let | range => and-true (and-true T.2).1 | ix => tally-index {c} range.1 range.2
+                          | inside : ltN (csub c 97) (alen count) = true => transport (\lam z => ltN (csub c 97) z = true) (inv T.1.1) ix.2
+                     \in returns-aGet {_} {_} {Answered strs} {count} {csub c 97} {\lam v => aSet count (csub c 97) (iadd v 1) >>=R again'} inside
+                          (returns-aSet inside (next' (aset count (csub c 97) (iadd (nth count (csub c 97)) 1)) (tally-next g T))))
+                   (\lam count T => next (mapPut stringKey m (intsToString (listOfArr count) separator) (listAdd (group-of m (intsToString (listOfArr count) separator)) s))
+                     (until-next {0} {aSize strs} hi I.1,
+                      transport (\lam (z : Nat) => Grouped strs z (mapPut stringKey m (intsToString (listOfArr count) separator) (listAdd (group-of m (intsToString (listOfArr count) separator)) s))) (inv (until-value {0} {aSize strs} hi I.1))
+                        (transport (\lam k => Grouped strs (suc i) (mapPut stringKey m k (listAdd (group-of m k) s))) (inv (tally-key g T)) (grouped-next g I.2))))
+                   s (arr 0 26 leaf) ((idp, \lam j _ => plus-0-l _), g.2)))
+          (\lam i m I => until-down {0} {aSize strs} hi I.1)
+          (\lam i m I =>
+            \let a => values-answer (transport (\lam (z : Nat) => Grouped strs z m) (eqN-eq (and-true {leN 0 i} I.1).2 *> natMax-0-l *> size) I.2)
+            \in returns-bind a.2 (returns-pure {Array Group} {Answered strs} {a.1} a.3))
+          fuel 0 (ilt 0 (aSize strs)) hashMap
+          (until-start {0} {aSize strs} idp hi, (idp, idp, \lam k g e => absurd (nothing/=just e), \lam s => idp))
+          (leN-ltN-trans {until-left (aSize strs) 0 (ilt 0 (aSize strs))} {alen strs} {fuel}
+             (if-cases {Nat} {\lam z => leN z (alen strs) = true} (ilt 0 (aSize strs)) {natSub (aSize strs) 0} {0}
+                (\lam _ => transport (\lam (z : Nat) => leN (natSub (aSize strs) 0) z = true) size (natSub-le {aSize strs} {0})) (\lam _ => leN-0 {alen strs}))
+             more-fuel)
+
+\func statement-proof : statement
+  => \lam strs I => \let r => code-ok (suc (alen strs)) strs I.2 I.3 (ltN-suc (alen strs)) \in (r.1, (suc (suc (alen strs)), r.2), r.3)

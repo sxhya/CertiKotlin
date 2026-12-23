@@ -5,6 +5,7 @@
 \import Kt.Pure
 \import Kt.Spec
 \import Kt.Strings
+\import Kt.Collections
 \import Kt.Arith
 \import Kt.Ring
 \import Kt.Trie
@@ -267,3 +268,37 @@
     \func digit-no-comma (d : Fin 10) : ceq (digitChar d) 44 = false \elim d
       | 0 => idp | 1 => idp | 2 => idp | 3 => idp | 4 => idp | 5 => idp | 6 => idp | 7 => idp | 8 => idp | 9 => idp
   }
+
+\func toInt-inj {m n : Int32} (e : sOfInt m = sOfInt n) : m = n
+  => pmap (\lam (r : Result Int32) => okRValue m r) (inv (toInt-print m) *> pmap sToInt e *> toInt-print n)
+
+-- | Texts without the first character of a separator, each followed by the separator: the first text and
+-- the rest can be told apart.
+\func append-inj {c : Char16} {sep : KString} (a b s t : KString) (wa : Without c a) (wb : Without c b) (e : sAppend a (c :: s) = sAppend b (c :: t)) : \Sigma (a = b) (s = t) \elim a, b
+  | nil, nil => (idp, pmap (sDrop 1) e)
+  | nil, y :: b => absurd (false/=true (inv wb.1 *> pmap (\lam z => ceq (sAt z 0) c) (inv e) *> eqN-refl {c}))
+  | x :: a, nil => absurd (false/=true (inv wa.1 *> pmap (\lam z => ceq (sAt z 0) c) e *> eqN-refl {c}))
+  | x :: a, y :: b => \let r => append-inj {c} {sep} a b s t wa.2 wb.2 (pmap (sDrop 1) e) \in (cons-eq (pmap (\lam z => sAt z 0) e) r.1, r.2)
+
+-- | `xs.joinToString(sep)` of numbers tells lists of the same size apart, if `sep` starts with a comma.
+\func ints-join-inj (xs ys : Array Int32) (sep : KString) (n : xs.len = {Nat} ys.len)
+  (e : intsToString xs (44 :: sep) = intsToString ys (44 :: sep)) : xs = ys \elim xs, ys
+  | nil, nil => idp
+  | nil, _ :: _ => \case n \with {}
+  | _ :: _, nil => \case n \with {}
+  | x :: nil, y :: nil => pmap (\lam z => (z :: nil : Array Int32)) (toInt-inj e)
+  | _ :: nil, _ :: _ :: _ => \case n \with {}
+  | _ :: _ :: _, _ :: nil => \case n \with {}
+  | x :: x' :: xs, y :: y' :: ys =>
+      \let r => append-inj {44} {sep} (sOfInt x) (sOfInt y) _ _ (print-no-comma x) (print-no-comma y) e
+      \in pmap2 (\lam (z : Int32) (zs : Array Int32) => (z :: zs : Array Int32)) (toInt-inj r.1)
+            (ints-join-inj (x' :: xs) (y' :: ys) sep (pmap natPred n) (sAppend-cancel sep _ _ r.2))
+  \where
+    \func sAppend-cancel (a b c : KString) (e : sAppend a b = sAppend a c) : b = c \elim a
+      | nil => e
+      | x :: a => sAppend-cancel a b c (pmap (sDrop 1) e)
+
+-- | `c - d` for a character `c` that is not before `d`
+\func csub-small {a b : Char16} (p : leN b a = true) : csub a b = {Nat} natSub a b
+  => transport (\lam c => (if c (natSub a b Nat.mod 4294967296) (natSub 4294967296 (natSub b a) Nat.mod 4294967296) : Int32) = {Nat} natSub a b) (inv p)
+       (mod-small {natSub a b} {4294967296} (leN-ltN-trans {natSub a b} {a} {4294967296} (natSub-le {a} {b}) (ltN-trans {a} {65536} {4294967296} (fin-lt a) idp)))

@@ -44,4 +44,12 @@
             mapValues res'3 >>=R (\lam t'2 =>
             pureR {KList (KList KString)} t'2)
         )
+
+    -- `Solution().groupAnagrams(strs)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func groupAnagrams-returns-in (fuel : Nat) (strs : Arr KString) (result : KList (KList KString)) : \Type =>
+      Solution.groupAnagrams fuel mkSolution strs = rOk result
+
+    -- `Solution().groupAnagrams(strs)` returns `result` (given enough fuel).
+    \func groupAnagrams-returns (strs : Arr KString) (result : KList (KList KString)) : \Type =>
+      \Sigma (fuel : Nat) (groupAnagrams-returns-in fuel strs result)
   }

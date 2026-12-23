@@ -1,0 +1,52 @@
+-- The specification of problem 002 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Strings
+\import problems.p002_group_anagrams.Solution
+
+-- How often the character with the code `c` is in the string.
+\func letters (c : Nat) (s : KString) : Nat \elim s
+  | nil => 0
+  | d :: s => if (eqN c d) 1 0 Nat.+ letters c s
+
+-- Anagrams (problem.md): the same letters with the same multiplicities, in any order.
+\func Anagrams (a b : KString) : \Set0 => \Pi (c : Nat) -> letters c a = letters c b
+
+\func lowercase (s : KString) : Bool \elim s
+  | nil => true
+  | c :: s => (leN 97 c and leN c 122) and lowercase s
+
+-- How often the string `s` is among the first `n` of `strs`, in a list, and in all lists together.
+\func among (s : KString) (strs : Arr KString) (n : Nat) : Nat \elim n
+  | 0 => 0
+  | suc n => if (sEq s (nth strs n)) 1 0 Nat.+ among s strs n
+
+\func in-group (s : KString) (group : Array KString) : Nat \elim group
+  | nil => 0
+  | t :: group => if (sEq s t) 1 0 Nat.+ in-group s group
+
+\func in-groups (s : KString) (groups : Array (Array KString)) : Nat \elim groups
+  | nil => 0
+  | group :: groups => in-group s group Nat.+ in-groups s groups
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (strs : Arr KString) : \Type =>
+  \Sigma (leN 1 (alen strs)) (leN (alen strs) 10000)
+         (\Pi (i : Nat) -> ltN i (alen strs) = true -> \Sigma (leN (DArray.len {nth strs i}) 100 = true) (lowercase (nth strs i) = true))
+
+-- What problem.md asks of the answer `groups`: together they have the strings of `strs`, each as often as there;
+-- no group is empty; strings of one group are anagrams, and those of different groups are not.
+\func Answer (strs : Arr KString) (groups : Array (Array KString)) : \Type =>
+  \Sigma (\Pi (s : KString) -> in-groups s groups = among s strs (alen strs))
+         (\Pi (i : Fin groups.len) -> ltN 0 (DArray.len {groups i}) = true)
+         (\Pi (i : Fin groups.len) (a b : Fin (DArray.len {groups i})) -> Anagrams (groups i a) (groups i b))
+         (\Pi (i j : Fin groups.len) (a : Fin (DArray.len {groups i})) (b : Fin (DArray.len {groups j})) -> Anagrams (groups i a) (groups j b) -> i = {Nat} j)
+
+-- The statement: on every input that problem.md allows, `groupAnagrams` returns an answer.
+\func statement : \Type =>
+  \Pi (strs : Arr KString) -> Input strs
+    -> \Sigma (groups : Array (Array KString)) (Solution.groupAnagrams-returns strs groups) (Answer strs groups)

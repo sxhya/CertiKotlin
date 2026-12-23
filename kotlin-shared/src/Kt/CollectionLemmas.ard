@@ -21,6 +21,8 @@
 \import Kt.Ring
 \import Kt.Loops
 \import Kt.StringLemmas
+\import Kt.Tries
+\import Kt.Trie
 
 -- Lists
 
@@ -212,6 +214,98 @@
       => \let m => map-inList f xs (index-inList (listMap f xs) j)
          \in n (transport (\lam z => InList z xs) (inv (inj x m.1 (in-head idp) (in-tail m.2) (transport (R (f x)) (inv m.3) r))) m.2)
 
+-- | A list without repetitions is no longer than one that has all its elements.
+\func distinct-len {A : \Type} (xs ys : Array A) (d : Distinct xs) (sub : \Pi (x : A) -> InList x xs -> InList x ys) : leN xs.len ys.len = true \elim xs, d
+  | nil, _ => leN-0 {ys.len}
+  | x :: xs, distinct-cons n d =>
+      \let r => take-out ys (sub x (in-head idp))
+      \in transport (\lam z => leN (suc xs.len) z = true) (inv r.2)
+            (distinct-len xs r.1 d (\lam y m => \case r.3 y (sub y (in-tail m)) \with {
+              | inl e => absurd (n (transport (\lam z => InList z xs) e m))
+              | inr m => m
+            }))
+  \where
+    -- The list without one `x`.
+    \func take-out {A : \Type} {x : A} (ys : Array A) (m : InList x ys) : \Sigma (zs : Array A) (ys.len = suc zs.len) (\Pi (y : A) -> InList y ys -> Or (y = x) (InList y zs)) \elim ys, m
+      | z :: ys, in-head e => (ys, idp, \lam y i => \case i \with {
+          | in-head e' => inl (inv e' *> e)
+          | in-tail i => inr i
+        })
+      | z :: ys, in-tail m => \let r => take-out ys m \in (z :: r.1, pmap suc r.2, \lam y i => \case i \with {
+          | in-head e' => inr (in-head e')
+          | in-tail i => \case r.3 y i \with {
+            | inl e => inl e
+            | inr i => inr (in-tail i)
+          }
+        })
+
+\func distinct-add {A : \Type} (xs : Array A) (x : A) (d : Distinct xs) (n : InList x xs -> Empty) : Distinct (listAdd xs x)
+  => transport Distinct (inv (listAdd-append xs x)) (distinct-addAll xs (x :: nil) d (distinct-cons (\lam i => \case i \with {}) distinct-nil)
+       (\lam y i i' => \case i' \with {
+         | in-head e => n (transport (\lam z => InList z xs) (inv e) i)
+         | in-tail ()
+       }))
+
+\func inList-add {A : \Type} {y : A} (xs : Array A) (x : A) (m : InList y (listAdd xs x)) : Or (InList y xs) (x = y)
+  => \case inList-cases xs (x :: nil) (transport (InList y) (listAdd-append xs x) m) \with {
+       | inl m => inl m
+       | inr (in-head e) => inr e
+       | inr (in-tail ())
+     }
+
+\func inList-add-old {A : \Type} {y : A} (xs : Array A) (x : A) (m : InList y xs) : InList y (listAdd xs x)
+  => transport (InList y) (inv (listAdd-append xs x)) (inList-left xs (x :: nil) m)
+
+\func inList-add-new {A : \Type} (xs : Array A) (x : A) : InList x (listAdd xs x)
+  => transport (InList x) (inv (listAdd-append xs x)) (inList-right xs (x :: nil) (in-head idp))
+
+-- | If no two elements have the same `f x`, then none is there twice, and `f x` says which one it is.
+\func distinct-of-map {A B : \Type} (f : A -> B) (xs : Array A) (d : Distinct (listMap f xs)) : Distinct xs \elim xs, d
+  | nil, _ => distinct-nil
+  | x :: xs, distinct-cons n d => distinct-cons (\lam m => n (inList-map f xs m)) (distinct-of-map f xs d)
+
+\func distinct-same {A B : \Type} (f : A -> B) (xs : Array A) (d : Distinct (listMap f xs)) {x y : A} (i : InList x xs) (j : InList y xs) (e : f x = f y) : x = y \elim xs, d, i, j
+  | z :: xs, _, in-head p, in-head q => inv p *> q
+  | z :: xs, distinct-cons n d, in-head p, in-tail j => absurd (n (transport (\lam u => InList u (listMap f xs)) (inv e *> inv (pmap f p)) (inList-map f xs j)))
+  | z :: xs, distinct-cons n d, in-tail i, in-head q => absurd (n (transport (\lam u => InList u (listMap f xs)) (e *> inv (pmap f q)) (inList-map f xs i)))
+  | z :: xs, distinct-cons n d, in-tail i, in-tail j => distinct-same f xs d i j e
+
+-- Elements by index
+
+\func listAt-inList {A : \Type} (xs : Array A) (i : Nat) {x : A} (e : listAt xs i = just x) : InList x xs \elim xs, i
+  | nil, i => absurd (nothing/=just e)
+  | y :: xs, 0 => in-head (pmap (maybe y (\lam z => z)) e)
+  | y :: xs, suc i => in-tail (listAt-inList xs i e)
+
+\func inList-listAt {A : \Type} {x : A} (xs : Array A) (m : InList x xs) : \Sigma (i : Nat) (ltN i xs.len = true) (listAt xs i = just x) \elim xs, m
+  | y :: xs, in-head e => (0, leN-to-ltN {0} {suc xs.len} (leN-0 {xs.len}), pmap just e)
+  | y :: xs, in-tail m => \let r => inList-listAt xs m \in (suc r.1, r.2, r.3)
+
+\func distinct-listAt {A : \Type} (xs : Array A) (d : Distinct xs) (i j : Nat) {x : A} (e : listAt xs i = just x) (e' : listAt xs j = just x) : i = j \elim xs, d, i, j
+  | nil, _, i, j => absurd (nothing/=just e)
+  | y :: xs, _, 0, 0 => idp
+  | y :: xs, distinct-cons n d, 0, suc j => absurd (n (transport (\lam z => InList z xs) (inv (pmap (maybe y (\lam z => z)) e)) (listAt-inList xs j e')))
+  | y :: xs, distinct-cons n d, suc i, 0 => absurd (n (transport (\lam z => InList z xs) (inv (pmap (maybe y (\lam z => z)) e')) (listAt-inList xs i e)))
+  | y :: xs, distinct-cons n d, suc i, suc j => pmap suc (distinct-listAt xs d i j e e')
+
+-- | `xs.toIntArray()[i] == xs[i]`, and so for other arrays from lists.
+\func aOf-at {A : \Type} (d : A) (xs : Array A) (i : Nat) {x : A} (e : listAt xs i = just x) (fits : leN xs.len 4294967296 = true) : nth (aOf d xs) i = x
+  => pmap (maybe d (\lam x => x)) (pmap (tget (aOf.fill xs 1 leaf)) (inv (plus-comm 1 i))
+       *> fill-at xs 1 leaf i idp e (transport (\lam z => leN z 4294967296 = true) (inv (plus-comm 1 i)) (leN-trans {suc i} {xs.len} {4294967296} (ltN-to-leN (listAt-bound xs i e)) fits)))
+  \where {
+    \func fill-before {A : \Type} (s : Array A) (k : Nat) (t : Trie A) (m : Nat) (pm : ltN 0 m = true) (mk : ltN m k = true)
+      : tget (aOf.fill s k t) m = tget t m \elim s
+      | nil => idp
+      | c :: s => fill-before s (suc k) _ m pm (ltN-step {m} {k} mk) *> pmap (\lam t => tget t m) (tforce-id _)
+                  *> tget-tset-other 64 t k m c (ltN-trans {0} {m} {k} pm mk) pm (eqN-sym {k} {m} *> eqN-ltN {m} {k} mk)
+
+    \func fill-at {A : \Type} (s : Array A) (k : Nat) (t : Trie A) (i : Nat) {x : A} (pk : ltN 0 k = true) (e : listAt s i = just x) (fits : leN (k Nat.+ i) 4294967296 = true)
+      : tget (aOf.fill s k t) (k Nat.+ i) = just x \elim s, i
+      | nil, i => absurd (nothing/=just e)
+      | c :: s, 0 => fill-before s (suc k) _ k pk (ltN-suc k) *> pmap (\lam t => tget t k) (tforce-id _) *> tget-tset-same 64 t k c (trie-fits-64 fits) pk *> e
+      | c :: s, suc i => pmap (tget _) (inv (plus-suc-l k i)) *> fill-at s (suc k) _ i idp e (transport (\lam z => leN z 4294967296 = true) (inv (plus-suc-l k i)) fits)
+  }
+
 -- | `xs.add(x)`, and then `xs.removeAt(xs.size - 1)`.
 \func listDropAt-add {A : \Type} (xs : Array A) (x : A) : listDropAt (listAdd xs x) xs.len = xs \elim xs
   | nil => idp
@@ -280,16 +374,10 @@
 
 -- | Whatever the order is and whether or not a table grows, a new key's entry goes to the end.
 \func added-entries {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V)
-  : \Sigma (h : Nat) (mapEntries (mapPut.added (keyHash key) m k v) = listAdd (mapEntries m) (mkEntry h k v)) \elim m
+  : \Sigma (h : Nat) (mapEntries (mapPut.added key m k v) = listAdd (mapEntries m) (mkEntry h k v)) \elim m
   | kmap inserted mods es => (0, idp)
-  | kmap treed mods es => (0, idp)
-  | kmap (hashed cap) mods es => (spread (keyHash key k), grown-entries (mapPut.atLeast16 cap) (spread (keyHash key k)) es (suc mods) (listAdd es (mkEntry (spread (keyHash key k)) k v)))
-  \where
-    \func grown-entries {K V : \Type} (cap h : Nat) (old : Array (Entry K V)) (mods : Nat) (es : Array (Entry K V))
-      : mapEntries (mapPut.grown cap h old mods es) = es
-      => if-cases {KMap K V} {\lam m => mapEntries m = es} _
-           (\lam _ => if-cases {KMap K V} {\lam m => mapEntries m = es} _ (\lam _ => idp) (\lam _ => idp))
-           (\lam _ => idp)
+  | kmap tied mods es => (0, idp)
+  | kmap (hashed cap own) mods es => (spread (keyHash key k), idp)
 
 \func is-nothing {A : \Type} {m : Maybe A} (c : isNothing m = true) : m = nothing \elim m
   | nothing => idp
@@ -404,7 +492,7 @@
   }
 
 \func unique-added {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (k : K) (v : V) (u : UniqueKeys key m = true) (n : mapGet key m k = nothing)
-  : UniqueKeys key (mapPut.added (keyHash key) m k v) = true
+  : UniqueKeys key (mapPut.added key m k v) = true
   => \let a => added-entries key m k v \in transport (\lam es => UniqueEntries key es = true) (inv a.2) (at-end L (mapEntries m) a.1 u n)
   \where {
     \func at-end {K V : \Type} {key : Key K} (L : LawfulKey key) {k : K} {v : V} (es : Array (Entry K V)) (h : Nat) (u : UniqueEntries key es = true) (n : find-key key es k = nothing)
@@ -470,36 +558,78 @@
 
 -- Iteration
 
--- | No bucket of the table is a tree, so that the order of iteration is modelled.
-\func treeless {K V : \Type} (m : KMap K V) : Bool => plain (mapOrder m)
+-- | The order of iteration does not depend on addresses, so that it is modelled.
+\func untied {K V : \Type} (m : KMap K V) : Bool => plain (mapOrder m)
   \where
-    \func plain (o : Order) : Bool \elim o
+    \func plain {K : \Type} (o : Order K) : Bool \elim o
       | inserted => true
-      | hashed _ => true
-      | treed => false
+      | hashed _ _ => true
+      | tied => false
 
-\func treeless-put-old {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V) (h : mapHas key m k = true) (t : treeless m = true) : treeless (mapPut key m k v) = true
-  => pmap treeless (put-old key m k v h) *> t
+\func untied-put-old {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V) (h : mapHas key m k = true) (t : untied m = true) : untied (mapPut key m k v) = true
+  => pmap untied (put-old key m k v h) *> t
 
--- | A table with fewer than 8 keys gets no tree: it takes 9 keys in one bucket.
-\func treeless-put {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V) (t : treeless m = true) (few : ltN (DArray.len {mapEntries m}) 8 = true) : treeless (mapPut key m k v) = true
-  => if-cases {KMap K V} {\lam m => treeless m = true} (mapHas key m k)
-       {kmap (mapOrder m) (mapMods m) (mapPut.replace-value (keyEq key) (mapEntries m) k v)} {mapPut.added (keyHash key) m k v} (\lam _ => t) (\lam _ => added {K} {V} {key} m k v t few)
+-- | The class of the keys is `Comparable`, as numbers, characters and strings are and lists are not.
+\func comparable {K : \Type} (key : Key K) : Bool => not (isNothing (keyLess key))
+
+-- | With comparable keys the order never depends on addresses, whatever the table does.
+\func untied-put {K V : \Type} (key : Key K) (c : comparable key = true) (m : KMap K V) (k : K) (v : V) (t : untied m = true) : untied (mapPut key m k v) = true
+  => if-cases {KMap K V} {\lam m => untied m = true} (mapHas key m k)
+       {kmap (mapOrder m) (mapMods m) (mapPut.replace-value (keyEq key) (mapEntries m) k v)} {mapPut.added key m k v} (\lam _ => t) (\lam _ => untied-added key c m k v t)
+
+\func untied-added {K V : \Type} (key : Key K) (c : comparable key = true) (m : KMap K V) (k : K) (v : V) (t : untied m = true) : untied (mapPut.added key m k v) = true \elim m
+  | kmap inserted _ es => idp
+  | kmap tied _ es => t
+  | kmap (hashed cap own) _ es => grown c (mapPut.atLeast16 cap) own (mkEntry (spread (keyHash key k)) k ()) es _
   \where {
-    \func added {K V : \Type} {key : Key K} (m : KMap K V) (k : K) (v : V) (t : treeless m = true) (few : ltN (DArray.len {mapEntries m}) 8 = true) : treeless (mapPut.added (keyHash key) m k v) = true \elim m
-      | kmap inserted _ es => idp
-      | kmap treed _ es => t
-      | kmap (hashed cap) _ es => pmap treeless (if-else (not-full (mapPut.atLeast16 cap) (spread (keyHash key k) Nat.mod mapPut.atLeast16 cap) es few))
+    \func grown {K V : \Type} {key : Key K} (c : comparable key = true) (cap : Nat) (own : Array (OwnBucket K)) (x : Entry K (\Sigma)) (old : Array (Entry K V)) (size : Nat)
+      : untied.plain (mapPut.grown key cap own x old size) = true
+      => \case ownBuckets.find own (entryHash x Nat.mod cap) \as o \return
+           untied.plain (\case o \with {
+             | nothing => if (leN 8 (mapPut.in-bucket cap (entryHash x Nat.mod cap) old))
+                 (if (ltN cap 64) (mapPut.fitted (2 Nat.* cap) (ownBuckets.split cap own) size)
+                   (mapPut.joined key cap own (entryHash x Nat.mod cap) x (mapPut.members cap (entryHash x Nat.mod cap) old) rbEmpty size))
+                 (mapPut.fitted cap own size)
+             | just (ownBucket _ b slots tree) => mapPut.joined key cap own b x slots tree size
+           }) = true \with {
+           | nothing => if-cases {Order K} {\lam o => untied.plain o = true} (leN 8 (mapPut.in-bucket cap (entryHash x Nat.mod cap) old))
+               (\lam _ => if-cases {Order K} {\lam o => untied.plain o = true} (ltN cap 64) (\lam _ => fitted (2 Nat.* cap) (ownBuckets.split cap own) size)
+                  (\lam _ => joined c cap own (entryHash x Nat.mod cap) x (mapPut.members cap (entryHash x Nat.mod cap) old) rbEmpty size))
+               (\lam _ => fitted cap own size)
+           | just (ownBucket _ b slots tree) => joined c cap own b x slots tree size
+         }
 
-    \func not-full {K V : \Type} (cap b : Nat) (es : Array (Entry K V)) (few : ltN es.len 8 = true) : leN 8 (mapPut.in-bucket cap b es) = false
-      => pmap not (leN-ltN-trans {mapPut.in-bucket cap b es} {es.len} {8} (in-bucket-le cap b es) few)
+    \func fitted {K : \Type} (cap : Nat) (own : Array (OwnBucket K)) (size : Nat) : untied.plain (mapPut.fitted cap own size) = true
+      => if-cases {Order K} {\lam o => untied.plain o = true} _ (\lam _ => idp) (\lam _ => idp)
 
-    \func in-bucket-le {K V : \Type} (cap b : Nat) (es : Array (Entry K V)) : leN (mapPut.in-bucket cap b es) es.len = true \elim es
+    \func joined {K : \Type} {key : Key K} (c : comparable key = true) (cap : Nat) (own : Array (OwnBucket K)) (b : Nat) (x : Entry K (\Sigma)) (slots : Array (Entry K (\Sigma))) (tree : RbTree K) (size : Nat)
+      : untied.plain (mapPut.joined key cap own b x slots tree size) = true \elim tree
+      | rbEmpty => if-cases {Order K} {\lam o => untied.plain o = true} (leN 8 slots.len)
+          (\lam _ => if-cases {Order K} {\lam o => untied.plain o = true} (mapPut.has-tie key (listAdd slots x))
+             (\lam q => absurd (false/=true (inv (no-tie c (listAdd slots x)) *> q))) (\lam _ => fitted cap _ size))
+          (\lam _ => fitted cap _ size)
+      | rbNode red l y r => if-cases {Order K} {\lam o => untied.plain o = true} (mapPut.has-tie-with key x slots)
+          (\lam q => absurd (false/=true (inv (no-tie-with c x slots) *> q))) (\lam _ => fitted cap _ size)
+
+    \func no-tie-with {K : \Type} {key : Key K} (c : comparable key = true) (x : Entry K (\Sigma)) (slots : Array (Entry K (\Sigma))) : mapPut.has-tie-with key x slots = false
+      => pmap (\lam b => b and listHas (\lam (a b : Entry K (\Sigma)) => eqN (entryHash a) (entryHash b)) slots x) (not-true c)
+
+    \func no-tie {K : \Type} {key : Key K} (c : comparable key = true) (slots : Array (Entry K (\Sigma))) : mapPut.has-tie key slots = false \elim slots
       | nil => idp
-      | e :: es => if-cases {Nat} {\lam n => leN n (suc es.len) = true} (eqN (entryHash e Nat.mod cap) b)
-                     (\lam _ => in-bucket-le cap b es)
-                     (\lam _ => leN-trans {mapPut.in-bucket cap b es} {es.len} {suc es.len} (in-bucket-le cap b es) (leN-of-ltN (ltN-suc es.len)))
+      | x :: slots => pmap2 (or) (no-tie-with c x slots) (no-tie c slots)
   }
+
+-- | `s.add(x)` keeps it so, and so does removing a key.
+\func untied-setAdd {A : \Type} (key : Key A) (c : comparable key = true) (s : KSet A) (x : A) (t : untied s = true) : untied (setAdd key s x) = true
+  => if-cases {KSet A} {\lam s => untied s = true} (setHas key s x) (\lam _ => t) (\lam _ => untied-added key c s x () t)
+
+\func untied-remove {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (t : untied m = true) : untied (mapRemove key m k) = true
+  => if-cases {KMap K V} {\lam m => untied m = true} (mapHas key m k) (\lam _ => without (mapOrder m) k t) (\lam _ => t)
+  \where
+    \func without {K : \Type} {key : Key K} (o : Order K) (k : K) (t : untied.plain o = true) : untied.plain (mapRemove.order-without key o k) = true \elim o
+      | inserted => idp
+      | hashed _ _ => idp
+      | tied => t
 
 \func mapPut-len {K V : \Type} (key : Key K) (m : KMap K V) (k : K) (v : V) : leN (DArray.len {mapEntries (mapPut key m k v)}) (suc (DArray.len {mapEntries m})) = true
   => if-cases {KMap K V} {\lam m' => leN (DArray.len {mapEntries m'}) (suc (DArray.len {mapEntries m})) = true} (mapHas key m k)
@@ -511,21 +641,60 @@
       | nil => idp
       | e :: es => if-cases {Array (Entry K V)} {\lam (l : Array (Entry K V)) => l.len = {Nat} suc es.len} (keyEq key (entryKey e) k) (\lam _ => idp) (\lam _ => pmap suc (replace-len es))
 
+-- | What a loop over the entries goes through: each entry of the map, once, and no key twice.
+\func entries-listed {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (t : untied m = true) (u : UniqueKeys key m = true)
+  : \Sigma (es : Array (Entry K V)) (mapOrdered m = rOk es) (Distinct (listMap entryKey es))
+           (\Pi (e : Entry K V) -> InList e es -> mapGet key m (entryKey e) = just (entryValue e))
+           (\Pi (x : K) (v : V) -> mapGet key m x = just v -> \Sigma (e : Entry K V) (InList e es) (entryKey e = x) (entryValue e = v)) \elim m
+  | kmap inserted _ es => (es, idp, keys-listed.distinct-keys key L es u, \lam e i => entry-found key L es u e i, \lam x v e => found-entry key L es x v e)
+  | kmap (hashed cap own) _ es =>
+      \let | le => mapOrdered.before {K} {V} cap own
+           | id' (e : Entry K V) => e
+           | same : listMap id' es = es => listMap-id es
+           | same' : listMap id' (listSort le es) = listSort le es => listMap-id (listSort le es)
+      \in (listSort le es, idp, distinct-sort entryKey le es (keys-listed.distinct-keys key L es u),
+           \lam e i => entry-found key L es u e (transport (InList e) same (sort-inList id' le es (transport (InList e) (inv same') i))),
+           \lam x v g => \let r => found-entry key L es x v g
+                        \in (r.1, transport (InList r.1) same' (inList-sort id' le es (transport (InList r.1) (inv same) r.2)), r.3, r.4))
+  | kmap tied _ es => absurd (false/=true t)
+  \where {
+    \func listMap-id {A : \Type} (xs : Array A) : listMap (\lam x => x) xs = xs \elim xs
+      | nil => idp
+      | x :: xs => list-cons-eq idp (listMap-id xs)
+
+    \func entry-found {K V : \Type} (key : Key K) (L : LawfulKey key) (es : Array (Entry K V)) (u : UniqueEntries key es = true) (e : Entry K V) (i : InList e es)
+      : find-key key es (entryKey e) = just (entryValue e) \elim es, i
+      | d :: es, in-head p => transport (\lam z => find-key key (d :: es) (entryKey z) = just (entryValue z)) p (if-then (L.key-refl (entryKey d)))
+      | d :: es, in-tail i => \let r => entry-found key L es (and-true u).2 e i
+          \in \case keyEq key (entryKey d) (entryKey e) \as b, idp : keyEq key (entryKey d) (entryKey e) = b \with {
+            | true, q => absurd (nothing/=just (inv (transport (\lam z => find-key key es z = nothing) (L.key-eq _ _ q) (is-nothing (and-true u).1)) *> r))
+            | false, q => if-else q *> r
+          }
+
+    \func found-entry {K V : \Type} (key : Key K) (L : LawfulKey key) (es : Array (Entry K V)) (x : K) (v : V) (e : find-key key es x = just v)
+      : \Sigma (e : Entry K V) (InList e es) (entryKey e = x) (entryValue e = v) \elim es
+      | nil => absurd (nothing/=just e)
+      | d :: es => \case keyEq key (entryKey d) x \as b, idp : keyEq key (entryKey d) x = b \with {
+        | true, q => (d, in-head idp, L.key-eq (entryKey d) x q, pmap (maybe v (\lam z => z)) (inv (if-then q) *> e))
+        | false, q => \let r => found-entry key L es x v (inv (if-else q) *> e) \in (r.1, in-tail r.2, r.3, r.4)
+      }
+  }
+
 -- | What a loop over the keys goes through: each key of the map, once.
-\func keys-listed {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (t : treeless m = true) (u : UniqueKeys key m = true)
+\func keys-listed {K V : \Type} (key : Key K) (L : LawfulKey key) (m : KMap K V) (t : untied m = true) (u : UniqueKeys key m = true)
   : \Sigma (ks : Array K) (setList (mapKeys m) = rOk ks) (Distinct ks)
            (\Pi (x : K) -> InList x ks -> \Sigma (v : V) (mapGet key m x = just v))
            (\Pi (x : K) (v : V) -> mapGet key m x = just v -> InList x ks) \elim m
   | kmap inserted _ es => (keys es, pmap rOk (only-keys es), distinct-keys key L es u, \lam x m => key-found key L es x m, \lam x v e => found-key key L es x v e)
-  | kmap (hashed cap) _ es =>
-      \let | le => mapOrdered.before {K} {\Sigma} cap
+  | kmap (hashed cap own) _ es =>
+      \let | le => mapOrdered.before {K} {\Sigma} cap own
            | es' : Array (Entry K (\Sigma)) => listMap mapKeys.key-only es
            | same : listMap entryKey es' = keys es => only-keys es
       \in (listMap entryKey (listSort le es'), idp,
            distinct-sort entryKey le es' (transport Distinct (inv same) (distinct-keys key L es u)),
            \lam x m => key-found key L es x (transport (InList x) same (sort-inList entryKey le es' m)),
            \lam x v e => inList-sort entryKey le es' (transport (InList x) (inv same) (found-key key L es x v e)))
-  | kmap treed _ es => absurd (false/=true t)
+  | kmap tied _ es => absurd (false/=true t)
   \where {
     \func keys {K V : \Type} (es : Array (Entry K V)) : Array K => listMap entryKey es
 

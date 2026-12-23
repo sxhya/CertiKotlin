@@ -59,8 +59,14 @@
 \func hash-of-4 : sameInts (setList (hashSetOf intKey (9 :: 4 :: 25 :: 2 :: nil))) (9 :: 25 :: 2 :: 4 :: nil) = true => idp
 \func hash-of-4b : sameInts (setList (hashSetOf intKey (3 :: 2 :: 1 :: 16 :: nil))) (16 :: 1 :: 2 :: 3 :: nil) = true => idp
 \func hash-removed : sameInts (setList (setAdd intKey (setRemove intKey (setRemove intKey (hashedInts (0 :: 5 :: 10 :: 15 :: 20 :: 25 :: 30 :: 35 :: 40 :: 45 :: 50 :: 55 :: 60 :: 65 :: 70 :: 75 :: 80 :: 85 :: 90 :: 95 :: 100 :: nil)) 35) 1) 35)) (0 :: 65 :: 35 :: 100 :: 5 :: 70 :: 40 :: 10 :: 75 :: 45 :: 15 :: 80 :: 50 :: 20 :: 85 :: 55 :: 25 :: 90 :: 60 :: 30 :: 95 :: nil) = true => idp
-\func hash-tree : sameInts (setList (hashedInts (0 :: 1024 :: 2048 :: 3072 :: 4096 :: 5120 :: 6144 :: 7168 :: 8192 :: 9216 :: 10240 :: 11264 :: nil))) nil = false => idp
-\func hash-tree-unsupported : sameResult (listEq ieq) (setList (hashedInts (0 :: 1024 :: 2048 :: 3072 :: 4096 :: 5120 :: 6144 :: 7168 :: 8192 :: 9216 :: 10240 :: 11264 :: nil))) (rUnsupported treeBucket) = true => idp
+\func hash-tree : sameInts (setList (hashedInts (0 :: 1024 :: 2048 :: 3072 :: 4096 :: 5120 :: 6144 :: 7168 :: 8192 :: 9216 :: 10240 :: 11264 :: nil))) (3072 :: 0 :: 1024 :: 2048 :: 4096 :: 5120 :: 6144 :: 7168 :: 8192 :: 9216 :: 10240 :: 11264 :: nil) = true => idp
+
+-- Lists with the same hash code, `31 * (31 + i) + 31 * (20 - i)`: the JVM orders a tree of them by address.
+\func tied-lists (n : Nat) : Array (Array Int32) \elim n
+  | 0 => nil
+  | suc n => ((n Nat.mod 4294967296) :: ((31 Nat.* natSub 20 n) Nat.mod 4294967296) :: nil) :: tied-lists n
+\func hash-ties-8 : sameResult (listEq (listEq ieq)) (setList (setAddAll (listKey intKey) hashMap (tied-lists 8))) (rOk (tied-lists 8)) = true => idp
+\func hash-ties-11 : sameResult (listEq (listEq ieq)) (setList (setAddAll (listKey intKey) hashMap (tied-lists 11))) (rUnsupported tiedKeys) = true => idp
 \func words : Array KString => (101 :: 97 :: 116 :: nil : KString) :: (116 :: 101 :: 97 :: nil : KString) :: (116 :: 97 :: 110 :: nil : KString) :: (97 :: 116 :: 101 :: nil : KString) :: (110 :: 97 :: 116 :: nil : KString) :: (98 :: 97 :: 116 :: nil : KString) :: (nil : KString) :: (97 :: 98 :: 99 :: nil : KString) :: (104 :: 101 :: 108 :: 108 :: 111 :: 32 :: 119 :: 111 :: 114 :: 108 :: 100 :: nil : KString) :: nil
 \func hash-words : sameResult (listEq sEq) (setList (setAddAll stringKey hashMap words)) (rOk ((116 :: 97 :: 110 :: nil : KString) :: (110 :: 97 :: 116 :: nil : KString) :: (nil : KString) :: (116 :: 101 :: 97 :: nil : KString) :: (97 :: 116 :: 101 :: nil : KString) :: (97 :: 98 :: 99 :: nil : KString) :: (98 :: 97 :: 116 :: nil : KString) :: (101 :: 97 :: 116 :: nil : KString) :: (104 :: 101 :: 108 :: 108 :: 111 :: 32 :: 119 :: 111 :: 114 :: 108 :: 100 :: nil : KString) :: nil)) = true => idp
 \func hash-lists : sameResult (listEq (listEq ieq)) (setList (setAddAll (listKey intKey) hashMap ((1 :: 2 :: nil) :: (2 :: 1 :: nil) :: (neg32 3 :: nil) :: nil :: nil))) (rOk ((2 :: 1 :: nil) :: nil :: (1 :: 2 :: nil) :: (neg32 3 :: nil) :: nil)) = true => idp
