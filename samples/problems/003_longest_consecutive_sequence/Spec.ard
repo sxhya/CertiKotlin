@@ -1,0 +1,32 @@
+-- The specification of problem 003 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import problems.p003_longest_consecutive_sequence.Solution
+
+-- The integer `z` is somewhere in `nums`.
+\func Occurs (nums : Arr Int32) (z : Int) : \Set0 =>
+  \Sigma (i : Nat) (ltN i (alen nums) = true) (toZ (nth nums i) = z)
+
+-- A run of `n` consecutive integers (problem.md): `a`, `a + 1`, ..., `a + n - 1` are all in `nums`.
+\func Run (nums : Arr Int32) (a : Int) (n : Nat) : \Set0 =>
+  \Pi (j : Nat) -> ltN j n = true -> Occurs nums (a +Z pos j)
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (nums : Arr Int32) : \Type =>
+  \Sigma (leN (alen nums) 100000)
+         (\Pi (i : Nat) -> ltN i (alen nums) = true -> between (neg 1000000000) (pos 1000000000) (nth nums i))
+
+-- What problem.md asks of the answer `result`: there is a run of that length, and no longer one.
+\func Answer (nums : Arr Int32) (result : Int32) : \Type =>
+  \Sigma (n : Nat) (toZ result = pos n)
+         (\Sigma (a : Int) (Run nums a n))
+         (\Pi (a : Int) (m : Nat) -> Run nums a m -> leN m n)
+
+-- The statement: on every input that problem.md allows, `longestConsecutive` returns an answer.
+\func statement : \Type =>
+  \Pi (nums : Arr Int32) -> Input nums
+    -> \Sigma (result : Int32) (Solution.longestConsecutive-returns nums result) (Answer nums result)

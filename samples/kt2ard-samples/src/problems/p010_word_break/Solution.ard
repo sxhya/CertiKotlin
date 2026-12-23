@@ -47,4 +47,12 @@
             aGet cache'8 0 >>=R (\lam t'3 =>
             pureR {Bool} t'3)
         )))
+
+    -- `Solution().wordBreak(s, wordDict)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func wordBreak-returns-in (fuel : Nat) (s : KString) (wordDict : KList KString) (result : Bool) : \Type =>
+      Solution.wordBreak fuel mkSolution s wordDict = rOk result
+
+    -- `Solution().wordBreak(s, wordDict)` returns `result` (given enough fuel).
+    \func wordBreak-returns (s : KString) (wordDict : KList KString) (result : Bool) : \Type =>
+      \Sigma (fuel : Nat) (wordBreak-returns-in fuel s wordDict result)
   }

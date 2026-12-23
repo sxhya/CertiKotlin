@@ -83,6 +83,30 @@
   | suc _, nil => absurd (false/=true p)
   | suc n, _ :: s => pmap suc (sTake-len n s p)
 
+\func sDrop-nil (n : Nat) : sDrop n nil = nil \elim n
+  | 0 => idp
+  | suc _ => idp
+
+\func sDrop-drop (m k : Nat) (s : KString) : sDrop m (sDrop k s) = sDrop (k Nat.+ m) s \elim k, s
+  | 0, s => pmap (\lam n => sDrop n s) (inv (plus-0-l m))
+  | suc k, nil => sDrop-nil m *> inv (sDrop-nil (suc k Nat.+ m))
+  | suc k, c :: s => sDrop-drop m k s *> pmap (\lam n => sDrop n (c :: s)) (inv (plus-suc-l k m))
+
+\func sDrop-len (n : Nat) (s : KString) (p : leN n s.len = true) : DArray.len {sDrop n s} Nat.+ n = s.len \elim n, s
+  | 0, s => idp
+  | suc _, nil => absurd (false/=true p)
+  | suc n, _ :: s => pmap suc (sDrop-len n s p)
+
+\func sDrop-all (s : KString) : sDrop s.len s = nil \elim s
+  | nil => idp
+  | _ :: s => sDrop-all s
+
+-- | `s.substring(i, j)` within the string is the `n = j - i` characters from `i` on.
+\func sSubstring-ok {s : KString} {i j : Int32} {n : Nat} (e : j = {Nat} i Nat.+ n) (p : leN j s.len = true) : sSubstring s i j = rOk (sTake n (sDrop i s))
+  => \let | ij : leN i j = true => transport (\lam (z : Nat) => leN i z = true) (inv e) (leN-plus-r {i} {n})
+          | d : natSub j i = n => pmap (\lam (z : Nat) => natSub z i) (e *> plus-comm i n) *> natSub-plus-r n i
+     \in transport (\lam c => sSubstringIf s i j c = rOk (sTake n (sDrop i s))) (inv (true-and ij p)) (pmap (\lam z => rOk (sTake z (sDrop i s))) d)
+
 -- Conversion to and from character arrays
 
 \func tforce-id {A : \Type} (t : Trie A) : tforce t = t \elim t

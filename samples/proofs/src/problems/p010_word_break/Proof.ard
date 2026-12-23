@@ -1,0 +1,210 @@
+-- | Proof of 010's statement: `wordBreak` says whether the string has a segmentation (Spec.ard).
+--
+-- `Breaks` is a segmentation word by word: the empty string has one, and `w + rest` if `w` is in the
+-- dictionary and `rest` has one. After the outer loop's step at `i`, `cache[j]` says for every `j >= i` whether the
+-- string from `j` on breaks. A cell is only set for a reason (`Sound`, of all cells at any time), and none is
+-- missed (`Complete`, from `i` on). The inner loop tries the words for the cell `i`: each word was tried, is still
+-- to come, or the cell is set (`Trying`). As words are not empty, the cell for the rest is one that is complete.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Trie
+\import Kt.Spec
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Ring
+\import Kt.Loops
+\import Kt.Grids
+\import Kt.Models
+\import Kt.Strings
+\import Kt.StringLemmas
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import problems.p010_word_break.Solution
+\import problems.p010_word_break.Spec
+
+-- Segmentations
+
+\data Breaks (dict : Array KString) (s : KString)
+  | finished (s = nil)
+  | word-then (w rest : KString) (InList w dict) (s = sAppend w rest) (Breaks dict rest)
+
+\func breaks-words {dict : Array KString} {s : KString} (b : Breaks dict s)
+  : \Sigma (ws : Array KString) (\Pi (i : Fin ws.len) -> \Sigma (j : Fin dict.len) (dict j = ws i)) (joined ws = s) \elim b
+  | finished e => (nil, \case __ \with {}, inv e)
+  | word-then w rest m e b => \let r => breaks-words b
+                            \in (w :: r.1, \lam i => \case \elim i \with { | 0 => inList-index m | suc i => r.2 i }, pmap (sAppend w) r.3 *> inv e)
+
+\func breaks-segmentation {dict : Array KString} {s : KString} (n1 : leN 1 s.len = true) (b : Breaks dict s) : Segmentation s dict
+  => \let r => breaks-words b \in (r.1, not-none r.1 (transport (\lam (z : KString) => leN 1 z.len = true) (inv r.3) n1), r.2, r.3)
+  \where
+    \func not-none (ws : Array KString) (p : leN 1 (DArray.len {joined ws}) = true) : leN 1 ws.len = true \elim ws
+      | nil => absurd (false/=true p)
+      | _ :: ws => leN-suc-suc {0} {ws.len} (leN-0 {ws.len})
+
+\func words-breaks {dict : Array KString} (ws : Array KString) (h : \Pi (i : Fin ws.len) -> \Sigma (j : Fin dict.len) (dict j = ws i)) : Breaks dict (joined ws) \elim ws
+  | nil => finished idp
+  | w :: ws => \let j => h 0 \in word-then w (joined ws) (transport (\lam z => InList z dict) j.2 (index-inList dict j.1)) idp (words-breaks ws (\lam i => h (suc i)))
+
+-- The cells
+
+\func At (dict : Array KString) (s : KString) (j : Nat) : \Type => Breaks dict (sDrop j s)
+
+\func Sound (dict : Array KString) (s : KString) (c : Arr Bool) : \Type =>
+  \Pi (j : Nat) -> nth c j = true -> At dict s j
+
+\func Complete (dict : Array KString) (s : KString) (c : Arr Bool) (t : Nat) : \Type =>
+  \Pi (j : Nat) -> leN t j = true -> ltN j (suc s.len) = true -> At dict s j -> nth c j = true
+
+-- | The string from `i` on is `w` and something that breaks.
+\func Works (dict : Array KString) (s : KString) (i : Nat) (w : KString) : \Type =>
+  \Sigma (rest : KString) (sDrop i s = sAppend w rest) (Breaks dict rest)
+
+\func works-fits {dict : Array KString} {s w : KString} {i : Nat} (p : leN i s.len = true) (k : Works dict s i w) : leN (w.len Nat.+ i) s.len = true
+  => transport (\lam z => leN (w.len Nat.+ i) z = true) (pmap (Nat.+ i) (inv (pmap (\lam (z : KString) => z.len) k.2 *> sAppend-len w k.1)) *> sDrop-len i s p)
+       (leN-plus {w.len} {w.len Nat.+ DArray.len {k.1}} {i} {i} (leN-plus-r {w.len} {DArray.len {k.1}}) (leN-refl {i}))
+
+\func works-prefix {dict : Array KString} {s w : KString} {i : Nat} (k : Works dict s i w) : w = sTake w.len (sDrop i s)
+  => inv (pmap (sTake w.len) k.2 *> sTake-append w k.1)
+
+\func works-rest {dict : Array KString} {s w : KString} {i : Nat} (k : Works dict s i w) : At dict s (i Nat.+ w.len)
+  => transport (Breaks dict) (inv (inv (sDrop-drop w.len i s) *> pmap (sDrop w.len) k.2 *> sDrop-append w k.1)) k.3
+
+\func works-intro {dict : Array KString} {s w : KString} {i : Nat} (e : w = sTake w.len (sDrop i s)) (b : At dict s (i Nat.+ w.len)) : Works dict s i w
+  => (sDrop w.len (sDrop i s), inv (pmap (\lam z => sAppend z (sDrop w.len (sDrop i s))) e *> sTake-drop w.len (sDrop i s)), transport (Breaks dict) (inv (sDrop-drop w.len i s)) b)
+
+-- | The cell `i` while the words `ws` are still to come.
+\func Trying (dict : Array KString) (s : KString) (i : Nat) (ws : Array KString) (c : Arr Bool) : \Type =>
+  \Sigma (alen c = suc s.len) (Sound dict s c) (Complete dict s c (suc i))
+         (\Pi (w : KString) -> InList w dict -> Works dict s i w -> Or (InList w ws) (nth c i = true))
+         (\Pi (w : KString) -> InList w ws -> InList w dict)
+
+-- | A word that does not work, or for which the cell is set already.
+\func trying-skip {dict : Array KString} {s : KString} {i : Nat} {w : KString} {ws : Array KString} {c : Arr Bool} (T : Trying dict s i (w :: ws) c)
+  (h : Works dict s i w -> nth c i = true) : Trying dict s i ws c
+  => (T.1, T.2, T.3,
+      \lam v m k => \case T.4 v m k \with {
+        | inl (in-head e) => inr (h (transport (Works dict s i) (inv e) k))
+        | inl (in-tail m) => inl m
+        | inr q => inr q
+      },
+      \lam v m => T.5 v (in-tail m))
+
+-- | A word that works.
+\func trying-set {dict : Array KString} {s : KString} {i : Int32} {w : KString} {ws : Array KString} {c : Arr Bool} (T : Trying dict s i (w :: ws) c)
+  (k : Works dict s i w) : Trying dict s i ws (aset c i true)
+  => (aset-len T.1 i true,
+      \lam j h => \case eqN i j \as b, idp : eqN i j = b \with {
+        | true, q => transport (At dict s) (eqN-eq q) (word-then w k.1 (T.5 w (in-head idp)) k.2 k.3)
+        | false, q => T.2 j (inv (nth-aset-other c i j true q) *> h)
+      },
+      \lam j lt le b => nth-aset-other c i j true (eqN-ltN {i} {j} (leN-to-ltN {i} {j} lt)) *> T.3 j lt le b,
+      \lam v m k => inr (nth-aset-same c i true),
+      \lam v m => T.5 v (in-tail m))
+
+-- | With no word to come the cell `i` is complete, too.
+\func trying-done {dict : Array KString} {s : KString} {i : Nat} {c : Arr Bool} (lt : ltN i s.len = true) (T : Trying dict s i nil c) : Complete dict s c i
+  => \lam j le jn b => \case eqN i j \as q, idp : eqN i j = q \with {
+       | false, q => T.3 j (ltN-to-leN {i} {j} (leN-neq-lt le q)) jn b
+       | true, q => transport (\lam z => nth c z = true) (eqN-eq q) (here lt T (transport (At dict s) (inv (eqN-eq q)) b))
+     }
+  \where
+    \func here {dict : Array KString} {s : KString} {i : Nat} {c : Arr Bool} (lt : ltN i s.len = true) (T : Trying dict s i nil c) (b : At dict s i) : nth c i = true \elim b
+      | finished e => absurd (false/=true (inv (ltN-irrefl {i}) *> transport (\lam z => ltN i z = true)
+                        (inv (sDrop-len i s (leN-of-ltN lt)) *> pmap (\lam (z : KString) => z.len Nat.+ i) e *> plus-0-l i) lt))
+      | word-then w rest m e b => \case T.4 w m (rest, e, b) \with {
+        | inl ()
+        | inr q => q
+      }
+
+-- | The cells before the loop: only the last one is set.
+\func start-cells (n : Nat) : Arr Bool => arr false (suc n) leaf
+
+\func start-sound {dict : Array KString} {s : KString} (n : Int32) (e : n = {Nat} s.len) : Sound dict s (aset (start-cells s.len) n true)
+  => \lam j h => \case eqN n j \as b, idp : eqN n j = b \with {
+       | true, q => finished (pmap (\lam z => sDrop z s) (inv (eqN-eq q) *> e) *> sDrop-all s)
+       | false, q => absurd (false/=true (inv (nth-aset-other (start-cells s.len) n j true q) *> h))
+     }
+
+\func start-complete {dict : Array KString} {s : KString} (n : Int32) (e : n = {Nat} s.len) : Complete dict s (aset (start-cells s.len) n true) s.len
+  => \lam j le lt _ => transport (\lam z => nth (aset (start-cells s.len) n true) z = true) (e *> leN-antisym {s.len} {j} le (ltN-leN-pred {j} {suc s.len} {s.len} lt (leN-refl {suc s.len})))
+       (nth-aset-same (start-cells s.len) n true)
+
+-- The code
+
+\func sum-ok {a b : Int32} {x y : Nat} (ea : a = {Nat} x) (eb : b = {Nat} y) (xs : leN x 300 = true) (ys : leN y 300 = true)
+  : \Sigma (iadd a b = {Nat} x Nat.+ y) (isNeg (iadd a b) = false)
+  => \let | sum : a Nat.+ b = x Nat.+ y => pmap2 (Nat.+) ea eb
+          | le : leN (x Nat.+ y) 600 = true => leN-plus {x} {300} {y} {300} xs ys
+          | e : iadd a b = {Nat} x Nat.+ y => iadd-small {a} {b} (transport (\lam z => ltN z 4294967296 = true) (inv sum) (leN-ltN-trans {x Nat.+ y} {600} {4294967296} le idp)) *> sum
+     \in (e, small-of-le {iadd a b} {600} (transport (\lam (z : Nat) => leN z 600 = true) (inv e) le) idp)
+
+\func wordBreak-ok (s : KString) (dict : Array KString) (n300 : leN s.len 300 = true)
+  (words : \Pi (w : KString) -> InList w dict -> \Sigma (leN 1 w.len = true) (leN w.len 20 = true))
+  (fuel : Nat) (enough : ltN s.len fuel = true)
+  : Returns (\lam r => \Sigma (r = true -> Breaks dict s) (Breaks dict s -> r = true)) (Solution.wordBreak (suc fuel) mkSolution s dict)
+  => \let | n : sLength s = {Nat} s.len => mod-small {s.len} {4294967296} (leN-ltN-trans {s.len} {300} {4294967296} n300 idp)
+          | n+ : isNeg (sLength s) = false => small-of-le {sLength s} {300} (transport (\lam (z : Nat) => leN z 300 = true) (inv n) n300) idp
+          | n1 : iadd (sLength s) 1 = {Nat} suc s.len => (sum-ok {sLength s} {1} {s.len} {1} n idp n300 idp).1
+          | new : aNew false (iadd (sLength s) 1) = rOk (start-cells s.len)
+              => transport (\lam c => (\case c \with { | true => rThrown NegativeArraySizeException | false => rOk (arr false (iadd (sLength s) 1) leaf) }) = rOk (start-cells s.len))
+                   (inv (sum-ok {sLength s} {1} {s.len} {1} n idp n300 idp).2) (pmap (\lam (z : Nat) => rOk (arr false z leaf)) n1)
+          | first : downTo-left (isub (sLength s) 1) (ige (isub (sLength s) 1) 0) = s.len => downTo-start {sLength s} n+ *> n
+     \in returns-bind new (returns-aSet (transport (\lam (z : Nat) => ltN z (suc s.len) = true) (inv n) (ltN-suc s.len))
+          (forR-returns {Arr Bool} {Bool}
+            (\lam i more c => \Sigma (alen c = suc s.len) (Sound dict s c) (Complete dict s c (downTo-left i more)) (leN (downTo-left i more) s.len = true))
+            _ (\lam i more => downTo-left i more) {0} {neg32 1}
+            (\lam i c again I next =>
+              \let | i-n : ltN i s.len = true => leN-to-ltN {i} {s.len} I.4
+                   | i300 : leN i 300 = true => leN-trans {i} {s.len} {300} (leN-of-ltN i-n) n300
+              \in forElementsR-returns {Arr Bool} {Bool} {KString} (Trying dict s i) _
+                (\lam w ws c' again' T next' =>
+                  \let | len => words w (T.5 w (in-head idp))
+                       | w300 : leN w.len 300 = true => leN-trans {w.len} {20} {300} len.2 idp
+                       | wn : sLength w = {Nat} w.len => mod-small {w.len} {4294967296} (leN-ltN-trans {w.len} {20} {4294967296} len.2 idp)
+                       | wi => sum-ok {sLength w} {i} {w.len} {i} wn idp w300 i300
+                       | iw => sum-ok {i} {sLength w} {i} {w.len} idp wn i300 w300
+                       | test : ile (iadd (sLength w) i) (sLength s) = leN (w.len Nat.+ i) s.len => ile-small wi.2 n+ *> pmap2 leN wi.1 n
+                  \in returns-if
+                    (\lam fits =>
+                      \let | fits' : leN (i Nat.+ w.len) s.len = true => transport (\lam z => leN z s.len = true) (plus-comm w.len i) (inv test *> fits)
+                           | to-n : leN (iadd i (sLength w)) s.len = true => transport (\lam (z : Nat) => leN z s.len = true) (inv iw.1) fits'
+                           | cell : nth c' (iadd i (sLength w)) = nth c' (i Nat.+ w.len) => pmap (\lam (z : Nat) => nth c' z) iw.1
+                      -- The rest of the iteration, which Arend does not read off the code here.
+                           | go-on (part : KString) : Result Bool => if (sEq w part)
+                               (aGet c' (iadd i (sLength w)) >>=R (\lam b => if b (aSet c' i true >>=R (\lam c'' => again' c'')) (again' c')))
+                               (again' c')
+                      \in returns-bind {_} {_} {_} {_} {go-on} (sSubstring-ok {s} {i} {iadd i (sLength w)} {w.len} iw.1 to-n) (returns-if
+                        (\lam same => returns-aGet (transport (\lam z => ltN (iadd i (sLength w)) z = true) (inv T.1) (leN-to-ltN {iadd i (sLength w)} {suc s.len} to-n))
+                          (returns-if
+                            (\lam set => returns-aSet (transport (\lam z => ltN i z = true) (inv T.1) (ltN-step {i} {s.len} i-n))
+                              (next' (aset c' i true) (trying-set T (works-intro (sEq-eq w _ same) (T.2 (i Nat.+ w.len) (inv cell *> set))))))
+                            (\lam unset => next' c' (trying-skip T (\lam k => absurd (false/=true (inv unset *> cell
+                                *> T.3 (i Nat.+ w.len) (leN-plus {i} {i} {1} {w.len} (leN-refl {i}) len.1) (leN-to-ltN {i Nat.+ w.len} {suc s.len} fits') (works-rest k))))))))
+                        (\lam differ => next' c' (trying-skip T (\lam k => absurd (sEq-ne differ (works-prefix k)))))))
+                    (\lam long => next' c' (trying-skip T (\lam k => absurd (false/=true (inv (inv test *> long) *> works-fits (leN-of-ltN i-n) k))))))
+                (\lam c' T => next c'
+                  (T.1, T.2,
+                   transport (Complete dict s c') (inv (downTo-left-next {i})) (trying-done i-n T),
+                   transport (\lam z => leN z s.len = true) (inv (downTo-left-next {i})) (leN-of-ltN i-n)))
+                dict c (I.1, I.2, I.3, \lam w m _ => inl m, \lam w m => m))
+            (\lam i c I => downTo-down {i})
+            (\lam i c I => returns-aGet (transport (\lam z => ltN 0 z = true) (inv I.1) idp)
+              (returns-pure (I.2 0, I.3 0 idp idp)))
+            fuel (isub (sLength s) 1) (ige (isub (sLength s) 1) 0) (aset (start-cells s.len) (sLength s) true)
+            (aset-len {Bool} {start-cells s.len} {suc s.len} idp (sLength s) true,
+             start-sound (sLength s) n,
+             transport (Complete dict s (aset (start-cells s.len) (sLength s) true)) (inv first) (start-complete (sLength s) n),
+             transport (\lam z => leN z s.len = true) (inv first) (leN-refl {s.len}))
+            (transport (\lam z => ltN z fuel = true) (inv first) enough)))
+
+\func statement-proof : statement
+  => \lam s dict (s1, s300, _, _, _, words, _) =>
+      \let r => wordBreak-ok s dict s300
+                (\lam w m => \let i => inList-index m
+                            \in (transport (\lam (z : KString) => leN 1 z.len = true) i.2 (words i.1).1, transport (\lam (z : KString) => leN z.len 20 = true) i.2 (words i.1).2))
+                (suc s.len) (ltN-suc s.len)
+      \in (r.1, (suc (suc s.len), r.2),
+           (\lam t => breaks-segmentation s1 (r.3.1 t),
+            \lam g => r.3.2 (transport (Breaks dict) g.4 (words-breaks g.1 g.3))))

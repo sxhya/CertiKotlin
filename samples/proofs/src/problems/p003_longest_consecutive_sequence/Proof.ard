@@ -1,0 +1,242 @@
+-- | Proof of 003's statement: `longestConsecutive` returns the length of the longest run (Spec.ard).
+--
+-- 1. The first loop makes the set of the numbers (`Set-of`), by `setHas-add`.
+-- 2. For a number `x` whose predecessor is not in the set, the inner loop counts on from `x` while the next
+--    number is there: it finds the longest run from `x` (`longest-from`).
+-- 3. So after the second loop there is a run of length `longestSize`, and no run from a number without a
+--    predecessor is longer (`Best`). Any other run is part of one that starts further down (`descend`):
+--    going down makes it longer, and no run is longer than the range of the numbers (`run-bound`), which
+--    also bounds the inner loop and keeps the counter from wrapping.
+--
+-- That bound, 2 * 10^9 + 1, is a variable `B` in all but the last step, so that Arend never counts up to it.
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Spec
+\import Kt.Control
+\import Kt.Lemmas
+\import Kt.Arith
+\import Kt.Arrays
+\import Kt.Ring
+\import Kt.Integers
+\import Kt.Loops
+\import Kt.Collections
+\import Kt.CollectionLemmas
+\import problems.p003_longest_consecutive_sequence.Solution
+\import problems.p003_longest_consecutive_sequence.Spec
+
+\func or-true-cases {a b : Bool} (p : a or b = true) : Or (a = true) (b = true) \elim a
+  | true => inl idp
+  | false => inr p
+
+-- Runs
+
+\func run-none (nums : Arr Int32) (a : Int) : Run nums a 0 => \lam j p => absurd (false/=true (inv (ltN-0-right {j}) *> p))
+
+\func run-one {nums : Arr Int32} {a : Int} (o : Occurs nums a) : Run nums a 1
+  => \lam j p => \let z : j = 0 => leN-0-eq (ltN-leN-pred {j} {1} {0} p idp)
+                \in transport (\lam z => Occurs nums (a +Z pos z)) (inv z) (transport (Occurs nums) (inv (plusZ-0-r a)) o)
+
+\func run-start {nums : Arr Int32} {a : Int} {n : Nat} (r : Run nums a (suc n)) : Occurs nums a
+  => transport (Occurs nums) (plusZ-0-r a) (r 0 idp)
+
+-- | One more number at the end.
+\func run-snoc {nums : Arr Int32} {a : Int} {n : Nat} (r : Run nums a n) (o : Occurs nums (a +Z pos n)) : Run nums a (suc n)
+  => \lam j p => \case ltN-suc-cases {j} {n} p \with {
+       | inl q => r j q
+       | inr e => transport (\lam z => Occurs nums (a +Z pos z)) (inv e) o
+     }
+
+-- | One more number at the start.
+\func run-cons {nums : Arr Int32} {a b : Int} {n : Nat} (r : Run nums a n) (o : Occurs nums b) (e : b +Z pos 1 = a) : Run nums b (suc n)
+  => \lam j => \case \elim j \with {
+       | 0 => \lam _ => transport (Occurs nums) (inv (plusZ-0-r b)) o
+       | suc j => \lam p => transport (Occurs nums) (pmap (+Z pos j) (inv e) *> plusZ-assoc b (pos 1) (pos j) *> pmap (\lam z => b +Z pos z) (plus-1-l j)) (r j p)
+     }
+
+\func InRange (nums : Arr Int32) : \Type =>
+  \Pi (z : Int) -> Occurs nums z -> \Sigma ((neg 1000000000 <=Z z) = true) ((z <=Z pos 1000000000) = true)
+
+\func run-bound {nums : Arr Int32} (R : InRange nums) (a : Int) (n : Nat) (r : Run nums a n) : leN n 2000000001 = true \elim n
+  | 0 => idp
+  | suc m => \let | low => (R a (run-start r)).1
+                  | high => (R (a +Z pos m) (r m (ltN-suc m))).2
+                  | sum : ((neg 1000000000 +Z pos m) <=Z pos 1000000000) = true => leZ-trans {neg 1000000000 +Z pos m} {a +Z pos m} {pos 1000000000} (leZ-plus-r {neg 1000000000} {a} (pos m) low) high
+             \in leN-suc-suc {m} {2000000000} (inv (pmap (<=Z pos 1000000000) (plusZ-diff 0 1000000000 m 0 *> pmap (Nat.- 1000000000) (plus-0-l m))
+                                                  *> leZ-diff m 1000000000 1000000000 0) *> sum)
+
+-- The set
+
+-- | `s` is the set of the first `n` numbers.
+\func Set-of (nums : Arr Int32) (n : Nat) (s : KSet Int32) : \Type =>
+  \Sigma (\Pi (y : Int32) -> setHas intKey s y = true -> \Sigma (j : Nat) (ltN j n = true) (nth nums j = y))
+         (\Pi (j : Nat) -> ltN j n = true -> setHas intKey s (nth nums j) = true)
+
+\func set-add {nums : Arr Int32} {n : Nat} {s : KSet Int32} (S : Set-of nums n s) : Set-of nums (suc n) (setAdd intKey s (nth nums n))
+  => (\lam y h => \case or-true-cases (inv (setHas-add intKey intKey-lawful s (nth nums n) y) *> h) \with {
+        | inl e => (n, ltN-suc n, intKey-lawful.key-eq (nth nums n) y e)
+        | inr o => \let j => S.1 y o \in (j.1, ltN-step j.2, j.3)
+      },
+      \lam j p => setHas-add intKey intKey-lawful s (nth nums n) (nth nums j) *> (\case ltN-suc-cases {j} {n} p \with {
+        | inl q => pmap (ieq (nth nums n) (nth nums j) or) (S.2 j q) *> or-true
+        | inr e => pmap (__ or setHas intKey s (nth nums j)) (transport (\lam z => ieq (nth nums n) (nth nums z) = true) (inv e) (eqN-refl {nth nums n}))
+      }))
+
+\func set-occurs {nums : Arr Int32} {s : KSet Int32} (S : Set-of nums (alen nums) s) {y : Int32} (h : setHas intKey s y = true) : Occurs nums (toZ y)
+  => \let j => S.1 y h \in (j.1, j.2, pmap toZ j.3)
+
+\func occurs-set {nums : Arr Int32} {s : KSet Int32} (S : Set-of nums (alen nums) s) {y : Int32} (o : Occurs nums (toZ y)) : setHas intKey s y = true
+  => transport (\lam z => setHas intKey s z = true) (toZ-inj o.3) (S.2 o.1 o.2)
+
+-- | A run of length `n` and the next number: the longest run from its start ends there, if that number is missing.
+\func longest-from {nums : Arr Int32} {s : KSet Int32} (S : Set-of nums (alen nums) s) {a : Int} {n : Nat} {next : Int32}
+  (e : toZ next = a +Z pos n) (h : setHas intKey s next = false) (m : Nat) (r : Run nums a m) : leN m n = true
+  => ltN-cases n m (\lam lt => absurd (false/=true (inv h *> occurs-set S (transport (Occurs nums) (inv e) (r n lt))))) (\lam ge => ge)
+
+-- | There is a run of length `l`, and no run from one of the first `i` numbers is longer if it cannot be
+-- continued downwards.
+\func Best (nums : Arr Int32) (s : KSet Int32) (i : Nat) (l : Int32) : \Type =>
+  \Sigma (\Sigma (a : Int) (Run nums a l))
+         (\Pi (j : Nat) -> ltN j i = true -> setHas intKey s (isub (nth nums j) 1) = false -> \Pi (m : Nat) -> Run nums (toZ (nth nums j)) m -> leN m l = true)
+
+-- | Then no run is longer: `f` is how much longer than `n` a run can be.
+\func descend {nums : Arr Int32} {s : KSet Int32} (S : Set-of nums (alen nums) s) (R : InRange nums) {l : Int32} (best : Best nums s (alen nums) l)
+  {B : Nat} (bound : \Pi (a : Int) (n : Nat) -> Run nums a n -> leN n B = true)
+  (f n : Nat) (enough : leN (suc B) (n Nat.+ f) = true) (a : Int) (r : Run nums a n) : leN n l = true \elim f, n
+  | f, 0 => leN-0 {l}
+  | 0, suc n => absurd (false/=true (inv (ltN-irrefl {B}) *> leN-to-ltN {B} {B} (leN-trans {suc B} {suc n} {B} enough (bound a (suc n) r))))
+  | suc f, suc n =>
+      \let | o => run-start r
+           | x : Int32 => nth nums o.1
+      \in \case setHas intKey s (isub x 1) \as b, idp : setHas intKey s (isub x 1) = b \with {
+           | false, q => best.2 o.1 o.2 q (suc n) (transport (\lam z => Run nums z (suc n)) (inv o.3) r)
+           | true, q => \let e : toZ (isub x 1) +Z pos 1 = a => toZ-dec {x} (transport (\lam z => (neg 1000000000 <=Z z) = true) (inv o.3) (R a o).1) *> o.3
+                        \in leN-trans {suc n} {suc (suc n)} {l} (leN-suc {suc n})
+                              (descend S R best bound f (suc (suc n)) (transport (\lam z => leN (suc B) z = true) (inv (plus-suc-l (suc n) f)) enough) (toZ (isub x 1))
+                                (run-cons r (set-occurs S q) e))
+         }
+
+-- | `max(l, n)` for a run of length `n` from number `i` that is the longest one from there.
+\func best-next {nums : Arr Int32} {s : KSet Int32} {i : Nat} {l c : Int32} (best : Best nums s i l) (ln : isNeg l = false) (cn : isNeg c = false)
+  (r : Run nums (toZ (nth nums i)) c) (top : \Pi (m : Nat) -> Run nums (toZ (nth nums i)) m -> leN m c = true) : Best nums s (suc i) (imax l c)
+  => \let | e : imax l c = {Nat} natMax l c => imax-small {l} {c} ln cn
+          | l-le : leN l (imax l c) = true => transport (\lam z => leN l z = true) (inv e) (natMax-ge-l {l} {c})
+          | c-le : leN c (imax l c) = true => transport (\lam z => leN c z = true) (inv e) (natMax-ge-r {l} {c})
+     \in (\case imax-cases l c \with {
+            | inl q => transport (\lam (z : Int32) => \Sigma (a : Int) (Run nums a z)) (inv q.1) best.1
+            | inr q => transport (\lam (z : Int32) => \Sigma (a : Int) (Run nums a z)) (inv q.1) (toZ (nth nums i), r)
+          },
+          \lam j p h m w => \case ltN-suc-cases {j} {i} p \with {
+            | inl q => leN-trans {m} {l} {imax l c} (best.2 j q h m w) l-le
+            | inr q => leN-trans {m} {c} {imax l c} (top m (transport (\lam z => Run nums (toZ (nth nums z)) m) q w)) c-le
+          })
+
+-- | A number whose predecessor is there changes nothing.
+\func best-skip {nums : Arr Int32} {s : KSet Int32} {i : Nat} {l : Int32} (best : Best nums s i l) (h : setHas intKey s (isub (nth nums i) 1) = true) : Best nums s (suc i) l
+  => (best.1, \lam j p h' => \case ltN-suc-cases {j} {i} p \with {
+       | inl q => best.2 j q h'
+       | inr q => absurd (false/=true (inv (transport (\lam z => setHas intKey s (isub (nth nums z) 1) = false) q h') *> h))
+     })
+
+-- The code
+
+\func Goal (nums : Arr Int32) (r : Int32) : \Type =>
+  \Sigma (\Sigma (a : Int) (Run nums a r)) (\Pi (a : Int) (m : Nat) -> Run nums a m -> leN m r = true)
+
+-- | With no number there is no run, and with one number none longer than 1.
+\func goal-empty {nums : Arr Int32} (e : alen nums = 0) : Goal nums 0
+  => ((pos 0, run-none nums (pos 0)), \lam a m => \case \elim m \with {
+       | 0 => \lam _ => idp
+       | suc m => \lam r => \let o => run-start r \in absurd (false/=true (inv (ltN-0-right {o.1}) *> transport (\lam z => ltN o.1 z = true) e o.2))
+     })
+
+\func goal-one {nums : Arr Int32} (e : alen nums = 1) : Goal nums 1
+  => ((toZ (nth nums 0), run-one (0, transport (\lam z => ltN 0 z = true) (inv e) idp, idp)), \lam a m => \case \elim m \with {
+       | 0 => \lam _ => idp
+       | 1 => \lam _ => idp
+       | suc (suc m) => \lam r => \let | o => run-start r | o' => r 1 idp
+                                        | first (i : Nat) (p : ltN i (alen nums) = true) : i = 0 => leN-0-eq (ltN-leN-pred {i} {1} {0} (transport (\lam z => ltN i z = true) e p) idp)
+                                        | same : a +Z pos 1 = a => inv o'.3 *> pmap (\lam i => toZ (nth nums i)) (first o'.1 o'.2 *> inv (first o.1 o.2)) *> o.3
+                                   \in absurd (false/=true (inv (leZ-inc a) *> leZ-of-eq same))
+     })
+
+-- An `\sfunc`, which Arend does not unfold: with the numbers of `with-fuel` that would never end.
+\sfunc code-ok (nums : Arr Int32) (R : InRange nums) (len : ltN (alen nums) 2147483648 = true)
+  (B : Nat) (small : ltN B 2147483648 = true) (bound : \Pi (a : Int) (n : Nat) -> Run nums a n -> leN n B = true)
+  (fuel : Nat) (fuel-B : ltN B fuel = true) (fuel-n : ltN (alen nums) fuel = true)
+  : Returns (Goal nums) (Solution.longestConsecutive (suc fuel) mkSolution nums)
+  => \let | size : aSize nums = {Nat} alen nums => aSize-small {Int32} {nums} (ltN-trans {alen nums} {2147483648} {4294967296} len idp)
+          | hi : isNeg (aSize nums) = false => small-of {aSize nums} (transport (\lam (z : Nat) => ltN z 2147483648 = true) (inv size) len)
+          | at-end {i : Int32} (p : UntilAt 0 (aSize nums) i false = true) : i = {Nat} alen nums
+              => eqN-eq (and-true {leN 0 i} p).2 *> natMax-0-l {aSize nums} *> size
+          | inside {i : Int32} (p : UntilAt 0 (aSize nums) i true = true) : ltN i (alen nums) = true
+              => transport (\lam (z : Nat) => ltN i z = true) size (and-true {leN 0 i} p).2
+          | fuel-ok : ltN (until-left (aSize nums) 0 (ilt 0 (aSize nums))) fuel = true
+              => leN-ltN-trans {until-left (aSize nums) 0 (ilt 0 (aSize nums))} {alen nums} {fuel}
+                   (if-cases {Nat} {\lam z => leN z (alen nums) = true} (ilt 0 (aSize nums)) {natSub (aSize nums) 0} {0}
+                      (\lam _ => transport (\lam (z : Nat) => leN (natSub (aSize nums) 0) z = true) size (natSub-le {aSize nums} {0})) (\lam _ => leN-0 {alen nums})) fuel-n
+     \in returns-if
+          (\lam e => returns-pure {Int32} {Goal nums} {0} (goal-empty (inv size *> eqN-eq e)))
+          (\lam _ => returns-if
+            (\lam e => returns-pure {Int32} {Goal nums} {1} (goal-one (inv size *> eqN-eq e)))
+            (\lam _ => forR-returns {KSet Int32} {Int32}
+              (\lam i more s => \Sigma (UntilAt 0 (aSize nums) i more = true) (Set-of nums i s))
+              (Goal nums) (\lam i more => until-left (aSize nums) i more) {isub (aSize nums) 1} {1}
+              (\lam i s again I next => returns-aGet (inside I.1)
+                 (next (setAdd intKey s (nth nums i))
+                   (until-next {0} {aSize nums} hi I.1,
+                    transport (\lam (z : Nat) => Set-of nums z (setAdd intKey s (nth nums i))) (inv (until-value {0} {aSize nums} hi I.1)) (set-add I.2))))
+              (\lam i s I => until-down {0} {aSize nums} hi I.1)
+              (\lam i s I =>
+                \let S : Set-of nums (alen nums) s => transport (\lam (z : Nat) => Set-of nums z s) (at-end I.1) I.2
+                \in forR-returns {\Sigma Bool Int32} {Int32}
+                  (\lam i more t => \Sigma (UntilAt 0 (aSize nums) i more = true) (Best nums s i t.2))
+                  (Goal nums) (\lam i more => until-left (aSize nums) i more) {isub (aSize nums) 1} {1}
+                  (\lam i t again I next =>
+                    \let | x : Int32 => nth nums i
+                         | here : Occurs nums (toZ (nth nums i)) => (i, inside I.1, idp)
+                         | value : iadd i 1 = {Nat} suc i => until-value {0} {aSize nums} hi I.1
+                         | short {a : Int} {c : Int32} (r : Run nums a c) : isNeg c = false => small-of {c} (leN-ltN-trans {c} {B} {2147483648} (bound a c r) small)
+                    \in returns-aGet (inside I.1) (returns-if
+                      (\lam _ => loopR-returns {\Sigma Int32 Int32} {Int32}
+                        (\lam u => \Sigma (toZ u.1 = toZ (nth nums i) +Z pos u.2) (Run nums (toZ (nth nums i)) u.2))
+                        (Goal nums) (\lam u => natSub (suc B) u.2)
+                        (\lam u again' J next' => returns-if
+                          (\lam h => \let | o : Occurs nums (toZ u.1) => set-occurs S h
+                                           | run : Run nums (toZ (nth nums i)) (suc u.2) => run-snoc J.2 (transport (Occurs nums) J.1 o)
+                                           | c : iadd u.2 1 = {Nat} suc u.2 => iinc-small {u.2} {B} (leN-trans {u.2} {suc u.2} {B} (leN-suc {u.2}) (bound _ (suc u.2) run)) small
+                                      \in next' (iinc u.1, iinc u.2)
+                                           (toZ-inc {u.1} (R (toZ u.1) o).2 *> pmap (+Z pos 1) J.1 *> plusZ-assoc (toZ (nth nums i)) (pos u.2) (pos 1)
+                                              *> pmap (\lam (z : Nat) => toZ (nth nums i) +Z pos z) (inv c),
+                                            transport (\lam (z : Nat) => Run nums (toZ (nth nums i)) z) (inv c) run)
+                                           (transport (\lam (z : Nat) => ltN (natSub (suc B) z) (natSub (suc B) u.2) = true) (inv c)
+                                             (natSub-suc-ltN {suc B} {u.2} (leN-ltN-trans {u.2} {B} {suc B} (bound _ u.2 J.2) (ltN-suc B)))))
+                          (\lam h => next (not (setHas intKey s (isub (nth nums i) 1)), imax t.2 u.2)
+                            (until-next {0} {aSize nums} hi I.1,
+                             transport (\lam (z : Nat) => Best nums s z (imax t.2 u.2)) (inv value)
+                               (best-next I.2 (short I.2.1.2) (short J.2) J.2 (longest-from S J.1 h)))))
+                        fuel (iadd (nth nums i) 1, 1)
+                        (toZ-inc {nth nums i} (R _ here).2, run-one here)
+                        (leN-ltN-trans {natSub (suc B) 1} {B} {fuel} (transport (\lam z => leN z B = true) (inv (natSub-1 {suc B})) (leN-refl {B})) fuel-B))
+                      (\lam h => next (not (setHas intKey s (isub (nth nums i) 1)), t.2)
+                        (until-next {0} {aSize nums} hi I.1,
+                         transport (\lam (z : Nat) => Best nums s z t.2) (inv value) (best-skip I.2 (not-false h))))))
+                  (\lam i t I => until-down {0} {aSize nums} hi I.1)
+                  (\lam i t I => \let best : Best nums s (alen nums) t.2 => transport (\lam (z : Nat) => Best nums s z t.2) (at-end I.1) I.2
+                                \in returns-pure (best.1, \lam a m r => descend S R best bound (suc B) m (leN-plus-l {m} {suc B}) a r))
+                  fuel 0 (ilt 0 (aSize nums)) (false, 0)
+                  (until-start {0} {aSize nums} idp hi, ((pos 0, run-none nums (pos 0)), \lam j p => absurd (false/=true (inv (ltN-0-right {j}) *> p))))
+                  fuel-ok)
+              fuel 0 (ilt 0 (aSize nums)) hashMap
+              (until-start {0} {aSize nums} idp hi, (\lam y h => absurd (false/=true h), \lam j p => absurd (false/=true (inv (ltN-0-right {j}) *> p))))
+              fuel-ok))
+
+\func with-fuel (nums : Arr Int32) (input : Input nums) (fuel : Nat) (fuel-B : ltN 2000000001 fuel = true)
+  : \Sigma (result : Int32) (Solution.longestConsecutive-returns nums result) (Answer nums result)
+  => \let | R : InRange nums => \lam z o => \let b => and-true (input.2 o.1 o.2) \in (transport (\lam z => (neg 1000000000 <=Z z) = true) o.3 b.1, transport (\lam z => (z <=Z pos 1000000000) = true) o.3 b.2)
+          | r => code-ok nums R (leN-ltN-trans {alen nums} {100000} {2147483648} input.1 idp) 2000000001 idp (run-bound R) fuel fuel-B
+                   (leN-ltN-trans {alen nums} {100000} {fuel} input.1 (ltN-trans {100000} {2000000001} {fuel} idp fuel-B))
+          | n : isNeg r.1 = false => small-of {r.1} (leN-ltN-trans {r.1} {2000000001} {2147483648} (run-bound R r.3.1.1 r.1 r.3.1.2) idp)
+     \in (r.1, (suc fuel, r.2), (r.1, toZ-small n, r.3.1, r.3.2))
+
+\func statement-proof : statement => \lam nums input => with-fuel nums input 2000000002 idp

@@ -9,6 +9,7 @@
 \import Kt.Lemmas
 \import Kt.Arith
 \import Kt.Ring
+\import Kt.Arrays
 
 -- Differences of natural numbers
 
@@ -209,3 +210,51 @@
     | true, q => \let H => toZ-high q
                  \in transport (\lam z => (neg 2147483648 <=Z z) = true) (inv H.3) (le-of-sum {4294967296} {2147483648} {x} {H.1} H.2 q)
   }
+
+-- | Two `Int`s with the same signed value are equal.
+\func toZ-inj {x y : Int32} (e : toZ x = toZ y) : x = y
+  => \case isNeg x \as s, idp : isNeg x = s, isNeg y \as t, idp : isNeg y = t \with {
+    | false, p, false, q => fin-eqN {4294967296} {x} {y} (transport (\lam z => eqN x z = true) (pmap absZ (inv (toZ-small p) *> e *> toZ-small q)) (eqN-refl {x}))
+    | true, p, true, q =>
+      \let | X => toZ-high p | Y => toZ-high q
+           | same : suc X.1 = suc Y.1 => pmap absZ (inv X.3 *> e *> Y.3)
+           | n : x = {Nat} y => plus-cancel-r (suc Y.1) (transport (\lam z => x Nat.+ z = 4294967296) same X.2 *> inv Y.2)
+      \in fin-eqN {4294967296} {x} {y} (transport (\lam z => eqN x z = true) n (eqN-refl {x}))
+    | false, p, true, q => absurd (false/=true (pmap isNegZ (inv (toZ-small p) *> e *> (toZ-high q).3)))
+    | true, p, false, q => absurd (false/=true (inv (pmap isNegZ (inv (toZ-high p).3 *> e *> toZ-small q))))
+  }
+
+-- | `x + 1` does not wrap below `Int.MAX_VALUE`, and `x - 1` not above `Int.MIN_VALUE`; here with the bounds
+-- that problem statements have, up to 10^9.
+\func toZ-inc {x : Int32} (p : (toZ x <=Z pos 1000000000) = true) : toZ (iadd x 1) = toZ x +Z pos 1
+  => toZ-iadd {x} {1} {1000000000} {1} {1000000001} idp p idp idp idp
+
+\func toZ-dec {x : Int32} (p : (neg 1000000000 <=Z toZ x) = true) : toZ (isub x 1) +Z pos 1 = toZ x
+  => \case isNeg x \as s, idp : isNeg x = s \with {
+    | false, q => ltN-cases 0 x
+        (\lam pos0 => \let y : isub x 1 = {Nat} natPred x => isub-small {x} {1} (ltN-to-leN {0} {x} pos0) *> natSub-1 {x}
+                     \in pmap (+Z pos 1) (toZ-small-val {isub x 1} {natPred x} {natPred x} y (leN-refl {natPred x}) (leN-ltN-trans (natPred-le {x}) (small-lt q)))
+                         *> pmap pos (suc-natPred-pos pos0) *> inv (toZ-small q))
+        (\lam x0 => transport (\lam (z : Int32) => toZ (isub z 1) +Z pos 1 = toZ z)
+                     (inv (fin-eqN {4294967296} {x} {0} (transport (\lam z => eqN z 0 = true) (inv (leN-0-eq x0)) idp))) idp)
+    | true, q =>
+      \let | X => toZ-high q
+           | x1 : ltN 0 x = true => ltN-leN-trans {0} {2147483648} {x} idp q
+           | y : isub x 1 = {Nat} natPred x => isub-small {x} {1} (ltN-to-leN {0} {x} x1) *> natSub-1 {x}
+           | k-le : leN (suc X.1) 1000000000 = true => transport (\lam z => (neg 1000000000 <=Z z) = true) X.3 p
+           | sum : isub x 1 Nat.+ suc (suc X.1) = 4294967296
+               => pmap (Nat.+ suc (suc X.1)) y *> inv (plus-suc-l (natPred x) (suc X.1)) *> pmap (Nat.+ suc X.1) (suc-natPred-pos x1) *> X.2
+           | high : isNeg (isub x 1) = true => ltN-cases (isub x 1) 2147483648
+               (\lam lt => absurd (false/=true (transport (\lam z => ltN z 3147483649 = true) sum
+                   (ltN-plus {isub x 1} {2147483648} {suc (suc X.1)} {1000000001} lt k-le))))
+               (\lam ge => ge)
+           | Y => toZ-high high
+           | same : suc Y.1 = suc (suc X.1) => plus-cancel-l (isub x 1) (Y.2 *> inv sum)
+      \in pmap (+Z pos 1) (Y.3 *> pmap neg same) *> inv X.3
+  }
+
+-- | `x + 1 <= x` is false.
+\func leZ-inc (x : Int) : ((x +Z pos 1) <=Z x) = false
+  => \let | a => partP x | b => partN x
+     \in pmap2 (<=Z) (pmap (+Z pos 1) (diffZ x) *> plusZ-diff a b 1 0) (diffZ x) *> leZ-diff (a Nat.+ 1) b a b
+         *> pmap (\lam z => leN z (a Nat.+ b)) (plus-suc-l a b) *> pmap not (ltN-suc (a Nat.+ b))

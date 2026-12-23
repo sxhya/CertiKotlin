@@ -13,8 +13,8 @@ the index and cannot throw, and `max()`; arrays of primitive arrays, in code tha
 `map`, `forEach`, `let` and the like, and local functions. Each function is translated by its
 [effect tier](#effect-tiers). **23 of the 30 samples translate** (all but 013, 014, 024, 025, 026, 027
 and 029), and 143 of their 145 test cases are proved in Arend; the other two, 007's
-`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). Thirteen of them have
-specifications, all proved; ten of the twelve that use collections have none yet. The other 7 samples stop
+`large-coin-values` and 023's `n8-solution-count`, are checked on the JVM only (see [Usage](#usage)). Fifteen of them have
+specifications, all proved; eight of the twelve that use collections have none yet. The other 7 samples stop
 with a diagnostic naming the first thing that is missing:
 
 | Sample | Missing |
@@ -484,9 +484,15 @@ specifications are on non-negative values.
 Values stay small: the bounds of the specification (at most 100 houses of 1000, 100000 lines of
 10000, 20000 bars of 100000) keep every sum and product below 2^31, so no operation wraps.
 
-**018 and 020 are proved** directly from their code, with the facts of kotlin-shared's
+**003, 010, 018 and 020 are proved** directly from their code, with the facts of kotlin-shared's
 `Kt.CollectionLemmas` and `Kt.StringLemmas`, since goals do not cover collections yet.
 
+- **003**: `longestConsecutive` returns the length of the longest run of consecutive integers. The first loop
+  makes the set of the numbers; from a number without a predecessor the inner loop finds the longest run;
+  and every run is part of one that starts at such a number. The values' range bounds the length of a run,
+  so no `Int` wraps.
+- **010**: `wordBreak` says whether the string has a segmentation. After the step at `i`, `cache[j]` is right for all
+  `j >= i`; in the loop over the words each one was tried, is still to come, or the cell is set.
 - **018**: `deserialize(serialize(root))` is `root`, for every tree. `serialize` appends the tree in preorder,
   a token and a comma for each node; `split(",")` finds these tokens, since none has a comma; and
   `deserialize` takes the tokens of one tree off the queue, whatever follows them.

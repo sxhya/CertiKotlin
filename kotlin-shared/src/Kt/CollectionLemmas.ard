@@ -125,6 +125,21 @@
       | true => idp
       | false => idp
 
+-- | `x` is an element of the list.
+\data InList {A : \Type} (x : A) (xs : Array A) \elim xs
+  | y :: xs => {
+    | in-head (y = x)
+    | in-tail (InList x xs)
+  }
+
+\func inList-index {A : \Type} {x : A} {xs : Array A} (m : InList x xs) : \Sigma (i : Fin xs.len) (xs i = x) \elim xs, m
+  | y :: xs, in-head e => (0, e)
+  | y :: xs, in-tail m => \let r => inList-index m \in (suc r.1, r.2)
+
+\func index-inList {A : \Type} (xs : Array A) (i : Fin xs.len) : InList (xs i) xs \elim xs, i
+  | y :: xs, 0 => in-head idp
+  | y :: xs, suc i => in-tail (index-inList xs i)
+
 -- | A `for` loop over a list returns a value that satisfies `P` if, with an invariant `I` of the elements
 -- that are left and the state, each iteration does, given that every state it goes on with satisfies `I` for
 -- the elements after this one; and so does the code after the loop, with none left.

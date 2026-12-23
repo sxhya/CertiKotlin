@@ -65,4 +65,12 @@
             )
           )
         )
+
+    -- `Solution().longestConsecutive(nums)` returns `result` within `fuel`: with at most `fuel` nested calls and loop iterations.
+    \func longestConsecutive-returns-in (fuel : Nat) (nums : Arr Int32) (result : Int32) : \Type =>
+      Solution.longestConsecutive fuel mkSolution nums = rOk result
+
+    -- `Solution().longestConsecutive(nums)` returns `result` (given enough fuel).
+    \func longestConsecutive-returns (nums : Arr Int32) (result : Int32) : \Type =>
+      \Sigma (fuel : Nat) (longestConsecutive-returns-in fuel nums result)
   }

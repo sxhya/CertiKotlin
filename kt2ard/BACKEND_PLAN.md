@@ -323,8 +323,8 @@ Proposals for the translator and the proofs, after goal generation for loops and
 2. **State passing, as Aeneas does.** Done for primitive arrays with one owner (kt2ard README,
    "State passing"), and for arrays of them, with an assumption about the input where one comes from
    outside: 008, 012 and 019 have no heap code, and are proved. Done also for lists, sets, maps and
-   `StringBuilder` (kt2ard README, "Collections"). 018 and 020, which use them, are
-   proved, with the lemmas of `Kt.CollectionLemmas`. Next: specifications for the other ten, goals for loops over collections, and objects with `var` fields (024, 025). Tier 1 functions
+   `StringBuilder` (kt2ard README, "Collections"). 003, 010, 018 and 020, which use them, are
+   proved, with the lemmas of `Kt.CollectionLemmas`. Next: specifications for the other eight, goals for loops over collections, and objects with `var` fields (024, 025). Tier 1 functions
    that fill their own arrays (004, 006, 007) could move to it too, which would replace the array
    models of `Kt.Models`, but their proofs are against today's goals.
 3. **A Hoare/WP layer over `KM`.** Triples with exceptional postconditions, like seL4's `validE`

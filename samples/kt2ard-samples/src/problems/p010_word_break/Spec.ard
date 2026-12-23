@@ -1,0 +1,42 @@
+-- The specification of problem 010 (problem.md) for the translation of Solution.kt by kt2ard,
+-- which copies this file next to it. `statement` is what problem.md asks of the solution.
+
+\import Kt.Base
+\import Kt.Int32
+\import Kt.Pure
+\import Kt.Strings
+\import Kt.Collections
+\import Kt.Spec
+\import problems.p010_word_break.Solution
+
+-- The strings of `ws`, one after the other.
+\func joined (ws : Array KString) : KString \elim ws
+  | nil => nil
+  | w :: ws => sAppend w (joined ws)
+
+-- A segmentation of `s` (problem.md): one or more words of the dictionary, any of them as often as
+-- needed, that make up `s` one after the other.
+\func Segmentation (s : KString) (wordDict : Array KString) : \Set0 =>
+  \Sigma (ws : Array KString)
+         (leN 1 ws.len = true)
+         (\Pi (i : Fin ws.len) -> \Sigma (j : Fin wordDict.len) (wordDict j = ws i))
+         (joined ws = s)
+
+\func Lowercase (s : KString) : \Type => \Pi (i : Fin s.len) -> (leN 97 (s i) and leN (s i) 122)
+
+-- What problem.md guarantees of the input (Constraints).
+\func Input (s : KString) (wordDict : Array KString) : \Type =>
+  \Sigma (leN 1 s.len) (leN s.len 300) (Lowercase s)
+         (leN 1 wordDict.len) (leN wordDict.len 1000)
+         (\Pi (i : Fin wordDict.len) -> \Sigma (leN 1 (DArray.len {wordDict i})) (leN (DArray.len {wordDict i}) 20) (Lowercase (wordDict i)))
+         (\Pi (i j : Fin wordDict.len) -> wordDict i = wordDict j -> i = {Nat} j)
+
+-- What problem.md asks of the answer `result`: whether `s` has a segmentation.
+\func Answer (s : KString) (wordDict : Array KString) (result : Bool) : \Type =>
+  \Sigma (result = true -> Segmentation s wordDict)
+         (Segmentation s wordDict -> result = true)
+
+-- The statement: on every input that problem.md allows, `wordBreak` returns an answer.
+\func statement : \Type =>
+  \Pi (s : KString) (wordDict : Array KString) -> Input s wordDict
+    -> \Sigma (result : Bool) (Solution.wordBreak-returns s wordDict result) (Answer s wordDict result)
